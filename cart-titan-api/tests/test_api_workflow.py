@@ -200,6 +200,48 @@ def test_print_mark_picked_and_mark_ready_flow_moves_between_queues() -> None:
         assert [row["event_type"] for row in timeline.json()] == ["qc_passed", "order_picked", "slip_printed"]
 
 
+def test_packing_slip_pdf_view_does_not_advance_workflow() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        response = processor.post(
+            "/orders/packing-slips/pdf",
+            json={"order_operation_ids": [str(operation.id)], "record_print_batch": False},
+        )
+
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/pdf"
+        assert response.content.startswith(b"%PDF")
+
+        detail = processor.get(f"/orders/{operation.id}")
+        assert detail.status_code == 200
+        assert detail.json()["current_status"] == "needs_printing"
+        assert detail.json()["print_batch_ids"] == []
+
+
+def test_packing_slip_pdf_print_can_record_batch_and_advance_workflow() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        response = processor.post(
+            "/orders/packing-slips/pdf",
+            json={"order_operation_ids": [str(operation.id)], "record_print_batch": True, "note": "batch printed"},
+        )
+
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/pdf"
+        assert response.content.startswith(b"%PDF")
+
+        detail = processor.get(f"/orders/{operation.id}")
+        assert detail.status_code == 200
+        assert detail.json()["current_status"] == "ready_to_pack"
+        assert len(detail.json()["print_batch_ids"]) == 1
+
+
 def test_qc_rework_returns_picked_order_to_ready_to_pack() -> None:
     with _build_session() as session:
         operation = _seed_foundation(session)

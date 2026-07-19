@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_auth_context, get_db, require_permission
 from app.schemas.operations import (
     OrderDetailResponse,
     OrderQueueResponse,
+    PackingSlipPdfRequest,
     PaymentSnapshotCreateRequest,
     PrintBatchRequest,
     QualityCheckRequest,
@@ -32,6 +33,7 @@ from app.services.operations import (
     return_for_rework,
     send_to_finance_review,
 )
+from app.services.packing_slips import generate_packing_slips_pdf
 from app.services.token_auth import AuthContext
 
 router = APIRouter(prefix="/orders", tags=["orders"])
@@ -48,6 +50,27 @@ def list_orders(
 ) -> OrderQueueResponse:
     buckets, items, total = list_orders_queue(db, auth=auth, bucket=bucket, search=search, limit=limit, offset=offset)
     return OrderQueueResponse(buckets=buckets, active_bucket=bucket, items=items, total=total, limit=limit, offset=offset)
+
+
+@router.post("/packing-slips/pdf")
+def create_packing_slips_pdf(
+    payload: PackingSlipPdfRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(get_auth_context),
+) -> Response:
+    if payload.record_print_batch:
+        if "print_batch.create" not in auth.permissions:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+    elif "order.read" not in auth.permissions:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+
+    pdf_bytes = generate_packing_slips_pdf(db, payload.order_operation_ids)
+    if payload.record_print_batch:
+        create_print_batch_for_orders(db, auth=auth, order_operation_ids=payload.order_operation_ids, note=payload.note)
+
+    filename = "cart-titan-packing-slip.pdf" if len(payload.order_operation_ids) == 1 else "cart-titan-packing-slips.pdf"
+    headers = {"Content-Disposition": f'inline; filename="{filename}"'}
+    return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)
 
 
 @router.get("/{order_operation_id}", response_model=OrderDetailResponse)
