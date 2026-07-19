@@ -213,6 +213,8 @@ def test_packing_slip_pdf_view_does_not_advance_workflow() -> None:
 
         assert response.status_code == 200
         assert response.headers["content-type"] == "application/pdf"
+        assert response.headers["x-cart-titan-packing-slip-count"] == "1"
+        assert float(response.headers["x-cart-titan-packing-slip-generation-ms"]) >= 0
         assert response.content.startswith(b"%PDF")
 
         detail = processor.get(f"/orders/{operation.id}")
@@ -234,12 +236,29 @@ def test_packing_slip_pdf_print_can_record_batch_and_advance_workflow() -> None:
 
         assert response.status_code == 200
         assert response.headers["content-type"] == "application/pdf"
+        assert response.headers["x-cart-titan-packing-slip-count"] == "1"
+        assert float(response.headers["x-cart-titan-packing-slip-generation-ms"]) >= 0
         assert response.content.startswith(b"%PDF")
 
         detail = processor.get(f"/orders/{operation.id}")
         assert detail.status_code == 200
         assert detail.json()["current_status"] == "ready_to_pack"
         assert len(detail.json()["print_batch_ids"]) == 1
+
+
+def test_packing_slip_pdf_rejects_oversized_batch() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        response = processor.post(
+            "/orders/packing-slips/pdf",
+            json={"order_operation_ids": [str(operation.id)] * 51, "record_print_batch": False},
+        )
+
+        assert response.status_code == 413
+        assert response.json()["detail"] == "packing slip batch exceeds limit of 50 orders"
 
 
 def test_qc_rework_returns_picked_order_to_ready_to_pack() -> None:

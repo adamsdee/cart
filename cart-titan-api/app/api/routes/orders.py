@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import logging
+from time import perf_counter
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_auth_context, get_db, require_permission
+from app.config import get_settings
 from app.schemas.operations import (
     OrderDetailResponse,
     OrderQueueResponse,
@@ -37,6 +40,7 @@ from app.services.packing_slips import generate_packing_slips_pdf
 from app.services.token_auth import AuthContext
 
 router = APIRouter(prefix="/orders", tags=["orders"])
+logger = logging.getLogger(__name__)
 
 
 @router.get("", response_model=OrderQueueResponse)
@@ -58,18 +62,55 @@ def create_packing_slips_pdf(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(get_auth_context),
 ) -> Response:
+    settings = get_settings()
+    order_count = len(payload.order_operation_ids)
+    if order_count > settings.packing_slip_max_batch_size:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"packing slip batch exceeds limit of {settings.packing_slip_max_batch_size} orders",
+        )
     if payload.record_print_batch:
         if "print_batch.create" not in auth.permissions:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     elif "order.read" not in auth.permissions:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
 
-    pdf_bytes = generate_packing_slips_pdf(db, payload.order_operation_ids)
-    if payload.record_print_batch:
-        create_print_batch_for_orders(db, auth=auth, order_operation_ids=payload.order_operation_ids, note=payload.note)
+    started_at = perf_counter()
+    try:
+        pdf_bytes = generate_packing_slips_pdf(db, payload.order_operation_ids)
+        if payload.record_print_batch:
+            create_print_batch_for_orders(db, auth=auth, order_operation_ids=payload.order_operation_ids, note=payload.note)
+    except Exception:
+        elapsed_ms = round((perf_counter() - started_at) * 1000, 2)
+        logger.exception(
+            "packing_slip_pdf_failed",
+            extra={
+                "order_count": order_count,
+                "record_print_batch": payload.record_print_batch,
+                "requested_by": auth.email,
+                "generation_ms": elapsed_ms,
+            },
+        )
+        raise
+
+    elapsed_ms = round((perf_counter() - started_at) * 1000, 2)
+    logger.info(
+        "packing_slip_pdf_generated",
+        extra={
+            "order_count": order_count,
+            "record_print_batch": payload.record_print_batch,
+            "requested_by": auth.email,
+            "generation_ms": elapsed_ms,
+            "pdf_bytes": len(pdf_bytes),
+        },
+    )
 
     filename = "cart-titan-packing-slip.pdf" if len(payload.order_operation_ids) == 1 else "cart-titan-packing-slips.pdf"
-    headers = {"Content-Disposition": f'inline; filename="{filename}"'}
+    headers = {
+        "Content-Disposition": f'inline; filename="{filename}"',
+        "X-Cart-Titan-Packing-Slip-Count": str(order_count),
+        "X-Cart-Titan-Packing-Slip-Generation-Ms": str(elapsed_ms),
+    }
     return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)
 
 
