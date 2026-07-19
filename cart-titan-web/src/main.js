@@ -841,125 +841,187 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
       <style>
         :root {
           color-scheme: light;
-          font-family: "Instrument Sans", "Segoe UI", sans-serif;
+          font-family: "Segoe UI", Arial, sans-serif;
         }
         * { box-sizing: border-box; }
         body {
           margin: 0;
-          padding: 24px;
-          background: #f5f2eb;
-          color: #111827;
+          padding: 24px 18px;
+          background: #ffffff;
+          color: #111111;
         }
         .sheet {
           width: 100%;
-          max-width: 760px;
+          max-width: 920px;
           margin: 0 auto 24px;
-          padding: 24px;
-          border: 1px solid #d6d3d1;
-          border-radius: 24px;
-          background: #fffdf8;
+          padding: 0;
+          background: #ffffff;
           page-break-after: always;
         }
         .sheet:last-child { page-break-after: auto; }
-        .top {
+        .header {
           display: flex;
           justify-content: space-between;
-          gap: 20px;
+          gap: 28px;
           align-items: flex-start;
-          padding-bottom: 18px;
-          border-bottom: 1px solid #e7e5e4;
+          padding-bottom: 24px;
         }
-        .eyebrow {
-          margin: 0 0 8px;
-          font-size: 12px;
-          letter-spacing: 0.12em;
-          text-transform: uppercase;
-          color: #0f766e;
+        .title {
+          margin: 0 0 18px;
+          font-size: 26px;
+          line-height: 1.1;
           font-weight: 700;
         }
-        h1 {
-          margin: 0;
-          font-size: 28px;
-          line-height: 1.1;
-        }
-        .meta {
-          margin-top: 10px;
+        .summary {
           display: grid;
           gap: 6px;
-          font-size: 13px;
-          color: #57534e;
+          font-size: 14px;
+          line-height: 1.45;
         }
-        .qr {
-          display: grid;
-          justify-items: center;
-          gap: 8px;
-          min-width: 180px;
-        }
-        .qr img {
-          width: 160px;
-          height: 160px;
-          border: 1px solid #e7e5e4;
-          border-radius: 16px;
-          background: white;
-          padding: 8px;
-        }
-        .qr-code {
-          font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-          font-size: 11px;
-          color: #57534e;
-          word-break: break-all;
-          text-align: center;
-        }
-        .section {
-          margin-top: 18px;
-        }
-        .section-title {
-          margin: 0 0 10px;
-          font-size: 12px;
-          letter-spacing: 0.1em;
-          text-transform: uppercase;
-          color: #78716c;
+        .summary strong {
           font-weight: 700;
         }
-        .items {
-          border: 1px solid #e7e5e4;
-          border-radius: 18px;
-          overflow: hidden;
-        }
-        .item {
-          display: flex;
-          justify-content: space-between;
-          gap: 16px;
-          padding: 12px 14px;
-          border-top: 1px solid #e7e5e4;
-          font-size: 14px;
-        }
-        .item:first-child { border-top: 0; }
-        .item span {
-          display: block;
-          color: #78716c;
-          margin-top: 4px;
-          font-size: 12px;
-        }
-        .footer {
-          margin-top: 18px;
+        .brand {
           display: grid;
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-          gap: 12px;
+          grid-template-columns: 1fr 120px;
+          min-width: 280px;
+          border: 2px solid #111111;
         }
-        .box {
-          min-height: 82px;
-          padding: 12px;
-          border: 1px dashed #cbd5e1;
-          border-radius: 16px;
+        .brand-copy {
+          display: grid;
+          align-content: center;
+          gap: 2px;
+          padding: 14px 16px;
+          background: #111111;
+          color: #ffffff;
         }
-        .box strong {
-          display: block;
-          margin-bottom: 6px;
-          font-size: 12px;
+        .brand-copy strong {
+          font-size: 36px;
+          line-height: 0.95;
+          letter-spacing: 0.02em;
+        }
+        .brand-copy span {
+          font-size: 14px;
+          line-height: 1.2;
+          letter-spacing: 0.22em;
           text-transform: uppercase;
-          color: #78716c;
-          letter-spacing: 0.08em;
+        }
+        .brand-qr {
+          display: grid;
+          place-items: center;
+          padding: 8px;
+          background: #ffffff;
+        }
+        .brand-qr img {
+          width: 92px;
+          height: 92px;
+          object-fit: contain;
+        }
+        .address-grid {
+          display: grid;
+          grid-template-columns: 140px minmax(0, 1fr) 140px minmax(0, 1fr);
+          gap: 18px 26px;
+          padding: 28px 0 22px;
+        }
+        .address-label {
+          margin: 0;
+          font-size: 14px;
+          line-height: 1.4;
+          font-weight: 700;
+        }
+        .address-block {
+          display: grid;
+          gap: 2px;
+          font-size: 14px;
+          line-height: 1.45;
+        }
+        .address-muted {
+          color: #4b5563;
+        }
+        .items-table {
+          width: 100%;
+          border-collapse: collapse;
+        }
+        .items-table thead th {
+          padding: 10px 10px 10px 12px;
+          border-top: 2px solid #3f3f46;
+          border-bottom: 2px solid #3f3f46;
+          font-size: 14px;
+          line-height: 1.4;
+          font-weight: 700;
+          text-align: left;
+        }
+        .items-table thead th:last-child,
+        .items-table tbody td:last-child {
+          text-align: right;
+        }
+        .items-table tbody td {
+          padding: 12px;
+          vertical-align: top;
+          font-size: 14px;
+          line-height: 1.45;
+        }
+        .item-row {
+          display: grid;
+          grid-template-columns: 72px minmax(0, 1fr);
+          gap: 18px;
+          align-items: start;
+        }
+        .thumb {
+          width: 64px;
+          height: 64px;
+          border: 1px solid #e5e7eb;
+          background: #f5f5f5;
+          display: grid;
+          place-items: center;
+          font-size: 11px;
+          color: #6b7280;
+        }
+        .item-title {
+          font-size: 14px;
+          line-height: 1.45;
+          font-weight: 700;
+        }
+        .item-meta {
+          margin-top: 2px;
+          color: #4b5563;
+          font-size: 13px;
+          line-height: 1.45;
+        }
+        .barcode {
+          display: inline-block;
+          margin-top: 8px;
+          padding: 2px 0;
+          font-family: "Libre Barcode 39", "Courier New", monospace;
+          font-size: 28px;
+          line-height: 1;
+          letter-spacing: 0.06em;
+        }
+        .notes {
+          margin-top: 26px;
+        }
+        .notes h2 {
+          margin: 0 0 8px;
+          font-size: 14px;
+          line-height: 1.4;
+          font-weight: 700;
+        }
+        .notes p {
+          margin: 0;
+          color: #374151;
+          font-size: 14px;
+          line-height: 1.6;
+        }
+        .mono {
+          font-family: "Courier New", monospace;
+        }
+        .right {
+          text-align: right;
+        }
+        .qty {
+          font-size: 24px;
+          line-height: 1;
+          font-weight: 700;
         }
         @media print {
           body {
@@ -970,8 +1032,7 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
             margin: 0;
             max-width: none;
             border: 0;
-            border-radius: 0;
-            padding: 18mm 14mm;
+            padding: 12mm 14mm;
           }
         }
       </style>
@@ -979,45 +1040,77 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
     <body>
       ${details
         .map((detail) => {
+          const itemCount = detail.lines.reduce((sum, line) => sum + Number(line.quantity_ordered || 0), 0);
+          const customerLines = [
+            detail.customer_name_snapshot,
+            detail.customer_ref || null,
+            detail.odoo_sale_order_ref ? `Order ref ${detail.odoo_sale_order_ref}` : null,
+            detail.odoo_delivery_ref ? `Delivery ref ${detail.odoo_delivery_ref}` : null,
+          ].filter(Boolean);
           const items = detail.lines
             .map(
-              (line) => `
-                <div class="item">
-                  <div>
-                    <strong>${escapeHtml(line.product_name_snapshot)} ${line.variant_name_snapshot ? escapeHtml(line.variant_name_snapshot) : ""}</strong>
-                    <span>${escapeHtml(line.sku || "No SKU")}</span>
-                  </div>
-                  <strong>${escapeHtml(line.quantity_ordered)} × ${escapeHtml(money(line.line_total_amount))}</strong>
-                </div>
+              (line, index) => `
+                <tr>
+                  <td>
+                    <div class="item-row">
+                      <div class="thumb">Item</div>
+                      <div>
+                        <div class="item-title">${escapeHtml(line.product_name_snapshot)}${line.variant_name_snapshot ? ` - ${escapeHtml(line.variant_name_snapshot)}` : ""}</div>
+                        <div class="item-meta">${escapeHtml(line.sku || `SKU-${index + 1}`)}</div>
+                        <div class="barcode mono">| | | ${escapeHtml(line.sku || `SKU-${index + 1}`)} | | |</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td class="right"><span class="qty">X ${escapeHtml(line.quantity_ordered)}</span></td>
+                </tr>
               `,
             )
             .join("");
           return `
             <article class="sheet">
-              <div class="top">
+              <div class="header">
                 <div>
-                  <p class="eyebrow">Cart Titan packing slip</p>
-                  <h1>${escapeHtml(detail.external_order_ref)}</h1>
-                  <div class="meta">
-                    <div><strong>Customer:</strong> ${escapeHtml(detail.customer_name_snapshot)}</div>
-                    <div><strong>Status:</strong> ${escapeHtml(titleCase(detail.current_status))}</div>
-                    <div><strong>Total:</strong> ${escapeHtml(money(detail.order_total_amount))}</div>
-                    <div><strong>Cart Titan ID:</strong> ${escapeHtml(detail.id)}</div>
+                  <h1 class="title">Packing Slip</h1>
+                  <div class="summary">
+                    <div><strong>Order #</strong>${escapeHtml(detail.external_order_ref)}</div>
+                    <div><strong>Order Date</strong> ${escapeHtml(formatDateTime(detail.placed_at || detail.created_at || ""))}</div>
+                    <div><strong>Shipping</strong> ${escapeHtml(titleCase(detail.route_code || "standard_delivery"))}</div>
+                    <div><strong>Total items</strong> ${escapeHtml(itemCount)}</div>
                   </div>
                 </div>
-                <div class="qr">
-                  <img src="${qrById[detail.id]}" alt="QR for ${escapeHtml(detail.external_order_ref)}" />
-                  <div class="qr-code">${escapeHtml(detail.id)}</div>
+                <div class="brand">
+                  <div class="brand-copy">
+                    <strong>CT</strong>
+                    <span>Cart Titan</span>
+                  </div>
+                  <div class="brand-qr">
+                    <img src="${qrById[detail.id]}" alt="QR for ${escapeHtml(detail.external_order_ref)}" />
+                  </div>
                 </div>
               </div>
-              <section class="section">
-                <p class="section-title">Items to pack</p>
-                <div class="items">${items}</div>
+              <section class="address-grid">
+                <h2 class="address-label">Bill to</h2>
+                <div class="address-block">
+                  ${customerLines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}
+                </div>
+                <h2 class="address-label">Ship to</h2>
+                <div class="address-block">
+                  ${customerLines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}
+                  <div class="address-muted">Cart Titan ID ${escapeHtml(detail.id)}</div>
+                </div>
               </section>
-              <section class="footer">
-                <div class="box"><strong>Picker</strong><div>Name / sign</div></div>
-                <div class="box"><strong>QC</strong><div>Name / sign</div></div>
-                <div class="box"><strong>Notes</strong><div>Exceptions, missing item, or rework reason</div></div>
+              <table class="items-table">
+                <thead>
+                  <tr>
+                    <th>Item Description</th>
+                    <th>Qty</th>
+                  </tr>
+                </thead>
+                <tbody>${items}</tbody>
+              </table>
+              <section class="notes">
+                <h2>Notes</h2>
+                <p>Route: ${escapeHtml(titleCase(detail.current_status))}. Print for picking and QC workflow.</p>
               </section>
             </article>
           `;
