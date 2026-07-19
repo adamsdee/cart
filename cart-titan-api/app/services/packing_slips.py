@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
 from reportlab.graphics import renderPDF
@@ -30,6 +32,17 @@ LIGHT_BORDER = HexColor("#d4d4d4")
 LIGHT_FILL = HexColor("#f2f2f2")
 HEADER_BLOCK_BORDER = HexColor("#111111")
 LOGO_PATH = Path(__file__).resolve().parent.parent / "assets" / "buybetter-logo.png"
+OPS_ADDRESS_LINES = (
+    "BuyBetter Operations",
+    "16B Aliu Animashaun Avenue",
+    "Lekki Phase 1, Lagos",
+    "buybetter.ng",
+)
+QR_INSTRUCTION_LINES = (
+    "Take a picture or video",
+    "of opening the package.",
+    "Use this QR code.",
+)
 
 
 def generate_packing_slips_pdf(db: Session, order_operation_ids: list[UUID]) -> bytes:
@@ -61,11 +74,8 @@ def generate_packing_slips_pdf(db: Session, order_operation_ids: list[UUID]) -> 
 
 def _draw_order(pdf: canvas.Canvas, operation: OrderOperation, lines) -> None:
     item_count = sum(int(line.quantity_ordered or 0) for line in lines)
-    order_date = _format_date(operation.placed_at or operation.created_at)
-    shipping_label = _title_case(operation.route_code or "standard_delivery").replace(" Delivery", "")
-    shipping_line = shipping_label
-    if operation.odoo_delivery_ref:
-        shipping_line = f"{shipping_label} ({operation.odoo_delivery_ref})"
+    print_date = _format_date(_print_now())
+    service_label = _service_label(operation.route_code)
 
     x = PAGE_MARGIN_X
     top = PAGE_HEIGHT - PAGE_MARGIN_Y
@@ -73,14 +83,15 @@ def _draw_order(pdf: canvas.Canvas, operation: OrderOperation, lines) -> None:
     pdf.setStrokeColor(HEADER_BLOCK_BORDER)
     pdf.setLineWidth(0.8)
     pdf.rect(x, PAGE_MARGIN_Y, CONTENT_WIDTH, CONTENT_HEIGHT, stroke=1, fill=0)
+    pdf.line(x + 8 * mm, top - 38 * mm, x + CONTENT_WIDTH - 8 * mm, top - 38 * mm)
 
     _draw_header(
         pdf,
         x=x + 5 * mm,
         top=top,
         external_order_ref=operation.external_order_ref,
-        order_date=order_date,
-        shipping_line=shipping_line,
+        print_date=print_date,
+        service_label=service_label,
         item_count=item_count,
         qr_payload=str(operation.id),
     )
@@ -114,8 +125,8 @@ def _draw_header(
     x: float,
     top: float,
     external_order_ref: str,
-    order_date: str,
-    shipping_line: str,
+    print_date: str,
+    service_label: str,
     item_count: int,
     qr_payload: str,
 ) -> None:
@@ -130,15 +141,30 @@ def _draw_header(
     pdf.drawCentredString(title_bar_x + (title_bar_w / 2), title_bar_y + 2.2 * mm, f"Packing Slip for Order #{external_order_ref}")
 
     logo_x = x
-    logo_y = top - 29 * mm
-    _draw_logo(pdf, logo_x, logo_y - 8 * mm, 32 * mm, 11 * mm)
+    logo_y = top - 31 * mm
+    _draw_logo(pdf, logo_x, logo_y - 2 * mm, 28 * mm, 8 * mm)
+    pdf.setFillColor(TEXT_COLOR)
+    pdf.setFont("Helvetica-Bold", 9)
+    pdf.drawString(logo_x, top - 20 * mm, service_label)
+    _draw_text_lines(
+        pdf,
+        list(OPS_ADDRESS_LINES),
+        x=logo_x + 31 * mm,
+        top=top - 27.5 * mm,
+        max_width=34 * mm,
+        first_font_name="Helvetica",
+        first_font_size=7.5,
+        rest_font_name="Helvetica",
+        rest_font_size=7.5,
+        leading=8.5,
+    )
 
     details_top = top - 18 * mm
     details = [
         ("Order ID:", f"#{external_order_ref}"),
-        ("Order Date:", order_date or "—"),
-        ("Shipped Via:", shipping_line),
-        ("Tracking Number:", "See QR code"),
+        ("Print Date:", print_date or "—"),
+        ("Mode:", service_label),
+        ("Items:", str(item_count)),
     ]
     line_gap = 10
     label_right_x = PAGE_WIDTH - PAGE_MARGIN_X - 58 * mm
@@ -150,7 +176,21 @@ def _draw_header(
         _draw_fit_text(pdf, value, x=value_x, y=row_y, max_width=52 * mm, font_name="Helvetica-Bold", font_size=8.5)
 
     qr_size = 20 * mm
-    _draw_qr(pdf, qr_payload, PAGE_WIDTH - PAGE_MARGIN_X - qr_size - 8 * mm, top - 33 * mm, qr_size)
+    qr_x = PAGE_WIDTH - PAGE_MARGIN_X - qr_size - 8 * mm
+    qr_y = top - 33 * mm
+    _draw_qr(pdf, qr_payload, qr_x, qr_y, qr_size)
+    _draw_text_lines(
+        pdf,
+        list(QR_INSTRUCTION_LINES),
+        x=qr_x - 34 * mm,
+        top=top - 31 * mm,
+        max_width=30 * mm,
+        first_font_name="Helvetica",
+        first_font_size=7.5,
+        rest_font_name="Helvetica",
+        rest_font_size=7.5,
+        leading=8,
+    )
 
 
 def _draw_bill_to_block(pdf: canvas.Canvas, *, x: float, top: float, lines: list[str]) -> None:
@@ -295,21 +335,15 @@ def _draw_logo(pdf: canvas.Canvas, x: float, y: float, width: float, height: flo
 
 
 def _company_lines(operation: OrderOperation) -> list[str]:
-    lines = [
-        operation.customer_name_snapshot or "Customer",
-        f"Order {operation.external_order_ref}" if operation.external_order_ref else None,
-        f"Order ref {operation.odoo_sale_order_ref}" if operation.odoo_sale_order_ref else None,
-        f"Delivery ref {operation.odoo_delivery_ref}" if operation.odoo_delivery_ref else None,
-    ]
-    return [line for line in lines if line]
+    return list(OPS_ADDRESS_LINES)
 
 
 def _ship_to_lines(operation: OrderOperation) -> list[str]:
     lines = [
         operation.customer_name_snapshot or "Customer",
         operation.customer_ref or None,
+        f"Order {operation.external_order_ref}" if operation.external_order_ref else None,
         f"Cart Titan ID {operation.id}",
-        _title_case(operation.current_status or "ready_to_pack"),
     ]
     return [line for line in lines if line]
 
@@ -322,6 +356,21 @@ def _format_date(value) -> str:
     if value is None:
         return ""
     return value.strftime("%d/%m/%Y")
+
+
+def _print_now():
+    return datetime.now(ZoneInfo("Africa/Lagos"))
+
+
+def _service_label(route_code: str | None) -> str:
+    value = (route_code or "").lower()
+    if "same_day" in value:
+        return "Same-Day Delivery"
+    if "extended" in value or "extreme" in value:
+        return "Extended Delivery"
+    if "pickup" in value:
+        return "Pickup"
+    return "Standard Delivery"
 
 
 def _format_currency(value: float, currency_code: str | None) -> str:
