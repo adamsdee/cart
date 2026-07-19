@@ -172,6 +172,25 @@ textarea:focus {
   gap: 20px;
 }
 
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+  background: rgba(10, 10, 10, 0.42);
+  backdrop-filter: blur(1.5px);
+  transition: opacity 160ms ease;
+  z-index: 15;
+}
+
+.drawer-backdrop.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .dub-sidebar,
 .dub-card,
 .dub-side-card,

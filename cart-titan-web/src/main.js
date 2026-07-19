@@ -1201,6 +1201,7 @@ const renderShellFrame = () => `
       <div class="js-sidebar-slot"></div>
       <section class="dub-content workspace-column js-content-slot"></section>
     </div>
+    <button class="drawer-backdrop" data-close-overlay aria-label="Close panel"></button>
     <div class="js-drawer-slot"></div>
   </main>
 `;
@@ -3485,6 +3486,23 @@ const bindEvents = () => {
       return;
     }
 
+    if (target.matches("[data-close-overlay]")) {
+      state.activeOrderId = null;
+      state.activeDetail = null;
+      state.activeTimeline = [];
+      state.activeProviderCode = null;
+      state.activeProviderDetail = null;
+      state.activeProviderMode = null;
+      state.activeSettingsRecordId = null;
+      state.activeSettingsDetail = null;
+      state.activeSettingsMode = null;
+      state.activeDiagnosticAuditId = null;
+      state.activeDiagnosticAuditDetail = null;
+      state.quickPickOpen = false;
+      render();
+      return;
+    }
+
     if (target.matches("[data-copy-order-id]")) {
       await navigator.clipboard.writeText(state.activeDetail?.id || "");
       state.error = "";
@@ -3825,6 +3843,11 @@ const renderAuthenticatedContent = () => {
         </section>
       </aside>
     `;
+  }
+  const backdrop = app.querySelector(".drawer-backdrop");
+  const hasOpenDrawer = Boolean(drawerSlot.innerHTML.trim());
+  if (backdrop) {
+    backdrop.classList.toggle("is-visible", hasOpenDrawer);
   }
 };
 
