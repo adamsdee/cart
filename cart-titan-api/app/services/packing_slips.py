@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from io import BytesIO
+from pathlib import Path
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -10,6 +11,7 @@ from reportlab.graphics.shapes import Drawing
 from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 from sqlalchemy.orm import Session
@@ -26,6 +28,8 @@ TEXT_COLOR = HexColor("#111111")
 MUTED_TEXT_COLOR = HexColor("#444444")
 LIGHT_BORDER = HexColor("#d4d4d4")
 LIGHT_FILL = HexColor("#f8f8f8")
+HEADER_BLOCK_BORDER = HexColor("#111111")
+LOGO_PATH = Path(__file__).resolve().parent.parent / "assets" / "buybetter-logo.png"
 
 
 def generate_packing_slips_pdf(db: Session, order_operation_ids: list[UUID]) -> bytes:
@@ -77,12 +81,12 @@ def _draw_order(pdf: canvas.Canvas, operation: OrderOperation, lines) -> None:
         qr_payload=str(operation.id),
     )
 
-    address_top = top - 49 * mm
+    address_top = top - 46 * mm
     identity_lines = _identity_lines(operation)
     _draw_identity_block(pdf, x=x, top=address_top, label="Bill to", lines=identity_lines)
     _draw_identity_block(pdf, x=x + (CONTENT_WIDTH / 2), top=address_top, label="Ship to", lines=identity_lines)
 
-    table_top = address_top - 43 * mm
+    table_top = address_top - 40 * mm
     y = _draw_items_table_header(pdf, x=x, top=table_top)
     row_height = 22 * mm
     bottom_limit = PAGE_MARGIN_Y + 16 * mm
@@ -109,12 +113,29 @@ def _draw_header(
     item_count: int,
     qr_payload: str,
 ) -> None:
+    block_w = 86 * mm
+    block_h = 36 * mm
+    block_x = x
+    block_y = top - block_h + 2
+    qr_size = 25 * mm
+    qr_pad = 4 * mm
+    qr_box_w = qr_size + (qr_pad * 2)
+    logo_box_w = block_w - qr_box_w
+
+    pdf.setLineWidth(1.2)
+    pdf.setStrokeColor(HEADER_BLOCK_BORDER)
+    pdf.rect(block_x, block_y, block_w, block_h, stroke=1, fill=0)
+    pdf.line(block_x + logo_box_w, block_y, block_x + logo_box_w, block_y + block_h)
+
+    _draw_logo(pdf, block_x + 4 * mm, block_y + 5 * mm, logo_box_w - 8 * mm, block_h - 10 * mm)
+    _draw_qr(pdf, qr_payload, block_x + logo_box_w + qr_pad, block_y + qr_pad, qr_size)
+
+    text_x = PAGE_WIDTH - PAGE_MARGIN_X - 92 * mm
     pdf.setFillColor(TEXT_COLOR)
     pdf.setFont("Helvetica-Bold", 24)
-    pdf.drawString(x, top - 8, "Packing Slip")
+    pdf.drawString(text_x, top - 8, "Packing Slip")
 
-    pdf.setFont("Helvetica", 11)
-    details_top = top - 26
+    details_top = top - 28
     details = [
         ("Order #", external_order_ref),
         ("Order Date", order_date or "—"),
@@ -122,39 +143,18 @@ def _draw_header(
         ("Total items", str(item_count)),
     ]
     line_gap = 14
+    label_right_x = text_x + 33 * mm
+    value_x = label_right_x + 6
     for index, (label, value) in enumerate(details):
         row_y = details_top - (index * line_gap)
         pdf.setFont("Helvetica-Bold", 11)
-        pdf.drawString(x, row_y, label)
+        pdf.drawRightString(label_right_x, row_y, label)
         pdf.setFont("Helvetica", 11)
-        pdf.drawString(x + 56, row_y, value)
-
-    block_w = 74 * mm
-    block_h = 34 * mm
-    block_x = PAGE_WIDTH - PAGE_MARGIN_X - block_w
-    block_y = top - block_h + 2
-    left_w = 40 * mm
-
-    pdf.setLineWidth(1.4)
-    pdf.rect(block_x, block_y, block_w, block_h, stroke=1, fill=0)
-    pdf.setFillColor(TEXT_COLOR)
-    pdf.rect(block_x, block_y, left_w, block_h, stroke=0, fill=1)
-    pdf.setFillColor(HexColor("#ffffff"))
-    pdf.setFont("Helvetica-Bold", 28)
-    pdf.drawString(block_x + 10, block_y + block_h - 18, "BB")
-    pdf.setFont("Helvetica-Bold", 10)
-    pdf.drawString(block_x + 10, block_y + block_h - 31, "BUYBETTER")
-    pdf.setFont("Helvetica", 9)
-    pdf.drawString(block_x + 10, block_y + block_h - 42, "OPERATIONS")
-
-    qr_size = 27 * mm
-    qr_x = block_x + left_w + 6
-    qr_y = block_y + 3
-    _draw_qr(pdf, qr_payload, qr_x, qr_y, qr_size)
+        pdf.drawString(value_x, row_y, value)
 
 
 def _draw_identity_block(pdf: canvas.Canvas, *, x: float, top: float, label: str, lines: list[str]) -> None:
-    label_w = 28 * mm
+    label_w = 22 * mm
     pdf.setFillColor(TEXT_COLOR)
     pdf.setFont("Helvetica-Bold", 11)
     pdf.drawString(x, top, label)
@@ -178,21 +178,14 @@ def _draw_items_table_header(pdf: canvas.Canvas, *, x: float, top: float) -> flo
 
 
 def _draw_item_row(pdf: canvas.Canvas, *, x: float, top: float, line) -> None:
-    logo_w = 19 * mm
+    logo_w = 18 * mm
     logo_h = 12 * mm
     logo_x = x + 8
     logo_y = top - logo_h - 6
     pdf.setStrokeColor(LIGHT_BORDER)
-    pdf.setFillColor(LIGHT_FILL)
-    pdf.rect(logo_x, logo_y, logo_w, logo_h, stroke=1, fill=1)
-    pdf.setFillColor(TEXT_COLOR)
-    pdf.rect(logo_x + 2, logo_y + 3, 7, 6, stroke=0, fill=1)
     pdf.setFillColor(HexColor("#ffffff"))
-    pdf.setFont("Helvetica-Bold", 8)
-    pdf.drawCentredString(logo_x + 5.5, logo_y + 4.5, "B")
-    pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica-Bold", 5.8)
-    pdf.drawString(logo_x + 11, logo_y + 5.5, "BUYBETTER")
+    pdf.rect(logo_x, logo_y, logo_w, logo_h, stroke=1, fill=1)
+    _draw_logo(pdf, logo_x + 1.5, logo_y + 1.5, logo_w - 3, logo_h - 3)
 
     text_x = logo_x + logo_w + 10
     pdf.setFont("Helvetica-Bold", 11)
@@ -226,6 +219,21 @@ def _draw_qr(pdf: canvas.Canvas, payload: str, x: float, y: float, size: float) 
     drawing = Drawing(size, size, transform=[scale, 0, 0, scale, 0, 0])
     drawing.add(qr)
     renderPDF.draw(drawing, pdf, x, y)
+
+
+def _draw_logo(pdf: canvas.Canvas, x: float, y: float, width: float, height: float) -> None:
+    if not LOGO_PATH.exists():
+        return
+    logo = ImageReader(str(LOGO_PATH))
+    image_width, image_height = logo.getSize()
+    if not image_width or not image_height:
+        return
+    scale = min(width / image_width, height / image_height)
+    draw_w = image_width * scale
+    draw_h = image_height * scale
+    draw_x = x + ((width - draw_w) / 2)
+    draw_y = y + ((height - draw_h) / 2)
+    pdf.drawImage(logo, draw_x, draw_y, width=draw_w, height=draw_h, preserveAspectRatio=True, mask="auto")
 
 
 def _identity_lines(operation: OrderOperation) -> list[str]:
