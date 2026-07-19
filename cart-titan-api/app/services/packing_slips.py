@@ -154,27 +154,40 @@ def _draw_header(
 
 
 def _draw_bill_to_block(pdf: canvas.Canvas, *, x: float, top: float, lines: list[str]) -> None:
-    pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica-Bold", 8.5)
-    if lines:
-        pdf.drawString(x, top, lines[0])
-    pdf.setFont("Helvetica-Bold", 8)
-    line_gap = 9
-    for index, line in enumerate(lines[1:], start=1):
-        _draw_fit_text(pdf, line, x=x, y=top - (index * line_gap), max_width=54 * mm, font_name="Helvetica-Bold", font_size=8)
+    if not lines:
+        return
+    _draw_text_lines(
+        pdf,
+        lines,
+        x=x,
+        top=top,
+        max_width=54 * mm,
+        first_font_name="Helvetica-Bold",
+        first_font_size=8.5,
+        rest_font_name="Helvetica-Bold",
+        rest_font_size=8,
+        leading=10,
+    )
 
 
 def _draw_ship_to_block(pdf: canvas.Canvas, *, x: float, top: float, lines: list[str]) -> None:
     pdf.setFillColor(TEXT_COLOR)
     pdf.setFont("Helvetica-Bold", 8.5)
     pdf.drawString(x, top, "Ship To:")
-    pdf.setFont("Helvetica-Bold", 8.5)
-    if lines:
-        _draw_fit_text(pdf, lines[0], x=x + 18 * mm, y=top, max_width=56 * mm, font_name="Helvetica-Bold", font_size=8.5)
-    pdf.setFont("Helvetica-Bold", 8)
-    line_gap = 9
-    for index, line in enumerate(lines[1:], start=1):
-        _draw_fit_text(pdf, line, x=x + 18 * mm, y=top - (index * line_gap), max_width=64 * mm, font_name="Helvetica-Bold", font_size=8)
+    if not lines:
+        return
+    _draw_text_lines(
+        pdf,
+        lines,
+        x=x + 18 * mm,
+        top=top,
+        max_width=64 * mm,
+        first_font_name="Helvetica-Bold",
+        first_font_size=8.5,
+        rest_font_name="Helvetica-Bold",
+        rest_font_size=8,
+        leading=10,
+    )
 
 
 def _draw_items_table_header(pdf: canvas.Canvas, *, x: float, top: float) -> float:
@@ -208,19 +221,19 @@ def _draw_item_row(pdf: canvas.Canvas, *, x: float, top: float, line, currency_c
     unit_price = line_total / qty if qty else line_total
 
     pdf.setFont("Helvetica-Bold", 9.5)
-    pdf.drawString(text_x, top - 7, line.product_name_snapshot or "Unnamed item")
+    pdf.drawString(text_x, top - 6, line.product_name_snapshot or "Unnamed item")
     pdf.setFillColor(MUTED_TEXT_COLOR)
     pdf.setFont("Helvetica", 9)
     if line.sku:
-        pdf.drawString(text_x, top - 18, line.sku)
+        pdf.drawString(text_x, top - 17, line.sku)
     qty_text = str(qty)
     unit_text = _format_currency(unit_price, currency_code)
     total_text = _format_currency(line_total, currency_code)
     pdf.setFillColor(TEXT_COLOR)
     pdf.setFont("Helvetica-Bold", 9.5)
-    pdf.drawString(qty_x, top - 7, qty_text)
-    pdf.drawRightString(price_x, top - 7, unit_text)
-    pdf.drawRightString(total_x, top - 7, total_text)
+    pdf.drawString(qty_x, top - 6, qty_text)
+    pdf.drawRightString(price_x, top - 6, unit_text)
+    pdf.drawRightString(total_x, top - 6, total_text)
     pdf.setLineWidth(0.5)
     pdf.setStrokeColor(LIGHT_BORDER)
     pdf.line(left, top - 26, right, top - 26)
@@ -338,3 +351,40 @@ def _draw_fit_text(
         size -= 0.25
     pdf.setFont(font_name, size)
     pdf.drawString(x, y, text)
+
+
+def _draw_text_lines(
+    pdf: canvas.Canvas,
+    lines: list[str],
+    *,
+    x: float,
+    top: float,
+    max_width: float,
+    first_font_name: str,
+    first_font_size: float,
+    rest_font_name: str,
+    rest_font_size: float,
+    leading: float,
+) -> None:
+    for index, line in enumerate(lines):
+        y = top - (index * leading)
+        if index == 0:
+            _draw_fit_text(
+                pdf,
+                line,
+                x=x,
+                y=y,
+                max_width=max_width,
+                font_name=first_font_name,
+                font_size=first_font_size,
+            )
+        else:
+            _draw_fit_text(
+                pdf,
+                line,
+                x=x,
+                y=y,
+                max_width=max_width,
+                font_name=rest_font_name,
+                font_size=rest_font_size,
+            )
