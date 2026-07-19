@@ -839,205 +839,36 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
       <meta charset="utf-8" />
       <title>Cart Titan Packing Slips</title>
       <style>
-        :root {
-          color-scheme: light;
-          font-family: "Segoe UI", Arial, sans-serif;
+        @page {
+          size: A4 landscape;
+          margin: 10mm 12mm;
         }
-        * { box-sizing: border-box; }
-        body {
+        html, body {
           margin: 0;
-          padding: 24px 18px;
+          padding: 0;
           background: #ffffff;
           color: #111111;
+          font-family: Arial, Helvetica, sans-serif;
+        }
+        body {
+          padding: 12px 16px;
         }
         .sheet {
           width: 100%;
-          max-width: 920px;
-          margin: 0 auto 24px;
-          padding: 0;
-          background: #ffffff;
+          max-width: 1080px;
+          margin: 0 auto 18px;
           page-break-after: always;
         }
-        .sheet:last-child { page-break-after: auto; }
-        .header {
-          display: flex;
-          justify-content: space-between;
-          gap: 28px;
-          align-items: flex-start;
-          padding-bottom: 28px;
-        }
-        .title {
-          margin: 0 0 18px;
-          font-size: 28px;
-          line-height: 1.1;
-          font-weight: 700;
-        }
-        .summary {
-          display: grid;
-          gap: 6px;
-          font-size: 14px;
-          line-height: 1.45;
-        }
-        .summary strong {
-          font-weight: 700;
-          margin-right: 4px;
-        }
-        .brand {
-          display: grid;
-          grid-template-columns: 1fr 120px;
-          min-width: 300px;
-          border: 2px solid #111111;
-        }
-        .brand-copy {
-          display: grid;
-          align-content: center;
-          gap: 4px;
-          padding: 14px 16px;
-          background: #111111;
-          color: #ffffff;
-        }
-        .brand-copy strong {
-          font-size: 26px;
-          line-height: 0.95;
-          letter-spacing: 0.04em;
-        }
-        .brand-copy span {
-          font-size: 12px;
-          line-height: 1.2;
-          letter-spacing: 0.18em;
-          text-transform: uppercase;
-        }
-        .brand-qr {
-          display: grid;
-          place-items: center;
-          padding: 8px;
-          background: #ffffff;
-        }
-        .brand-qr img {
-          width: 92px;
-          height: 92px;
-          object-fit: contain;
-        }
-        .address-grid {
-          display: grid;
-          grid-template-columns: 140px minmax(0, 1fr) 140px minmax(0, 1fr);
-          gap: 18px 30px;
-          padding: 26px 0 26px;
-        }
-        .address-label {
-          margin: 0;
-          font-size: 14px;
-          line-height: 1.4;
-          font-weight: 700;
-        }
-        .address-block {
-          display: grid;
-          gap: 2px;
-          font-size: 14px;
-          line-height: 1.45;
-        }
-        .address-muted {
-          color: #4b5563;
-        }
-        .items-table {
-          width: 100%;
-          border-collapse: collapse;
-        }
-        .items-table thead th {
-          padding: 10px 8px 10px 12px;
-          border-top: 2px solid #111111;
-          border-bottom: 2px solid #111111;
-          font-size: 14px;
-          line-height: 1.4;
-          font-weight: 700;
-          text-align: left;
-        }
-        .items-table thead th:last-child,
-        .items-table tbody td:last-child {
-          text-align: right;
-        }
-        .items-table tbody td {
-          padding: 14px 8px 10px 12px;
-          vertical-align: top;
-          font-size: 14px;
-          line-height: 1.45;
-        }
-        .item-row {
-          display: grid;
-          grid-template-columns: minmax(0, 1fr);
-          align-items: start;
-        }
-        .item-title {
-          font-size: 14px;
-          line-height: 1.45;
-          font-weight: 700;
-        }
-        .item-meta {
-          margin-top: 2px;
-          color: #4b5563;
-          font-size: 13px;
-          line-height: 1.45;
-        }
-        .item-brand {
-          display: inline-grid;
-          grid-template-columns: 32px auto;
-          align-items: center;
-          gap: 8px;
-          margin-top: 10px;
-        }
-        .item-brand-mark {
-          width: 32px;
-          height: 32px;
-          display: grid;
-          place-items: center;
-          background: #111111;
-          color: #ffffff;
-          font-size: 18px;
-          line-height: 1;
-          font-weight: 700;
-        }
-        .item-brand-copy {
-          font-size: 11px;
-          line-height: 1.1;
-          letter-spacing: 0.16em;
-          text-transform: uppercase;
-          font-weight: 700;
-        }
-        .notes {
-          margin-top: 26px;
-        }
-        .notes h2 {
-          margin: 0 0 8px;
-          font-size: 14px;
-          line-height: 1.4;
-          font-weight: 700;
-        }
-        .notes p {
-          margin: 0;
-          color: #374151;
-          font-size: 14px;
-          line-height: 1.6;
-        }
-        .right {
-          text-align: right;
-        }
-        .qty {
-          display: inline-block;
-          padding-top: 18px;
-          font-size: 18px;
-          line-height: 1.1;
-          font-weight: 700;
+        .sheet:last-child {
+          page-break-after: auto;
         }
         @media print {
           body {
             padding: 0;
-            background: white;
           }
           .sheet {
             margin: 0;
             max-width: none;
-            border: 0;
-            padding: 12mm 14mm;
           }
         }
       </style>
@@ -1046,9 +877,10 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
       ${details
         .map((detail) => {
           const itemCount = detail.lines.reduce((sum, line) => sum + Number(line.quantity_ordered || 0), 0);
-          const customerLines = [
+          const displayDate = formatDateTime(detail.placed_at || detail.created_at || "").replace(",", "");
+          const identityLines = [
             detail.customer_name_snapshot,
-            detail.id ? `Cart Titan ID ${detail.id}` : null,
+            detail.customer_ref || null,
             detail.odoo_sale_order_ref ? `Order ref ${detail.odoo_sale_order_ref}` : null,
             detail.odoo_delivery_ref ? `Delivery ref ${detail.odoo_delivery_ref}` : null,
           ].filter(Boolean);
@@ -1056,69 +888,72 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
             .map(
               (line, index) => `
                 <tr>
-                  <td>
-                    <div class="item-row">
-                      <div>
-                        <div class="item-title">${escapeHtml(line.product_name_snapshot)}${line.variant_name_snapshot ? ` - ${escapeHtml(line.variant_name_snapshot)}` : ""}</div>
-                        <div class="item-meta">${escapeHtml(line.sku || `SKU-${index + 1}`)}</div>
-                        <div class="item-brand">
-                          <span class="item-brand-mark">B</span>
-                          <span class="item-brand-copy">BuyBetter</span>
+                  <td style="padding: 14px 10px 12px 12px; vertical-align: top;">
+                    <div style="display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 18px; align-items: start;">
+                      <div style="width: 78px; height: 52px; background: #f3f4f6; border: 1px solid #e5e7eb; display: grid; place-items: center;">
+                        <div style="display: grid; grid-template-columns: 26px auto; gap: 6px; align-items: center;">
+                          <span style="width: 26px; height: 26px; background: #111111; color: #ffffff; display: grid; place-items: center; font-size: 15px; font-weight: 700;">B</span>
+                          <span style="font-size: 8px; line-height: 1.1; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #111111;">BuyBetter</span>
                         </div>
+                      </div>
+                      <div>
+                        <div style="font-size: 14px; line-height: 1.45; font-weight: 700;">${escapeHtml(line.product_name_snapshot)}${line.variant_name_snapshot ? ` - ${escapeHtml(line.variant_name_snapshot)}` : ""}</div>
+                        <div style="margin-top: 2px; font-size: 13px; line-height: 1.45; color: #4b5563;">${escapeHtml(line.sku || `SKU-${index + 1}`)}</div>
                       </div>
                     </div>
                   </td>
-                  <td class="right"><span class="qty">X ${escapeHtml(line.quantity_ordered)}</span></td>
+                  <td style="padding: 18px 0 12px; vertical-align: top; text-align: right; font-size: 18px; line-height: 1.1; font-weight: 700;">X ${escapeHtml(line.quantity_ordered)}</td>
                 </tr>
               `,
             )
             .join("");
           return `
             <article class="sheet">
-              <div class="header">
-                <div>
-                  <h1 class="title">Packing Slip</h1>
-                  <div class="summary">
-                    <div><strong>Order #</strong> ${escapeHtml(detail.external_order_ref)}</div>
-                    <div><strong>Order Date</strong> ${escapeHtml(formatDateTime(detail.placed_at || detail.created_at || ""))}</div>
+              <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 32px; margin-bottom: 54px;">
+                <div style="min-width: 0;">
+                  <h1 style="margin: 0 0 20px; font-size: 36px; line-height: 1.05; font-weight: 700;">Packing Slip</h1>
+                  <div style="display: grid; gap: 4px; font-size: 14px; line-height: 1.45;">
+                    <div><strong>Order #</strong>${escapeHtml(detail.external_order_ref)}</div>
+                    <div><strong>Order Date</strong> ${escapeHtml(displayDate || "—")}</div>
                     <div><strong>Shipping</strong> ${escapeHtml(titleCase(detail.route_code || "standard_delivery"))}</div>
                     <div><strong>Total items</strong> ${escapeHtml(itemCount)}</div>
                   </div>
                 </div>
-                <div class="brand">
-                  <div class="brand-copy">
-                    <strong>BUYBETTER</strong>
-                    <span>Operations</span>
+                <div style="display: grid; grid-template-columns: 1fr 130px; min-width: 248px; border: 2px solid #111111;">
+                  <div style="padding: 14px 16px 12px; background: #111111; color: #ffffff;">
+                    <div style="font-size: 44px; line-height: 0.92; font-weight: 700; letter-spacing: 0.02em;">BB</div>
+                    <div style="margin-top: 8px; font-size: 14px; line-height: 1.1; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase;">BuyBetter</div>
                   </div>
-                  <div class="brand-qr">
-                    <img src="${qrById[detail.id]}" alt="QR for ${escapeHtml(detail.external_order_ref)}" />
+                  <div style="display: grid; place-items: center; padding: 8px; background: #ffffff;">
+                    <img src="${qrById[detail.id]}" alt="QR for ${escapeHtml(detail.external_order_ref)}" style="width: 102px; height: 102px; object-fit: contain;" />
                   </div>
                 </div>
               </div>
-              <section class="address-grid">
-                <h2 class="address-label">Bill to</h2>
-                <div class="address-block">
-                  ${customerLines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}
+              <div style="display: grid; grid-template-columns: 110px minmax(0, 1fr) 110px minmax(0, 1fr); gap: 18px 34px; margin-bottom: 26px;">
+                <div style="font-size: 14px; line-height: 1.4; font-weight: 700;">Bill to</div>
+                <div style="display: grid; gap: 2px; font-size: 14px; line-height: 1.45;">
+                  ${identityLines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}
                 </div>
-                <h2 class="address-label">Ship to</h2>
-                <div class="address-block">
-                  ${customerLines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}
-                  <div class="address-muted">${escapeHtml(titleCase(detail.current_status))}</div>
+                <div style="font-size: 14px; line-height: 1.4; font-weight: 700;">Ship to</div>
+                <div style="display: grid; gap: 2px; font-size: 14px; line-height: 1.45;">
+                  ${identityLines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}
                 </div>
-              </section>
-              <table class="items-table">
+              </div>
+              <table style="width: 100%; border-collapse: collapse;">
                 <thead>
                   <tr>
-                    <th>Item Description</th>
-                    <th>Qty</th>
+                    <th style="padding: 10px 8px 10px 12px; border-top: 2px solid #111111; border-bottom: 2px solid #111111; text-align: left; font-size: 14px; line-height: 1.4; font-weight: 700;">Item Description</th>
+                    <th style="padding: 10px 0 10px 8px; border-top: 2px solid #111111; border-bottom: 2px solid #111111; text-align: right; font-size: 14px; line-height: 1.4; font-weight: 700;">Qty</th>
                   </tr>
                 </thead>
-                <tbody>${items}</tbody>
+                <tbody>
+                  ${items}
+                </tbody>
               </table>
-              <section class="notes">
-                <h2>Notes</h2>
-                <p>Print for picking and QC workflow. Route ${escapeHtml(titleCase(detail.route_code || "standard_delivery"))}. Status ${escapeHtml(titleCase(detail.current_status))}.</p>
-              </section>
+              <div style="margin-top: 28px;">
+                <h2 style="margin: 0 0 10px; font-size: 14px; line-height: 1.4; font-weight: 700;">Notes</h2>
+                <p style="margin: 0; font-size: 14px; line-height: 1.55; color: #374151;">Print for picking and QC workflow.</p>
+              </div>
             </article>
           `;
         })
