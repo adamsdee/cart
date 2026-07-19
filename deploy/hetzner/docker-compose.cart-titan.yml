@@ -18,7 +18,7 @@ services:
 
   cart-titan-api:
     build:
-      context: ../../../../cart-titan-api
+      context: ../../cart-titan-api
     container_name: cart-titan-api
     restart: unless-stopped
     env_file:
@@ -32,7 +32,7 @@ services:
 
   cart-titan-web:
     build:
-      context: ../../../../cart-titan-web
+      context: ../../cart-titan-web
       args:
         VITE_CART_TITAN_API_URL: ${VITE_CART_TITAN_API_URL:-https://orders.buybetter.ng/api}
     container_name: cart-titan-web
