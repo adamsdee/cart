@@ -1038,6 +1038,60 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
   </html>
 `;
 
+const renderPackingSlipErrorDocument = (message) => `
+  <!doctype html>
+  <html lang="en">
+    <head>
+      <meta charset="utf-8" />
+      <title>Cart Titan Packing Slip Error</title>
+      <style>
+        body {
+          margin: 0;
+          min-height: 100vh;
+          display: grid;
+          place-items: center;
+          padding: 24px;
+          background: #f5f2eb;
+          color: #111827;
+          font-family: "Instrument Sans", "Segoe UI", sans-serif;
+        }
+        .card {
+          width: min(560px, 100%);
+          padding: 24px;
+          border: 1px solid #d6d3d1;
+          border-radius: 20px;
+          background: #fffdf8;
+          box-shadow: rgba(0, 0, 0, 0.06) 0 10px 30px;
+        }
+        h1 {
+          margin: 0 0 10px;
+          font-size: 24px;
+          line-height: 1.2;
+        }
+        p {
+          margin: 0;
+          color: #57534e;
+          font-size: 15px;
+          line-height: 1.6;
+        }
+      </style>
+    </head>
+    <body>
+      <article class="card">
+        <h1>Packing slip could not be prepared</h1>
+        <p>${escapeHtml(message || "Something went wrong while generating this packing slip.")}</p>
+      </article>
+    </body>
+  </html>
+`;
+
+const writePopupDocument = (popup, html) => {
+  const blob = new Blob([html], { type: "text/html" });
+  const url = URL.createObjectURL(blob);
+  popup.location.replace(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+};
+
 const openPackingSlipWindow = async (orderIds, options = {}) => {
   const uniqueIds = [...new Set(orderIds.filter(Boolean))];
   if (!uniqueIds.length) {
@@ -1045,7 +1099,7 @@ const openPackingSlipWindow = async (orderIds, options = {}) => {
     render();
     return;
   }
-  const printWindow = window.open("", "_blank", "noopener,noreferrer");
+  const printWindow = window.open("about:blank", "_blank");
   if (!printWindow) {
     state.error = "Allow pop-ups so Cart Titan can open the packing slip.";
     render();
@@ -1066,9 +1120,7 @@ const openPackingSlipWindow = async (orderIds, options = {}) => {
       ]),
     );
     const qrById = Object.fromEntries(qrEntries);
-    printWindow.document.open();
-    printWindow.document.write(renderPackingSlipDocument(details, qrById, options));
-    printWindow.document.close();
+    writePopupDocument(printWindow, renderPackingSlipDocument(details, qrById, options));
     if (options.recordPrintBatch !== false) {
       await api("/orders/print-batches", {
         method: "POST",
@@ -1078,6 +1130,9 @@ const openPackingSlipWindow = async (orderIds, options = {}) => {
     state.selectedOrderIds.clear();
     await refresh();
   });
+  if (state.error) {
+    writePopupDocument(printWindow, renderPackingSlipErrorDocument(state.error));
+  }
 };
 
 const handlePrintOrderIds = async (orderIds, note) =>
