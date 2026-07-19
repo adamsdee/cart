@@ -864,11 +864,11 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
           justify-content: space-between;
           gap: 28px;
           align-items: flex-start;
-          padding-bottom: 24px;
+          padding-bottom: 28px;
         }
         .title {
           margin: 0 0 18px;
-          font-size: 26px;
+          font-size: 28px;
           line-height: 1.1;
           font-weight: 700;
         }
@@ -880,30 +880,31 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
         }
         .summary strong {
           font-weight: 700;
+          margin-right: 4px;
         }
         .brand {
           display: grid;
           grid-template-columns: 1fr 120px;
-          min-width: 280px;
+          min-width: 300px;
           border: 2px solid #111111;
         }
         .brand-copy {
           display: grid;
           align-content: center;
-          gap: 2px;
+          gap: 4px;
           padding: 14px 16px;
           background: #111111;
           color: #ffffff;
         }
         .brand-copy strong {
-          font-size: 36px;
+          font-size: 26px;
           line-height: 0.95;
-          letter-spacing: 0.02em;
+          letter-spacing: 0.04em;
         }
         .brand-copy span {
-          font-size: 14px;
+          font-size: 12px;
           line-height: 1.2;
-          letter-spacing: 0.22em;
+          letter-spacing: 0.18em;
           text-transform: uppercase;
         }
         .brand-qr {
@@ -920,8 +921,8 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
         .address-grid {
           display: grid;
           grid-template-columns: 140px minmax(0, 1fr) 140px minmax(0, 1fr);
-          gap: 18px 26px;
-          padding: 28px 0 22px;
+          gap: 18px 30px;
+          padding: 26px 0 26px;
         }
         .address-label {
           margin: 0;
@@ -943,9 +944,9 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
           border-collapse: collapse;
         }
         .items-table thead th {
-          padding: 10px 10px 10px 12px;
-          border-top: 2px solid #3f3f46;
-          border-bottom: 2px solid #3f3f46;
+          padding: 10px 8px 10px 12px;
+          border-top: 2px solid #111111;
+          border-bottom: 2px solid #111111;
           font-size: 14px;
           line-height: 1.4;
           font-weight: 700;
@@ -956,26 +957,15 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
           text-align: right;
         }
         .items-table tbody td {
-          padding: 12px;
+          padding: 14px 8px 10px 12px;
           vertical-align: top;
           font-size: 14px;
           line-height: 1.45;
         }
         .item-row {
           display: grid;
-          grid-template-columns: 72px minmax(0, 1fr);
-          gap: 18px;
+          grid-template-columns: minmax(0, 1fr);
           align-items: start;
-        }
-        .thumb {
-          width: 64px;
-          height: 64px;
-          border: 1px solid #e5e7eb;
-          background: #f5f5f5;
-          display: grid;
-          place-items: center;
-          font-size: 11px;
-          color: #6b7280;
         }
         .item-title {
           font-size: 14px;
@@ -988,14 +978,30 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
           font-size: 13px;
           line-height: 1.45;
         }
-        .barcode {
-          display: inline-block;
-          margin-top: 8px;
-          padding: 2px 0;
-          font-family: "Libre Barcode 39", "Courier New", monospace;
-          font-size: 28px;
+        .item-brand {
+          display: inline-grid;
+          grid-template-columns: 32px auto;
+          align-items: center;
+          gap: 8px;
+          margin-top: 10px;
+        }
+        .item-brand-mark {
+          width: 32px;
+          height: 32px;
+          display: grid;
+          place-items: center;
+          background: #111111;
+          color: #ffffff;
+          font-size: 18px;
           line-height: 1;
-          letter-spacing: 0.06em;
+          font-weight: 700;
+        }
+        .item-brand-copy {
+          font-size: 11px;
+          line-height: 1.1;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+          font-weight: 700;
         }
         .notes {
           margin-top: 26px;
@@ -1012,15 +1018,14 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
           font-size: 14px;
           line-height: 1.6;
         }
-        .mono {
-          font-family: "Courier New", monospace;
-        }
         .right {
           text-align: right;
         }
         .qty {
-          font-size: 24px;
-          line-height: 1;
+          display: inline-block;
+          padding-top: 18px;
+          font-size: 18px;
+          line-height: 1.1;
           font-weight: 700;
         }
         @media print {
@@ -1043,7 +1048,7 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
           const itemCount = detail.lines.reduce((sum, line) => sum + Number(line.quantity_ordered || 0), 0);
           const customerLines = [
             detail.customer_name_snapshot,
-            detail.customer_ref || null,
+            detail.id ? `Cart Titan ID ${detail.id}` : null,
             detail.odoo_sale_order_ref ? `Order ref ${detail.odoo_sale_order_ref}` : null,
             detail.odoo_delivery_ref ? `Delivery ref ${detail.odoo_delivery_ref}` : null,
           ].filter(Boolean);
@@ -1053,11 +1058,13 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
                 <tr>
                   <td>
                     <div class="item-row">
-                      <div class="thumb">Item</div>
                       <div>
                         <div class="item-title">${escapeHtml(line.product_name_snapshot)}${line.variant_name_snapshot ? ` - ${escapeHtml(line.variant_name_snapshot)}` : ""}</div>
                         <div class="item-meta">${escapeHtml(line.sku || `SKU-${index + 1}`)}</div>
-                        <div class="barcode mono">| | | ${escapeHtml(line.sku || `SKU-${index + 1}`)} | | |</div>
+                        <div class="item-brand">
+                          <span class="item-brand-mark">B</span>
+                          <span class="item-brand-copy">BuyBetter</span>
+                        </div>
                       </div>
                     </div>
                   </td>
@@ -1072,7 +1079,7 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
                 <div>
                   <h1 class="title">Packing Slip</h1>
                   <div class="summary">
-                    <div><strong>Order #</strong>${escapeHtml(detail.external_order_ref)}</div>
+                    <div><strong>Order #</strong> ${escapeHtml(detail.external_order_ref)}</div>
                     <div><strong>Order Date</strong> ${escapeHtml(formatDateTime(detail.placed_at || detail.created_at || ""))}</div>
                     <div><strong>Shipping</strong> ${escapeHtml(titleCase(detail.route_code || "standard_delivery"))}</div>
                     <div><strong>Total items</strong> ${escapeHtml(itemCount)}</div>
@@ -1080,8 +1087,8 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
                 </div>
                 <div class="brand">
                   <div class="brand-copy">
-                    <strong>CT</strong>
-                    <span>Cart Titan</span>
+                    <strong>BUYBETTER</strong>
+                    <span>Operations</span>
                   </div>
                   <div class="brand-qr">
                     <img src="${qrById[detail.id]}" alt="QR for ${escapeHtml(detail.external_order_ref)}" />
@@ -1096,7 +1103,7 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
                 <h2 class="address-label">Ship to</h2>
                 <div class="address-block">
                   ${customerLines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}
-                  <div class="address-muted">Cart Titan ID ${escapeHtml(detail.id)}</div>
+                  <div class="address-muted">${escapeHtml(titleCase(detail.current_status))}</div>
                 </div>
               </section>
               <table class="items-table">
@@ -1110,7 +1117,7 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
               </table>
               <section class="notes">
                 <h2>Notes</h2>
-                <p>Route: ${escapeHtml(titleCase(detail.current_status))}. Print for picking and QC workflow.</p>
+                <p>Print for picking and QC workflow. Route ${escapeHtml(titleCase(detail.route_code || "standard_delivery"))}. Status ${escapeHtml(titleCase(detail.current_status))}.</p>
               </section>
             </article>
           `;
