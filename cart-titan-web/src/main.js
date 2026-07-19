@@ -841,7 +841,7 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
       <style>
         @page {
           size: A4 landscape;
-          margin: 10mm 12mm;
+          margin: 9mm 12mm;
         }
         html, body {
           margin: 0;
@@ -851,12 +851,12 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
           font-family: Arial, Helvetica, sans-serif;
         }
         body {
-          padding: 12px 16px;
+          padding: 8px 10px;
         }
         .sheet {
           width: 100%;
-          max-width: 1080px;
-          margin: 0 auto 18px;
+          max-width: 1020px;
+          margin: 0 auto 12px;
           page-break-after: always;
         }
         .sheet:last-child {
@@ -878,6 +878,7 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
         .map((detail) => {
           const itemCount = detail.lines.reduce((sum, line) => sum + Number(line.quantity_ordered || 0), 0);
           const displayDate = formatDateTime(detail.placed_at || detail.created_at || "").replace(",", "");
+          const routeLabel = titleCase(detail.route_code || "standard_delivery").replace(" Delivery", "");
           const identityLines = [
             detail.customer_name_snapshot,
             detail.customer_ref || null,
@@ -888,71 +889,72 @@ const renderPackingSlipDocument = (details, qrById, options = {}) => `
             .map(
               (line, index) => `
                 <tr>
-                  <td style="padding: 14px 10px 12px 12px; vertical-align: top;">
-                    <div style="display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 18px; align-items: start;">
-                      <div style="width: 78px; height: 52px; background: #f3f4f6; border: 1px solid #e5e7eb; display: grid; place-items: center;">
-                        <div style="display: grid; grid-template-columns: 26px auto; gap: 6px; align-items: center;">
-                          <span style="width: 26px; height: 26px; background: #111111; color: #ffffff; display: grid; place-items: center; font-size: 15px; font-weight: 700;">B</span>
-                          <span style="font-size: 8px; line-height: 1.1; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #111111;">BuyBetter</span>
+                  <td style="padding: 14px 6px 12px 12px; vertical-align: top;">
+                    <div style="display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 14px; align-items: start;">
+                      <div style="width: 72px; height: 48px; background: #f8f8f8; border: 1px solid #d4d4d4; display: grid; place-items: center;">
+                        <div style="display: grid; grid-template-columns: 24px auto; gap: 6px; align-items: center;">
+                          <span style="width: 24px; height: 24px; background: #111111; color: #ffffff; display: grid; place-items: center; font-size: 14px; font-weight: 700;">B</span>
+                          <span style="font-size: 8px; line-height: 1.05; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #111111;">BuyBetter</span>
                         </div>
                       </div>
                       <div>
-                        <div style="font-size: 14px; line-height: 1.45; font-weight: 700;">${escapeHtml(line.product_name_snapshot)}${line.variant_name_snapshot ? ` - ${escapeHtml(line.variant_name_snapshot)}` : ""}</div>
-                        <div style="margin-top: 2px; font-size: 13px; line-height: 1.45; color: #4b5563;">${escapeHtml(line.sku || `SKU-${index + 1}`)}</div>
+                        <div style="font-size: 14px; line-height: 1.35; font-weight: 700;">${escapeHtml(line.product_name_snapshot)}${line.variant_name_snapshot ? ` - ${escapeHtml(line.variant_name_snapshot)}` : ""}</div>
+                        <div style="margin-top: 3px; font-size: 13px; line-height: 1.35; color: #444444;">${escapeHtml(line.sku || `SKU-${index + 1}`)}</div>
                       </div>
                     </div>
                   </td>
-                  <td style="padding: 18px 0 12px; vertical-align: top; text-align: right; font-size: 18px; line-height: 1.1; font-weight: 700;">X ${escapeHtml(line.quantity_ordered)}</td>
+                  <td style="padding: 18px 2px 12px 8px; vertical-align: top; text-align: right; font-size: 16px; line-height: 1.1; font-weight: 700;">X ${escapeHtml(line.quantity_ordered)}</td>
                 </tr>
               `,
             )
             .join("");
           return `
             <article class="sheet">
-              <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 32px; margin-bottom: 54px;">
+              <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-bottom: 40px;">
                 <div style="min-width: 0;">
-                  <h1 style="margin: 0 0 20px; font-size: 36px; line-height: 1.05; font-weight: 700;">Packing Slip</h1>
-                  <div style="display: grid; gap: 4px; font-size: 14px; line-height: 1.45;">
-                    <div><strong>Order #</strong>${escapeHtml(detail.external_order_ref)}</div>
+                  <h1 style="margin: 0 0 18px; font-size: 34px; line-height: 1.02; font-weight: 700;">Packing Slip</h1>
+                  <div style="display: grid; gap: 3px; font-size: 13px; line-height: 1.35;">
+                    <div><strong>Order #</strong> ${escapeHtml(detail.external_order_ref)}</div>
                     <div><strong>Order Date</strong> ${escapeHtml(displayDate || "—")}</div>
-                    <div><strong>Shipping</strong> ${escapeHtml(titleCase(detail.route_code || "standard_delivery"))}</div>
+                    <div><strong>Shipping</strong> ${escapeHtml(routeLabel)}${detail.odoo_delivery_ref ? ` (${escapeHtml(detail.odoo_delivery_ref)})` : ""}</div>
                     <div><strong>Total items</strong> ${escapeHtml(itemCount)}</div>
                   </div>
                 </div>
-                <div style="display: grid; grid-template-columns: 1fr 130px; min-width: 248px; border: 2px solid #111111;">
-                  <div style="padding: 14px 16px 12px; background: #111111; color: #ffffff;">
-                    <div style="font-size: 44px; line-height: 0.92; font-weight: 700; letter-spacing: 0.02em;">BB</div>
-                    <div style="margin-top: 8px; font-size: 14px; line-height: 1.1; font-weight: 700; letter-spacing: 0.2em; text-transform: uppercase;">BuyBetter</div>
+                <div style="display: grid; grid-template-columns: 1fr 126px; min-width: 274px; border: 2px solid #111111;">
+                  <div style="padding: 12px 14px 10px; background: #111111; color: #ffffff; min-height: 98px;">
+                    <div style="font-size: 40px; line-height: 0.92; font-weight: 700; letter-spacing: 0.02em;">BB</div>
+                    <div style="margin-top: 10px; font-size: 12px; line-height: 1.05; font-weight: 700; letter-spacing: 0.22em; text-transform: uppercase;">BuyBetter</div>
+                    <div style="margin-top: 4px; font-size: 11px; line-height: 1.1; letter-spacing: 0.12em; text-transform: uppercase;">Operations</div>
                   </div>
-                  <div style="display: grid; place-items: center; padding: 8px; background: #ffffff;">
-                    <img src="${qrById[detail.id]}" alt="QR for ${escapeHtml(detail.external_order_ref)}" style="width: 102px; height: 102px; object-fit: contain;" />
+                  <div style="display: grid; place-items: center; padding: 8px; background: #ffffff; min-height: 98px;">
+                    <img src="${qrById[detail.id]}" alt="QR for ${escapeHtml(detail.external_order_ref)}" style="width: 98px; height: 98px; object-fit: contain;" />
                   </div>
                 </div>
               </div>
-              <div style="display: grid; grid-template-columns: 110px minmax(0, 1fr) 110px minmax(0, 1fr); gap: 18px 34px; margin-bottom: 26px;">
-                <div style="font-size: 14px; line-height: 1.4; font-weight: 700;">Bill to</div>
-                <div style="display: grid; gap: 2px; font-size: 14px; line-height: 1.45;">
+              <div style="display: grid; grid-template-columns: 100px minmax(0, 1fr) 100px minmax(0, 1fr); gap: 14px 30px; margin-bottom: 22px;">
+                <div style="font-size: 14px; line-height: 1.35; font-weight: 700;">Bill to</div>
+                <div style="display: grid; gap: 2px; font-size: 14px; line-height: 1.35;">
                   ${identityLines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}
                 </div>
-                <div style="font-size: 14px; line-height: 1.4; font-weight: 700;">Ship to</div>
-                <div style="display: grid; gap: 2px; font-size: 14px; line-height: 1.45;">
+                <div style="font-size: 14px; line-height: 1.35; font-weight: 700;">Ship to</div>
+                <div style="display: grid; gap: 2px; font-size: 14px; line-height: 1.35;">
                   ${identityLines.map((line) => `<div>${escapeHtml(line)}</div>`).join("")}
                 </div>
               </div>
               <table style="width: 100%; border-collapse: collapse;">
                 <thead>
                   <tr>
-                    <th style="padding: 10px 8px 10px 12px; border-top: 2px solid #111111; border-bottom: 2px solid #111111; text-align: left; font-size: 14px; line-height: 1.4; font-weight: 700;">Item Description</th>
-                    <th style="padding: 10px 0 10px 8px; border-top: 2px solid #111111; border-bottom: 2px solid #111111; text-align: right; font-size: 14px; line-height: 1.4; font-weight: 700;">Qty</th>
+                    <th style="padding: 10px 8px 10px 12px; border-top: 1px solid #111111; border-bottom: 1px solid #111111; text-align: left; font-size: 14px; line-height: 1.35; font-weight: 700;">Item Description</th>
+                    <th style="padding: 10px 2px 10px 8px; border-top: 1px solid #111111; border-bottom: 1px solid #111111; text-align: right; font-size: 14px; line-height: 1.35; font-weight: 700;">Qty</th>
                   </tr>
                 </thead>
                 <tbody>
                   ${items}
                 </tbody>
               </table>
-              <div style="margin-top: 28px;">
-                <h2 style="margin: 0 0 10px; font-size: 14px; line-height: 1.4; font-weight: 700;">Notes</h2>
-                <p style="margin: 0; font-size: 14px; line-height: 1.55; color: #374151;">Print for picking and QC workflow.</p>
+              <div style="margin-top: 20px;">
+                <h2 style="margin: 0 0 8px; font-size: 14px; line-height: 1.35; font-weight: 700;">Notes</h2>
+                <p style="margin: 0; font-size: 14px; line-height: 1.45; color: #333333;">Print for picking and QC workflow.</p>
               </div>
             </article>
           `;

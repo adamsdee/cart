@@ -225,11 +225,14 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
         current_status=operation.current_status,
         payment_state=operation.payment_state,
         customer_name_snapshot=operation.customer_name_snapshot,
+        customer_ref=operation.customer_ref,
         currency_code=operation.currency_code,
         order_total_amount=operation.order_total_amount,
         checkout_delivery_charge_amount=operation.checkout_delivery_charge_amount,
         odoo_sale_order_ref=operation.odoo_sale_order_ref,
         odoo_delivery_ref=operation.odoo_delivery_ref,
+        placed_at=operation.placed_at,
+        created_at=operation.created_at,
         lines=[
             OrderLineResponse(
                 id=line.id,

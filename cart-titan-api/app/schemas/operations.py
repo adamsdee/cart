@@ -126,11 +126,14 @@ class OrderDetailResponse(BaseModel):
     current_status: str
     payment_state: str
     customer_name_snapshot: str
+    customer_ref: str | None = None
     currency_code: str
     order_total_amount: Decimal
     checkout_delivery_charge_amount: Decimal | None
     odoo_sale_order_ref: str | None
     odoo_delivery_ref: str | None
+    placed_at: datetime | None = None
+    created_at: datetime | None = None
     lines: list[OrderLineResponse]
     assignments: list[AssignmentResponse]
     resolutions: list[ResolutionCaseResponse]
