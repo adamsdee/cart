@@ -20,14 +20,14 @@ from app.models.operations import OrderOperation
 from app.repositories.operations import get_order_operation_context
 
 PAGE_WIDTH, PAGE_HEIGHT = letter
-PAGE_MARGIN_X = 14 * mm
-PAGE_MARGIN_Y = 12 * mm
+PAGE_MARGIN_X = 13 * mm
+PAGE_MARGIN_Y = 10 * mm
 CONTENT_WIDTH = PAGE_WIDTH - (PAGE_MARGIN_X * 2)
 CONTENT_HEIGHT = PAGE_HEIGHT - (PAGE_MARGIN_Y * 2)
 TEXT_COLOR = HexColor("#111111")
 MUTED_TEXT_COLOR = HexColor("#444444")
 LIGHT_BORDER = HexColor("#d4d4d4")
-LIGHT_FILL = HexColor("#f8f8f8")
+LIGHT_FILL = HexColor("#f2f2f2")
 HEADER_BLOCK_BORDER = HexColor("#111111")
 LOGO_PATH = Path(__file__).resolve().parent.parent / "assets" / "buybetter-logo.png"
 
@@ -70,9 +70,13 @@ def _draw_order(pdf: canvas.Canvas, operation: OrderOperation, lines) -> None:
     x = PAGE_MARGIN_X
     top = PAGE_HEIGHT - PAGE_MARGIN_Y
 
+    pdf.setStrokeColor(HEADER_BLOCK_BORDER)
+    pdf.setLineWidth(0.8)
+    pdf.rect(x, PAGE_MARGIN_Y, CONTENT_WIDTH, CONTENT_HEIGHT, stroke=1, fill=0)
+
     _draw_header(
         pdf,
-        x=x,
+        x=x + 5 * mm,
         top=top,
         external_order_ref=operation.external_order_ref,
         order_date=order_date,
@@ -81,26 +85,27 @@ def _draw_order(pdf: canvas.Canvas, operation: OrderOperation, lines) -> None:
         qr_payload=str(operation.id),
     )
 
-    address_top = top - 43 * mm
-    identity_lines = _identity_lines(operation)
-    _draw_bill_to_block(pdf, x=x, top=address_top, lines=identity_lines)
-    _draw_ship_to_block(pdf, x=x + 58 * mm, top=address_top - 19 * mm, lines=identity_lines)
+    address_top = top - 28 * mm
+    company_lines = _company_lines(operation)
+    ship_to_lines = _ship_to_lines(operation)
+    _draw_bill_to_block(pdf, x=x + 8 * mm, top=address_top - 13 * mm, lines=company_lines)
+    _draw_ship_to_block(pdf, x=x + 64 * mm, top=address_top - 16 * mm, lines=ship_to_lines)
 
     table_top = address_top - 56 * mm
     y = _draw_items_table_header(pdf, x=x, top=table_top)
-    row_height = 18 * mm
+    row_height = 16 * mm
     bottom_limit = PAGE_MARGIN_Y + 28 * mm
 
     for line in lines:
         if y - row_height < bottom_limit:
             pdf.showPage()
             y = _draw_items_table_header(pdf, x=x, top=PAGE_HEIGHT - PAGE_MARGIN_Y - 12 * mm)
-        _draw_item_row(pdf, x=x, top=y, line=line)
+        _draw_item_row(pdf, x=x, top=y, line=line, currency_code=operation.currency_code)
         y -= row_height
 
-    totals_top = max(y - 5 * mm, PAGE_MARGIN_Y + 15 * mm)
+    totals_top = max(y - 5 * mm, PAGE_MARGIN_Y + 18 * mm)
     _draw_totals(pdf, x=x, top=totals_top, operation=operation, lines=lines)
-    _draw_notes(pdf, x=x, top=max(totals_top - 2 * mm, PAGE_MARGIN_Y + 8 * mm))
+    _draw_notes(pdf, x=x + 8 * mm, top=max(totals_top - 2 * mm, PAGE_MARGIN_Y + 10 * mm))
 
 
 def _draw_header(
@@ -114,100 +119,90 @@ def _draw_header(
     item_count: int,
     qr_payload: str,
 ) -> None:
-    block_w = 68 * mm
-    block_h = 26 * mm
-    block_x = x
-    block_y = top - block_h + 2
-    qr_size = 18 * mm
-    qr_pad = 4 * mm
-    qr_box_w = qr_size + (qr_pad * 2)
-    logo_box_w = block_w - qr_box_w
-
-    pdf.setLineWidth(1.2)
-    pdf.setStrokeColor(HEADER_BLOCK_BORDER)
-    pdf.rect(block_x, block_y, block_w, block_h, stroke=1, fill=0)
-    pdf.line(block_x + logo_box_w, block_y, block_x + logo_box_w, block_y + block_h)
-
-    _draw_logo(pdf, block_x + 3 * mm, block_y + 3 * mm, logo_box_w - 6 * mm, block_h - 6 * mm)
-    _draw_qr(pdf, qr_payload, block_x + logo_box_w + qr_pad, block_y + qr_pad, qr_size)
-
+    title_bar_w = CONTENT_WIDTH - (10 * mm)
     title_bar_x = x
     title_bar_y = top - 8 * mm
-    title_bar_h = 9 * mm
-    pdf.setFillColor(HexColor("#f3f3f3"))
-    pdf.rect(title_bar_x, title_bar_y, CONTENT_WIDTH, title_bar_h, stroke=0, fill=1)
+    title_bar_h = 7 * mm
+    pdf.setFillColor(LIGHT_FILL)
+    pdf.rect(title_bar_x, title_bar_y, title_bar_w, title_bar_h, stroke=0, fill=1)
     pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica-Bold", 10)
-    pdf.drawCentredString(title_bar_x + (CONTENT_WIDTH / 2), title_bar_y + 2.8 * mm, f"Packing Slip for Order #{external_order_ref}")
+    pdf.setFont("Helvetica-Bold", 9.5)
+    pdf.drawCentredString(title_bar_x + (title_bar_w / 2), title_bar_y + 2.2 * mm, f"Packing Slip for Order #{external_order_ref}")
 
-    details_top = top - 29 * mm
+    logo_x = x
+    logo_y = top - 29 * mm
+    _draw_logo(pdf, logo_x, logo_y - 8 * mm, 32 * mm, 11 * mm)
+
+    details_top = top - 18 * mm
     details = [
-        ("Order #", external_order_ref),
-        ("Order Date", order_date or "—"),
-        ("Shipping", shipping_line),
-        ("QR payload", "Cart Titan order ID"),
+        ("Order ID:", f"#{external_order_ref}"),
+        ("Order Date:", order_date or "—"),
+        ("Shipped Via:", shipping_line),
+        ("Tracking Number:", "See QR code"),
     ]
-    line_gap = 14
-    label_right_x = PAGE_WIDTH - PAGE_MARGIN_X - 44 * mm
-    value_x = label_right_x + 6
+    line_gap = 10
+    label_right_x = PAGE_WIDTH - PAGE_MARGIN_X - 58 * mm
+    value_x = label_right_x + 7
     for index, (label, value) in enumerate(details):
         row_y = details_top - (index * line_gap)
-        pdf.setFont("Helvetica-Bold", 10)
+        pdf.setFont("Helvetica-Bold", 8.5)
         pdf.drawRightString(label_right_x, row_y, label)
-        pdf.setFont("Helvetica", 10)
-        pdf.drawString(value_x, row_y, value)
+        _draw_fit_text(pdf, value, x=value_x, y=row_y, max_width=52 * mm, font_name="Helvetica-Bold", font_size=8.5)
+
+    qr_size = 20 * mm
+    _draw_qr(pdf, qr_payload, PAGE_WIDTH - PAGE_MARGIN_X - qr_size - 8 * mm, top - 33 * mm, qr_size)
 
 
 def _draw_bill_to_block(pdf: canvas.Canvas, *, x: float, top: float, lines: list[str]) -> None:
-    label_w = 18 * mm
     pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica-Bold", 10)
-    pdf.drawString(x, top, "Bill to")
-    pdf.setFont("Helvetica-Bold", 9.5)
+    pdf.setFont("Helvetica-Bold", 8.5)
     if lines:
-        pdf.drawString(x + label_w, top, lines[0])
-    pdf.setFont("Helvetica-Bold", 9)
-    line_gap = 11
+        pdf.drawString(x, top, lines[0])
+    pdf.setFont("Helvetica-Bold", 8)
+    line_gap = 9
     for index, line in enumerate(lines[1:], start=1):
-        pdf.drawString(x + label_w, top - (index * line_gap), line)
+        _draw_fit_text(pdf, line, x=x, y=top - (index * line_gap), max_width=54 * mm, font_name="Helvetica-Bold", font_size=8)
 
 
 def _draw_ship_to_block(pdf: canvas.Canvas, *, x: float, top: float, lines: list[str]) -> None:
-    label_w = 16 * mm
     pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica-Bold", 10)
+    pdf.setFont("Helvetica-Bold", 8.5)
     pdf.drawString(x, top, "Ship To:")
-    pdf.setFont("Helvetica-Bold", 9.5)
+    pdf.setFont("Helvetica-Bold", 8.5)
     if lines:
-        pdf.drawString(x + label_w, top, lines[0])
-    pdf.setFont("Helvetica-Bold", 9)
-    line_gap = 11
+        _draw_fit_text(pdf, lines[0], x=x + 18 * mm, y=top, max_width=56 * mm, font_name="Helvetica-Bold", font_size=8.5)
+    pdf.setFont("Helvetica-Bold", 8)
+    line_gap = 9
     for index, line in enumerate(lines[1:], start=1):
-        pdf.drawString(x + label_w, top - (index * line_gap), line)
+        _draw_fit_text(pdf, line, x=x + 18 * mm, y=top - (index * line_gap), max_width=64 * mm, font_name="Helvetica-Bold", font_size=8)
 
 
 def _draw_items_table_header(pdf: canvas.Canvas, *, x: float, top: float) -> float:
+    left = x + 8 * mm
+    right = x + CONTENT_WIDTH - 8 * mm
     pdf.setLineWidth(0.8)
-    pdf.line(x, top, x + CONTENT_WIDTH, top)
-    pdf.line(x, top - 22, x + CONTENT_WIDTH, top - 22)
+    pdf.line(left, top - 8, right, top - 8)
+    pdf.line(left, top - 22, right, top - 22)
     pdf.setFillColor(TEXT_COLOR)
     pdf.setFont("Helvetica-Bold", 9)
     columns = [
-        ("ITEMS", x + 0),
-        ("QTY", x + CONTENT_WIDTH - 56 * mm),
-        ("PRICE", x + CONTENT_WIDTH - 34 * mm),
-        ("TOTAL", x + CONTENT_WIDTH - 14 * mm),
+        ("ITEMS", left),
+        ("QTY", right - 76 * mm),
+        ("PRICE", right - 40 * mm),
+        ("TOTAL", right - 2 * mm),
     ]
     for label, col_x in columns:
         pdf.drawString(col_x, top - 15, label)
     return top - 24
 
 
-def _draw_item_row(pdf: canvas.Canvas, *, x: float, top: float, line) -> None:
-    text_x = x
-    qty_x = x + CONTENT_WIDTH - 54 * mm
-    price_x = x + CONTENT_WIDTH - 35 * mm
-    total_x = x + CONTENT_WIDTH - 14 * mm
+def _draw_item_row(pdf: canvas.Canvas, *, x: float, top: float, line, currency_code: str | None) -> None:
+    left = x + 8 * mm
+    right = x + CONTENT_WIDTH - 8 * mm
+    text_x = left
+    qty_x = right - 72 * mm
+    price_x = right - 28 * mm
+    total_x = right
     qty = int(line.quantity_ordered or 0)
     line_total = float(line.line_total_amount or 0)
     unit_price = line_total / qty if qty else line_total
@@ -219,16 +214,16 @@ def _draw_item_row(pdf: canvas.Canvas, *, x: float, top: float, line) -> None:
     if line.sku:
         pdf.drawString(text_x, top - 18, line.sku)
     qty_text = str(qty)
-    unit_text = _format_currency(unit_price, "NGN")
-    total_text = _format_currency(line_total, "NGN")
+    unit_text = _format_currency(unit_price, currency_code)
+    total_text = _format_currency(line_total, currency_code)
     pdf.setFillColor(TEXT_COLOR)
     pdf.setFont("Helvetica-Bold", 9.5)
-    pdf.drawString(qty_x + 4 * mm, top - 7, qty_text)
-    pdf.drawRightString(price_x + 14 * mm, top - 7, unit_text)
-    pdf.drawRightString(total_x + 13 * mm, top - 7, total_text)
+    pdf.drawString(qty_x, top - 7, qty_text)
+    pdf.drawRightString(price_x, top - 7, unit_text)
+    pdf.drawRightString(total_x, top - 7, total_text)
     pdf.setLineWidth(0.5)
     pdf.setStrokeColor(LIGHT_BORDER)
-    pdf.line(x, top - 26, x + CONTENT_WIDTH, top - 26)
+    pdf.line(left, top - 26, right, top - 26)
 
 
 def _draw_notes(pdf: canvas.Canvas, *, x: float, top: float) -> None:
@@ -244,8 +239,8 @@ def _draw_totals(pdf: canvas.Canvas, *, x: float, top: float, operation: OrderOp
     subtotal = float(sum(float(line.line_total_amount or 0) for line in lines))
     delivery = float(operation.checkout_delivery_charge_amount or 0)
     total = float(operation.order_total_amount or subtotal + delivery)
-    label_x = x + CONTENT_WIDTH - 30 * mm
-    value_x = x + CONTENT_WIDTH
+    label_x = x + CONTENT_WIDTH - 42 * mm
+    value_x = x + CONTENT_WIDTH - 8 * mm
     pdf.setFont("Helvetica-Bold", 9.5)
     pdf.drawRightString(label_x, top - 3, "Subtotal:")
     pdf.drawRightString(value_x, top - 3, _format_currency(subtotal, operation.currency_code))
@@ -286,12 +281,22 @@ def _draw_logo(pdf: canvas.Canvas, x: float, y: float, width: float, height: flo
     pdf.drawImage(logo, draw_x, draw_y, width=draw_w, height=draw_h, preserveAspectRatio=True, mask="auto")
 
 
-def _identity_lines(operation: OrderOperation) -> list[str]:
+def _company_lines(operation: OrderOperation) -> list[str]:
+    lines = [
+        operation.customer_name_snapshot or "Customer",
+        f"Order {operation.external_order_ref}" if operation.external_order_ref else None,
+        f"Order ref {operation.odoo_sale_order_ref}" if operation.odoo_sale_order_ref else None,
+        f"Delivery ref {operation.odoo_delivery_ref}" if operation.odoo_delivery_ref else None,
+    ]
+    return [line for line in lines if line]
+
+
+def _ship_to_lines(operation: OrderOperation) -> list[str]:
     lines = [
         operation.customer_name_snapshot or "Customer",
         operation.customer_ref or None,
-        f"Order ref {operation.odoo_sale_order_ref}" if operation.odoo_sale_order_ref else None,
-        f"Delivery ref {operation.odoo_delivery_ref}" if operation.odoo_delivery_ref else None,
+        f"Cart Titan ID {operation.id}",
+        _title_case(operation.current_status or "ready_to_pack"),
     ]
     return [line for line in lines if line]
 
@@ -315,3 +320,21 @@ def _format_currency(value: float, currency_code: str | None) -> str:
         "EUR": "EUR",
     }.get(code, code)
     return f"{prefix} {value:,.2f}"
+
+
+def _draw_fit_text(
+    pdf: canvas.Canvas,
+    text: str,
+    *,
+    x: float,
+    y: float,
+    max_width: float,
+    font_name: str,
+    font_size: float,
+    min_font_size: float = 6.5,
+) -> None:
+    size = font_size
+    while size > min_font_size and stringWidth(text, font_name, size) > max_width:
+        size -= 0.25
+    pdf.setFont(font_name, size)
+    pdf.drawString(x, y, text)
