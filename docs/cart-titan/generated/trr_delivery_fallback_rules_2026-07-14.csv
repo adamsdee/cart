@@ -1,0 +1,4 @@
+store_code,state_code,fulfillment_method_code,service_level_code,customer_charge_amount,currency_code,requires_unresolved_area,source_note
+trr,LA,delivery,same_day,3500.00,NGN,true,TRR Lagos fallback from flat_rate:71 in shipping options 2 snippet 2026-06-12
+trr,LA,delivery,standard,3000.00,NGN,true,TRR Lagos fallback from flat_rate:72 in shipping options 2 snippet 2026-06-12
+trr,LA,delivery,extreme,4500.00,NGN,true,TRR Lagos fallback from flat_rate:73 in shipping options 2 snippet 2026-06-12

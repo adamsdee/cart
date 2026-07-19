@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+from typing import TypeVar
+from uuid import UUID
+
+from sqlalchemy import Select, select
+from sqlalchemy.orm import Session
+
+from app.models.operations import DeliveryPricingRule, FulfillmentLogicRule, IntegrationSetting
+
+T = TypeVar("T", FulfillmentLogicRule, DeliveryPricingRule, IntegrationSetting)
+
+
+def list_fulfillment_rules(db: Session) -> list[FulfillmentLogicRule]:
+    stmt: Select[tuple[FulfillmentLogicRule]] = select(FulfillmentLogicRule).order_by(FulfillmentLogicRule.rule_name.asc())
+    return list(db.scalars(stmt))
+
+
+def get_fulfillment_rule(db: Session, rule_id: UUID) -> FulfillmentLogicRule | None:
+    return db.get(FulfillmentLogicRule, rule_id)
+
+
+def create_fulfillment_rule(db: Session, rule: FulfillmentLogicRule) -> FulfillmentLogicRule:
+    db.add(rule)
+    db.flush()
+    return rule
+
+
+def list_pricing_rules(db: Session) -> list[DeliveryPricingRule]:
+    stmt: Select[tuple[DeliveryPricingRule]] = select(DeliveryPricingRule).order_by(DeliveryPricingRule.rule_name.asc())
+    return list(db.scalars(stmt))
+
+
+def get_pricing_rule(db: Session, rule_id: UUID) -> DeliveryPricingRule | None:
+    return db.get(DeliveryPricingRule, rule_id)
+
+
+def create_pricing_rule(db: Session, rule: DeliveryPricingRule) -> DeliveryPricingRule:
+    db.add(rule)
+    db.flush()
+    return rule
+
+
+def list_integration_settings(db: Session) -> list[IntegrationSetting]:
+    stmt: Select[tuple[IntegrationSetting]] = select(IntegrationSetting).order_by(IntegrationSetting.connection_name.asc())
+    return list(db.scalars(stmt))
+
+
+def get_integration_setting(db: Session, integration_id: UUID) -> IntegrationSetting | None:
+    return db.get(IntegrationSetting, integration_id)
+
+
+def get_integration_setting_by_code(db: Session, connection_code: str) -> IntegrationSetting | None:
+    stmt: Select[tuple[IntegrationSetting]] = select(IntegrationSetting).where(IntegrationSetting.connection_code == connection_code)
+    return db.scalar(stmt)
+
+
+def create_integration_setting(db: Session, setting: IntegrationSetting) -> IntegrationSetting:
+    db.add(setting)
+    db.flush()
+    return setting
+

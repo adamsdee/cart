@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class RoleDefinition:
+    code: str
+    label: str
+    description: str
+    permission_keys: tuple[str, ...]
+
+
+PERMISSION_DEFINITIONS: dict[str, str] = {
+    "queue.read": "Read operational queues",
+    "order.read": "Read order details",
+    "print_batch.create": "Create print batches",
+    "order.pack.mark": "Mark order packed and ready for QC",
+    "qc.perform": "Pass or fail QC",
+    "order.status.override": "Move an order backward in the controlled pre-dispatch workflow",
+    "provider.assign": "Assign provider or pickup lane",
+    "handover.record": "Record internal handover",
+    "provider_status.update": "Record post-handover provider status",
+    "proof.capture": "Capture proof for handover or fulfillment",
+    "delivery_cost.record": "Record actual provider delivery cost",
+    "exception.manage": "Manage operational exceptions",
+    "resolution.case.create": "Open cancellation, refund, exchange, or replacement cases",
+    "cancellation.approve": "Approve pre-handover cancellation decisions",
+    "exchange.approve": "Approve exchange or replacement decisions",
+    "payment_status.read": "Read payment status context",
+    "settlement_status.read": "Read settlement status context",
+    "payment_reference.read": "Read payment and provider references",
+    "payment_verification.review": "Review verified payment evidence and mismatches",
+    "refund.initiate": "Initiate refund flow",
+    "refund.approve": "Approve refund flow",
+    "override.reopen": "Reopen or override restricted records",
+    "admin.settings": "Manage Cart Titan settings",
+    "view_cart_titan_diagnostics": "View Cart Titan diagnostics and audit history",
+}
+
+
+ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
+    RoleDefinition(
+        code="order_processor",
+        label="Order Processor",
+        description="Picks next actionable orders, prints packets, and marks orders packed.",
+        permission_keys=("queue.read", "order.read", "print_batch.create", "order.pack.mark", "resolution.case.create"),
+    ),
+    RoleDefinition(
+        code="order_processing_lead",
+        label="Order Processing Lead",
+        description="Supervises the pre-handover lane and approves simple cancellation decisions.",
+        permission_keys=(
+            "queue.read",
+            "order.read",
+            "print_batch.create",
+            "order.pack.mark",
+            "resolution.case.create",
+            "cancellation.approve",
+            "exchange.approve",
+            "order.status.override",
+        ),
+    ),
+    RoleDefinition(
+        code="qc_operator",
+        label="QC Operator",
+        description="Checks packed orders and records QC outcome.",
+        permission_keys=("queue.read", "order.read", "qc.perform"),
+    ),
+    RoleDefinition(
+        code="logistics_coordinator",
+        label="Logistics Coordinator",
+        description="Assigns provider or pickup lane and records handover.",
+        permission_keys=("queue.read", "order.read", "provider.assign", "handover.record", "proof.capture"),
+    ),
+    RoleDefinition(
+        code="logistics_tracker",
+        label="Logistics Tracker",
+        description="Tracks in-flight orders and records provider-side updates and actual cost.",
+        permission_keys=("queue.read", "order.read", "provider_status.update", "delivery_cost.record", "proof.capture"),
+    ),
+    RoleDefinition(
+        code="logistics_lead",
+        label="Logistics Lead",
+        description="Oversees logistics work and resolves exceptions or controlled rework.",
+        permission_keys=(
+            "queue.read",
+            "order.read",
+            "provider.assign",
+            "handover.record",
+            "provider_status.update",
+            "proof.capture",
+            "delivery_cost.record",
+            "exception.manage",
+            "resolution.case.create",
+            "refund.initiate",
+            "override.reopen",
+            "order.status.override",
+        ),
+    ),
+    RoleDefinition(
+        code="finance_officer",
+        label="Finance Officer",
+        description="Reviews payment evidence, settlement posture, and refund review context.",
+        permission_keys=(
+            "queue.read",
+            "order.read",
+            "payment_status.read",
+            "settlement_status.read",
+            "payment_reference.read",
+            "payment_verification.review",
+        ),
+    ),
+    RoleDefinition(
+        code="finance_lead",
+        label="Finance Lead",
+        description="Owns refund authority and finance-side payment mismatch resolution.",
+        permission_keys=(
+            "queue.read",
+            "order.read",
+            "payment_status.read",
+            "settlement_status.read",
+            "payment_reference.read",
+            "payment_verification.review",
+            "refund.initiate",
+            "refund.approve",
+            "exception.manage",
+        ),
+    ),
+    RoleDefinition(
+        code="head_ops",
+        label="Head Ops",
+        description="Full operational control and final escalation lane.",
+        permission_keys=tuple(PERMISSION_DEFINITIONS.keys()),
+    ),
+)

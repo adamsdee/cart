@@ -1,0 +1,46 @@
+services:
+  cart-titan-postgres:
+    image: postgres:16
+    container_name: cart-titan-postgres
+    restart: unless-stopped
+    env_file:
+      - ./postgres.env
+    volumes:
+      - cart-titan-postgres-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${CART_TITAN_POSTGRES_PORT:-54339}:5432"
+
+  cart-titan-redis:
+    image: redis:7-alpine
+    container_name: cart-titan-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+
+  cart-titan-api:
+    build:
+      context: ../../../../cart-titan-api
+    container_name: cart-titan-api
+    restart: unless-stopped
+    env_file:
+      - ./backend.env
+    depends_on:
+      - cart-titan-postgres
+      - cart-titan-redis
+    ports:
+      - "127.0.0.1:${CART_TITAN_API_PORT:-18100}:8100"
+      - "${CART_TITAN_PRIVATE_BIND_HOST:-10.20.0.6}:${CART_TITAN_API_PORT:-18100}:8100"
+
+  cart-titan-web:
+    build:
+      context: ../../../../cart-titan-web
+      args:
+        VITE_CART_TITAN_API_URL: ${VITE_CART_TITAN_API_URL:-https://orders.buybetter.ng/api}
+    container_name: cart-titan-web
+    restart: unless-stopped
+    depends_on:
+      - cart-titan-api
+    ports:
+      - "127.0.0.1:${CART_TITAN_WEB_PORT:-13100}:80"
+
+volumes:
+  cart-titan-postgres-data:

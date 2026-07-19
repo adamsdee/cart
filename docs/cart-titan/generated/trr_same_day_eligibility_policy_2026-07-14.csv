@@ -1,0 +1,2 @@
+store_code,service_level_code,timezone_name,weekday_numbers,cutoff_time_local,effective_from,effective_to,source_note
+trr,same_day,Africa/Lagos,"[1,2,3,4,5,6]",11:00,,,TRR same-day gate from shipping options 2 snippet 2026-06-12

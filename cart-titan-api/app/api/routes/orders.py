@@ -1,0 +1,224 @@
+from __future__ import annotations
+
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session
+
+from app.api.dependencies import get_auth_context, get_db, require_permission
+from app.schemas.operations import (
+    OrderDetailResponse,
+    OrderQueueResponse,
+    PaymentSnapshotCreateRequest,
+    PrintBatchRequest,
+    QualityCheckRequest,
+    ResolutionCaseCreateRequest,
+    StatusOverrideRequest,
+    StatusNoteRequest,
+    TimelineEntry,
+    WorkflowMutationResponse,
+)
+from app.services.operations import (
+    add_finance_note,
+    create_print_batch_for_orders,
+    get_order_detail,
+    get_timeline,
+    list_orders_queue,
+    mark_ready,
+    mark_picked,
+    open_resolution_case,
+    override_order_status,
+    record_payment_snapshot,
+    return_for_rework,
+    send_to_finance_review,
+)
+from app.services.token_auth import AuthContext
+
+router = APIRouter(prefix="/orders", tags=["orders"])
+
+
+@router.get("", response_model=OrderQueueResponse)
+def list_orders(
+    bucket: str = Query(default="needs_printing"),
+    search: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=250),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("queue.read")),
+) -> OrderQueueResponse:
+    buckets, items, total = list_orders_queue(db, auth=auth, bucket=bucket, search=search, limit=limit, offset=offset)
+    return OrderQueueResponse(buckets=buckets, active_bucket=bucket, items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get("/{order_operation_id}", response_model=OrderDetailResponse)
+def order_detail(
+    order_operation_id: UUID,
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("order.read")),
+) -> OrderDetailResponse:
+    return get_order_detail(db, order_operation_id)
+
+
+@router.get("/{order_operation_id}/timeline", response_model=list[TimelineEntry])
+def order_timeline(
+    order_operation_id: UUID,
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("order.read")),
+) -> list[TimelineEntry]:
+    return get_timeline(db, order_operation_id)
+
+
+@router.post("/print-batches", response_model=WorkflowMutationResponse)
+def create_print_batch(
+    payload: PrintBatchRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("print_batch.create")),
+) -> WorkflowMutationResponse:
+    batch_id = create_print_batch_for_orders(db, auth=auth, order_operation_ids=payload.order_operation_ids, note=payload.note)
+    return WorkflowMutationResponse(status=f"print_batch:{batch_id}", order_operation_id=payload.order_operation_ids[0])
+
+
+@router.post("/{order_operation_id}/mark-picked", response_model=WorkflowMutationResponse)
+def order_mark_picked(
+    order_operation_id: UUID,
+    payload: StatusNoteRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("order.pack.mark")),
+) -> WorkflowMutationResponse:
+    mark_picked(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
+    return WorkflowMutationResponse(status="picked", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/send-to-qc", response_model=WorkflowMutationResponse)
+def order_send_to_qc_legacy_alias(
+    order_operation_id: UUID,
+    payload: StatusNoteRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("order.pack.mark")),
+) -> WorkflowMutationResponse:
+    mark_picked(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
+    return WorkflowMutationResponse(status="picked", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/mark-ready", response_model=WorkflowMutationResponse)
+def order_mark_ready(
+    order_operation_id: UUID,
+    payload: QualityCheckRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("qc.perform")),
+) -> WorkflowMutationResponse:
+    mark_ready(
+        db,
+        auth=auth,
+        order_operation_id=order_operation_id,
+        qc_reason_code=payload.qc_reason_code,
+        qc_note=payload.qc_note,
+    )
+    return WorkflowMutationResponse(status="ready", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/return-for-rework", response_model=WorkflowMutationResponse)
+def order_return_for_rework(
+    order_operation_id: UUID,
+    payload: QualityCheckRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("qc.perform")),
+) -> WorkflowMutationResponse:
+    return_for_rework(
+        db,
+        auth=auth,
+        order_operation_id=order_operation_id,
+        qc_reason_code=payload.qc_reason_code,
+        qc_note=payload.qc_note,
+    )
+    return WorkflowMutationResponse(status="returned_for_rework", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/override-status", response_model=WorkflowMutationResponse)
+def order_override_status(
+    order_operation_id: UUID,
+    payload: StatusOverrideRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("order.status.override")),
+) -> WorkflowMutationResponse:
+    override_order_status(
+        db,
+        auth=auth,
+        order_operation_id=order_operation_id,
+        target_status=payload.target_status,
+        note=payload.note,
+    )
+    return WorkflowMutationResponse(status=f"override:{payload.target_status}", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/send-to-finance-review", response_model=WorkflowMutationResponse)
+def order_send_to_finance(
+    order_operation_id: UUID,
+    payload: StatusNoteRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(get_auth_context),
+) -> WorkflowMutationResponse:
+    if "payment_verification.review" not in auth.permissions and "exception.manage" not in auth.permissions:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+    send_to_finance_review(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
+    return WorkflowMutationResponse(status="finance_review", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/finance-notes", response_model=WorkflowMutationResponse)
+def order_add_finance_note(
+    order_operation_id: UUID,
+    payload: StatusNoteRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(get_auth_context),
+) -> WorkflowMutationResponse:
+    add_finance_note(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
+    return WorkflowMutationResponse(status="finance_note_added", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/resolution-cases", response_model=WorkflowMutationResponse)
+def order_open_resolution(
+    order_operation_id: UUID,
+    payload: ResolutionCaseCreateRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("resolution.case.create")),
+) -> WorkflowMutationResponse:
+    case_id = open_resolution_case(
+        db,
+        auth=auth,
+        order_operation_id=order_operation_id,
+        resolution_type=payload.resolution_type,
+        request_source=payload.request_source,
+        request_channel=payload.request_channel,
+        request_reason_code=payload.request_reason_code,
+        request_reason_note=payload.request_reason_note,
+        financial_effect_mode=payload.financial_effect_mode,
+    )
+    return WorkflowMutationResponse(status=f"resolution_case:{case_id}", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/payment-snapshots", response_model=WorkflowMutationResponse)
+def order_record_payment_snapshot(
+    order_operation_id: UUID,
+    payload: PaymentSnapshotCreateRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("payment_verification.review")),
+) -> WorkflowMutationResponse:
+    snapshot_id = record_payment_snapshot(
+        db,
+        auth=auth,
+        order_operation_id=order_operation_id,
+        payment_provider_code=payload.payment_provider_code,
+        payment_method_code=payload.payment_method_code,
+        provider_transaction_ref=payload.provider_transaction_ref,
+        provider_payment_id=payload.provider_payment_id,
+        channel_transaction_ref=payload.channel_transaction_ref,
+        merchant_reference=payload.merchant_reference,
+        amount_authorized=payload.amount_authorized,
+        amount_captured=payload.amount_captured,
+        currency_code=payload.currency_code,
+        payment_status=payload.payment_status,
+        verification_status=payload.verification_status,
+        verification_source=payload.verification_source,
+        raw_reference_snapshot_json=payload.raw_reference_snapshot_json,
+    )
+    return WorkflowMutationResponse(status=f"payment_snapshot:{snapshot_id}", order_operation_id=order_operation_id)

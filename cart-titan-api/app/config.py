@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+import json
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class RuntimeSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix="CART_TITAN_",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    database_url: str = "sqlite:///./cart_titan.db"
+    auth_jwt_secret: str = "cart-titan-change-me"
+    auth_token_ttl_minutes: int = 720
+    auth_cookie_name: str = "cart_titan_session"
+    auth_csrf_cookie_name: str = "cart_titan_csrf"
+    auth_cookie_secure: bool = False
+    auth_cookie_samesite: str = "lax"
+    auth_cookie_domain: str | None = None
+    cors_allowed_origins: str = "http://localhost:3000,http://localhost:5173,https://orders.buybetter.ng,https://orders-staging.buybetter.ng"
+    ymir_ingest_secret: str | None = None
+    storefront_shared_secret: str | None = "storefront-secret"
+    cache_redis_url: str | None = None
+    cache_redis_ttl_seconds: int = 900
+    auth_seed_admin_email: str | None = None
+    auth_seed_admin_name: str = "Cart Titan Head Ops"
+    auth_seed_admin_password: str | None = None
+    bootstrap_users_json: str | None = None
+    bootstrap_users_file: str | None = None
+    object_storage_endpoint: str | None = Field(default=None, validation_alias="OBJECT_STORAGE_ENDPOINT")
+    object_storage_bucket: str | None = Field(default=None, validation_alias="OBJECT_STORAGE_BUCKET")
+    object_storage_prefix: str = Field(default="cart-titan", validation_alias="OBJECT_STORAGE_PREFIX")
+    object_storage_region: str | None = Field(default=None, validation_alias="OBJECT_STORAGE_REGION")
+    object_storage_access_key_id: str | None = Field(default=None, validation_alias="OBJECT_STORAGE_ACCESS_KEY_ID")
+    object_storage_secret_access_key: str | None = Field(default=None, validation_alias="OBJECT_STORAGE_SECRET_ACCESS_KEY")
+    object_storage_public_base_url: str | None = Field(default=None, validation_alias="OBJECT_STORAGE_PUBLIC_BASE_URL")
+    object_storage_use_path_style: bool = Field(default=False, validation_alias="OBJECT_STORAGE_USE_PATH_STYLE")
+    delivery_rules_workbook_path: str | None = None
+
+    def bootstrap_users_payload(self) -> list[dict]:
+        if self.bootstrap_users_json:
+            parsed = json.loads(self.bootstrap_users_json)
+            if not isinstance(parsed, list):
+                raise ValueError("CART_TITAN_BOOTSTRAP_USERS_JSON must decode to a list")
+            return parsed
+        if self.bootstrap_users_file:
+            parsed = json.loads(Path(self.bootstrap_users_file).read_text())
+            if not isinstance(parsed, list):
+                raise ValueError("CART_TITAN_BOOTSTRAP_USERS_FILE must contain a JSON list")
+            return parsed
+        payload: list[dict] = []
+        if self.auth_seed_admin_email and self.auth_seed_admin_password:
+            payload.append(
+                {
+                    "email": self.auth_seed_admin_email,
+                    "name": self.auth_seed_admin_name,
+                    "password": self.auth_seed_admin_password,
+                    "role_codes": ["head_ops"],
+                }
+            )
+        return payload
+
+    def cors_allowed_origins_list(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_allowed_origins.split(",") if origin.strip()]
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> RuntimeSettings:
+    return RuntimeSettings()

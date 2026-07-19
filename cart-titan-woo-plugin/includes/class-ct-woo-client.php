@@ -1,0 +1,67 @@
+<?php
+
+if (! defined('ABSPATH')) {
+    exit;
+}
+
+final class CT_Woo_Client
+{
+    private CT_Woo_Settings $settings;
+
+    public function __construct(CT_Woo_Settings $settings)
+    {
+        $this->settings = $settings;
+    }
+
+    public function request_quote(array $payload): array
+    {
+        $response = wp_remote_post(
+            trailingslashit($this->settings->get('api_base_url')) . 'api/v1/storefront/woo/quotes',
+            [
+                'timeout' => max(1, (int) $this->settings->get('request_timeout')),
+                'headers' => [
+                    'Authorization' => 'Bearer ' . $this->settings->get('storefront_secret'),
+                    'Content-Type' => 'application/json',
+                ],
+                'body' => wp_json_encode($payload),
+            ]
+        );
+
+        if (is_wp_error($response)) {
+            throw new RuntimeException($response->get_error_message());
+        }
+
+        $status_code = (int) wp_remote_retrieve_response_code($response);
+        $body = json_decode((string) wp_remote_retrieve_body($response), true);
+        if ($status_code >= 400) {
+            $message = is_array($body) ? wp_json_encode($body) : 'Cart Titan quote request failed.';
+            throw new RuntimeException($message ?: 'Cart Titan quote request failed.');
+        }
+
+        return is_array($body) ? $body : [];
+    }
+
+    public function ingest_order(array $payload): void
+    {
+        $response = wp_remote_post(
+            trailingslashit($this->settings->get('api_base_url')) . 'ingest/ymir/orders',
+            [
+                'timeout' => max(1, (int) $this->settings->get('request_timeout')),
+                'headers' => [
+                    'X-Cart-Titan-Ingest-Secret' => $this->settings->get('ingest_secret'),
+                    'Content-Type' => 'application/json',
+                ],
+                'body' => wp_json_encode($payload),
+            ]
+        );
+
+        if (is_wp_error($response)) {
+            throw new RuntimeException($response->get_error_message());
+        }
+
+        $status_code = (int) wp_remote_retrieve_response_code($response);
+        if ($status_code >= 400) {
+            throw new RuntimeException((string) wp_remote_retrieve_body($response));
+        }
+    }
+}

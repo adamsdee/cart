@@ -1,0 +1,31 @@
+from __future__ import annotations
+
+ORDER_QUEUE_BUCKETS: tuple[str, ...] = (
+    "needs_printing",
+    "ready_to_pack",
+    "picked",
+    "ready",
+    "needs_resolution",
+    "closed",
+    "finance_review",
+)
+
+DELIVERY_QUEUE_BUCKETS: tuple[str, ...] = (
+    "ready",
+    "in_progress",
+    "needs_attention",
+    "completed",
+)
+
+TERMINAL_ORDER_STATUSES: set[str] = {
+    "delivered",
+    "cancelled_complete",
+    "refunded_complete",
+    "returned_complete",
+    "closed",
+}
+
+DELIVERY_ATTENTION_STATUSES: set[str] = {
+    "delivery_exception",
+    "returned",
+}

@@ -1,0 +1,49 @@
+# Cart Titan Woo Plugin
+
+Thin WooCommerce adapter that:
+
+- fetches fulfillment options from `Cart Titan`
+- collects explicit fulfillment intent at checkout
+- exposes them as native Woo shipping rates
+- revalidates the chosen option on place order
+- writes normalized quote facts to Woo order meta
+- relays completed orders into `Cart Titan`
+
+## Settings
+
+Configure from `Settings -> Cart Titan Woo`:
+
+- `Cart Titan API Base URL`
+- `Store Code`
+- `Storefront Secret`
+- `Ingest Secret`
+- `Request Timeout Seconds`
+- `Enable quote-powered checkout`
+- `Enable post-order ingest`
+- `Debug logging`
+
+Current staging defaults in this repo:
+
+- `Cart Titan API Base URL` = `https://orders-staging.buybetter.ng/api`
+- `Store Code` = `uby`
+
+## Current shape
+
+This is the first in-repo versioned plugin scaffold. It is designed to replace snippet-era delivery logic with one controlled adapter boundary.
+
+Operational rules already enforced:
+
+- customer chooses `delivery`, `store pickup`, or `locker pickup` before shipping-rate selection
+- selected fulfillment intent is persisted in Woo session
+- checkout options are sourced from `Cart Titan`
+- repeated checkout refreshes reuse the active quote when the checkout state is unchanged and the quote has not expired
+- quote requests send the active fulfillment mode and, on revalidation, the selected pickup or locker code where relevant
+- no plugin-side price computation
+- order placement revalidates the selected option
+- normalized order meta is persisted for downstream ingest
+
+## Remaining follow-on work
+
+- richer storefront UX for explicit pickup or locker context when needed
+- stronger ingest acknowledgement and retry visibility
+- packaging and live install workflow

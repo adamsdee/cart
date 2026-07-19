@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ymir Payment Relay Integration Reference</title>
+    <style>
+      @page {
+        size: A4;
+        margin: 14mm;
+      }
+
+      :root {
+        --ink: #14202b;
+        --muted: #5f6f7d;
+        --line: #d9e2e8;
+        --card: #fffdf8;
+        --accent: #0d6b52;
+        --accent-soft: #dceee7;
+        --accent-strong: #083f32;
+        --code-bg: #f5f7fa;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: linear-gradient(180deg, #f6f1e7 0%, #efe7da 100%);
+        color: var(--ink);
+        font-family: Georgia, "Times New Roman", serif;
+      }
+
+      body {
+        padding: 18px;
+      }
+
+      .page {
+        width: 100%;
+        max-width: 980px;
+        margin: 0 auto;
+        background: var(--card);
+        border: 1px solid rgba(20, 32, 43, 0.08);
+        border-radius: 26px;
+        box-shadow: 0 18px 54px rgba(26, 34, 39, 0.08);
+        overflow: hidden;
+      }
+
+      .hero {
+        padding: 28px 34px 22px;
+        background:
+          radial-gradient(circle at top right, rgba(13, 107, 82, 0.16), transparent 34%),
+          linear-gradient(135deg, #fcfaf5 0%, #f3eee4 100%);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .eyebrow {
+        display: inline-block;
+        padding: 7px 12px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent-strong);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.8pt;
+        text-transform: uppercase;
+      }
+
+      h1 {
+        margin: 14px 0 8px;
+        font-size: 31px;
+        line-height: 1.06;
+        font-weight: 700;
+      }
+
+      .intro {
+        margin: 0;
+        max-width: 780px;
+        color: var(--muted);
+        font-size: 15px;
+        line-height: 1.55;
+      }
+
+      .meta {
+        margin-top: 14px;
+        color: var(--muted);
+        font-size: 12px;
+        letter-spacing: 0.2pt;
+      }
+
+      .content {
+        padding: 22px 28px 30px;
+      }
+
+      .section {
+        margin-bottom: 18px;
+        padding: 18px 18px 16px;
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        background: #fffefa;
+      }
+
+      .section h2 {
+        margin: 0 0 10px;
+        font-size: 20px;
+        line-height: 1.2;
+        break-after: avoid;
+        page-break-after: avoid;
+      }
+
+      .section h3 {
+        margin: 14px 0 8px;
+        font-size: 14px;
+        line-height: 1.2;
+        letter-spacing: 0.35pt;
+        text-transform: uppercase;
+        color: var(--accent-strong);
+        break-after: avoid;
+        page-break-after: avoid;
+      }
+
+      .section p {
+        margin: 0 0 10px;
+        color: var(--muted);
+        font-size: 14px;
+        line-height: 1.6;
+      }
+
+      ol,
+      ul {
+        margin: 0 0 10px;
+        padding-left: 20px;
+      }
+
+      li {
+        margin: 0 0 6px;
+        font-size: 14px;
+        line-height: 1.55;
+        overflow-wrap: anywhere;
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+        margin-top: 10px;
+      }
+
+      .mini-card {
+        padding: 14px 15px;
+        border-radius: 14px;
+        border: 1px solid var(--line);
+        background: #fcfbf7;
+        break-inside: avoid;
+      }
+
+      .callout {
+        margin-top: 10px;
+        padding: 12px 14px;
+        border-radius: 14px;
+        background: linear-gradient(180deg, rgba(220, 238, 231, 0.5) 0%, rgba(255, 255, 255, 0.96) 100%);
+        border: 1px solid rgba(13, 107, 82, 0.2);
+      }
+
+      .callout strong {
+        display: block;
+        margin-bottom: 4px;
+        font-size: 13px;
+        color: var(--accent-strong);
+      }
+
+      pre {
+        margin: 10px 0 12px;
+        padding: 12px 14px;
+        overflow-x: auto;
+        border-radius: 14px;
+        border: 1px solid #e2e8ee;
+        background: var(--code-bg);
+        color: #183042;
+        font-size: 12px;
+        line-height: 1.5;
+        white-space: pre-wrap;
+        word-break: break-word;
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+
+      code {
+        font-family: "SFMono-Regular", "Consolas", "Menlo", monospace;
+        font-size: 0.9em;
+        padding: 0.08em 0.32em;
+        border-radius: 6px;
+        background: rgba(20, 32, 43, 0.06);
+        white-space: normal;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      .footer-note {
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      @media print {
+        body {
+          padding: 0;
+          background: #ffffff;
+        }
+
+        .page {
+          max-width: none;
+          border: 0;
+          border-radius: 0;
+          box-shadow: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="hero">
+        <div class="eyebrow">Ymir / Payment Relay</div>
+        <h1>Ymir Payment Relay Integration Reference</h1>
+        <p class="intro">
+          This reference explains how the Woo payment relay plugin works, when it sends payment evidence,
+          what route it calls, how the request is signed, how duplicate protection works, and what
+          <code>Ymir</code> does with the relay.
+        </p>
+        <div class="meta">Prepared on Friday, July 17, 2026</div>
+      </header>
+
+      <section class="content">
+        <section class="section">
+          <h2>1. Ownership Boundary</h2>
+          <p>
+            This plugin does <strong>not</strong> replace the live <code>Paystack</code> gateway or move the real provider webhook away from <code>WooCommerce</code>.
+          </p>
+          <div class="grid">
+            <article class="mini-card">
+              <h3>WooCommerce Owns</h3>
+              <ul>
+                <li>Live checkout</li>
+                <li>Live Paystack ownership</li>
+                <li>Order state and gateway-adjacent metadata</li>
+              </ul>
+            </article>
+            <article class="mini-card">
+              <h3>Relay Plugin Owns</h3>
+              <ul>
+                <li>Reading Woo order payment evidence</li>
+                <li>Normalizing that evidence</li>
+                <li>Signing and sending the relay to <code>Ymir</code></li>
+              </ul>
+            </article>
+          </div>
+          <div class="callout">
+            <strong>Boundary Rule</strong>
+            The plugin is the clean relay seam out of Woo. It is not pretending to be the original Paystack server webhook.
+          </div>
+        </section>
+
+        <section class="section">
+          <h2>2. Exact Woo Trigger Points</h2>
+          <ul>
+            <li><code>woocommerce_payment_complete</code>: send relay attempt after Woo marks payment complete</li>
+            <li><code>woocommerce_order_status_changed</code>: send relay attempt after order status changes</li>
+            <li>Manual admin action: order sidebar button <code>Send relay now</code></li>
+          </ul>
+          <p>
+            The plugin records the trigger source using <code>X-BuyBetter-Relay-Trigger</code>, for example
+            <code>woocommerce_payment_complete</code>, <code>woocommerce_order_status_changed:processing</code>,
+            or <code>manual_admin_resend</code>.
+          </p>
+        </section>
+
+        <section class="section">
+          <h2>3. Relay Preconditions</h2>
+          <ul>
+            <li>Relay must be enabled.</li>
+            <li><code>Ymir base URL</code> must be set.</li>
+            <li><code>Woo webhook secret</code> must be set.</li>
+            <li>Woo payment method must be Paystack-backed.</li>
+          </ul>
+          <p>If these checks fail, the plugin records a skipped relay state on the Woo order instead of breaking checkout or admin.</p>
+        </section>
+
+        <section class="section">
+          <h2>4. Target Route And Headers</h2>
+          <h3>Route</h3>
+          <ul>
+            <li><code>POST {Ymir base URL}/webhooks/woocommerce</code></li>
+          </ul>
+
+          <h3>Headers</h3>
+          <ul>
+            <li><code>Content-Type: application/json</code></li>
+            <li><code>X-WC-Webhook-Signature: &lt;base64 hmac sha256&gt;</code></li>
+            <li><code>X-WC-Webhook-Delivery-Id: &lt;uuid&gt;</code></li>
+            <li><code>X-BuyBetter-Relay-Trigger: &lt;trigger source&gt;</code></li>
+          </ul>
+
+          <h3>Signature Rule</h3>
+          <p>
+            The plugin signs the raw JSON body with HMAC-SHA256 using the configured Woo webhook secret, then base64-encodes the result. This matches the Woo -> <code>Ymir</code> webhook authenticity rule already expected by the middleware.
+          </p>
+        </section>
+
+        <section class="section">
+          <h2>5. Normalized Payment Event Shape</h2>
+          <pre>{
+  "channel_code": "WOO_ECOM",
+  "object_type": "payment_verification",
+  "direction": "gateway_to_middleware",
+  "external_id": "paystack:evt:evt_777",
+  "canonical_ref": "woo_order:324065",
+  "idempotency_key": "paystack:verify:PSK_REF_123456",
+  "occurred_at": "2026-07-12T09:30:00Z",
+  "payload": {
+    "gateway_code": "paystack",
+    "payment_reference": "PSK_REF_123456",
+    "external_order_id": "324065",
+    "canonical_order_ref": "woo_order:324065",
+    "payment_state": "captured",
+    "gateway_status_raw": "success",
+    "amount_expected": 14500.0,
+    "amount_verified": 14500.0,
+    "currency": "NGN",
+    "verified_at": "2026-07-12T09:30:00Z",
+    "provider_transaction_reference": "txn_999",
+    "raw_gateway_payload_json": {
+      "provider": "paystack",
+      "event": "woocommerce_order_payment_state",
+      "payment_method": "paystack",
+      "payment_method_title": "Paystack",
+      "order_status": "processing",
+      "meta_snapshot": {
+        "_paystack_txn_ref": "PSK_REF_123456"
+      }
+    }
+  }
+}</pre>
+        </section>
+
+        <section class="section">
+          <h2>6. Field Derivation Rules</h2>
+          <div class="grid">
+            <article class="mini-card">
+              <h3>Reference Priority</h3>
+              <ul>
+                <li><code>payment_reference</code>: Woo transaction id first, then known Paystack ref keys</li>
+                <li><code>provider_transaction_reference</code>: known Paystack transaction id keys</li>
+                <li><code>provider_event_reference</code>: known Paystack event id keys</li>
+              </ul>
+            </article>
+            <article class="mini-card">
+              <h3>Identity Priority</h3>
+              <ul>
+                <li><code>external_id</code>: event id, then transaction ref, then payment ref, then order fallback</li>
+                <li><code>idempotency_key</code>: event id, then verify ref, then transaction ref, then order fallback</li>
+              </ul>
+            </article>
+          </div>
+
+          <h3>Payment State Mapping</h3>
+          <ul>
+            <li><code>processing</code>, <code>completed</code> -> <code>captured</code></li>
+            <li><code>refunded</code> -> <code>refunded</code></li>
+            <li><code>cancelled</code> -> <code>cancelled</code></li>
+            <li><code>failed</code> -> <code>failed</code></li>
+            <li><code>pending</code>, <code>on-hold</code> -> <code>pending</code></li>
+            <li>anything else -> <code>manual_review</code></li>
+          </ul>
+        </section>
+
+        <section class="section">
+          <h2>7. Duplicate Protection Rule</h2>
+          <p>
+            Before sending, the plugin compares the current <code>idempotency_key</code> and current <code>payment_state</code> against the last relay snapshot stored on the Woo order.
+          </p>
+          <ul>
+            <li>If both match, relay is marked <code>duplicate_skipped</code> and no new HTTP request is sent.</li>
+            <li>If the payment state changed, the relay is allowed even if the order is the same.</li>
+          </ul>
+          <div class="callout">
+            <strong>Example</strong>
+            Repeating a <code>captured</code> relay for the same Paystack reference is skipped. A later <code>refunded</code> state for that same reference is not skipped.
+          </div>
+        </section>
+
+        <section class="section">
+          <h2>8. Woo Relay Snapshot Fields</h2>
+          <ul>
+            <li><code>_bb_ymir_last_relay_at</code></li>
+            <li><code>_bb_ymir_last_relay_status</code></li>
+            <li><code>_bb_ymir_last_relay_http_code</code></li>
+            <li><code>_bb_ymir_last_relay_error</code></li>
+            <li><code>_bb_ymir_last_relay_idempotency_key</code></li>
+            <li><code>_bb_ymir_last_relay_payment_state</code></li>
+            <li><code>_bb_ymir_last_relay_external_id</code></li>
+          </ul>
+          <p>Common relay result states include <code>sent</code>, <code>http_failed</code>, <code>request_failed</code>, <code>duplicate_skipped</code>, and <code>skipped</code>.</p>
+        </section>
+
+        <section class="section">
+          <h2>9. What Ymir Does With The Relay</h2>
+          <p>
+            <code>Ymir</code> accepts the signed request at <code>POST /webhooks/woocommerce</code>. For normalized payment relay payloads, the important event type is <code>payment_verification</code>.
+          </p>
+          <ul>
+            <li>Source system remains <code>woocommerce</code>.</li>
+            <li>Channel code remains <code>WOO_ECOM</code>.</li>
+            <li>One <code>payment_verification</code> event is stored.</li>
+            <li>One <code>reconciliation</code> job is queued.</li>
+          </ul>
+          <p>This behavior is already covered by <code>ymir-backend</code> webhook tests.</p>
+        </section>
+
+        <section class="section">
+          <h2>10. Operational Rule</h2>
+          <p>
+            This plugin is the relay seam, not the final payment source of truth. It is correct for getting payment evidence out of Woo cleanly, but <code>Ymir</code> still remains responsible for verification logic, reconciliation logic, finance-facing normalization, and later cross-channel gateway architecture.
+          </p>
+        </section>
+
+        <p class="footer-note">
+          This reference reflects the current plugin behavior and the receiving <code>Ymir</code> webhook route in the repo as of Friday, July 17, 2026.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

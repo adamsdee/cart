@@ -1,0 +1,323 @@
+from __future__ import annotations
+
+from decimal import Decimal
+from pathlib import Path
+from zipfile import ZipFile
+
+from sqlalchemy.orm import Session
+
+from app.db.session import build_engine, build_session_factory
+from app.models import Base
+from app.repositories.delivery_rules import (
+    list_delivery_areas,
+    list_delivery_price_rules,
+    list_delivery_route_eligibility_rules,
+)
+from app.services.delivery_rule_seed import import_delivery_rules_workbook
+
+
+def _build_session() -> Session:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session_factory = build_session_factory(engine)
+    return session_factory()
+
+
+def _write_workbook(path: Path, *, rows: list[list[object]]) -> None:
+    header = [
+        "store_code",
+        "delivery_area_code",
+        "delivery_area_label",
+        "area_group",
+        "fulfillment_method_code",
+        "service_level_code",
+        "customer_charge_amount",
+        "currency_code",
+        "priority",
+        "effective_from",
+        "effective_to",
+        "source_note",
+        "Price Adjustment",
+        "New price update",
+    ]
+    all_rows = [header, *rows]
+
+    def cell_ref(row_number: int, column_number: int) -> str:
+        column = ""
+        current = column_number
+        while current:
+            current, remainder = divmod(current - 1, 26)
+            column = chr(65 + remainder) + column
+        return f"{column}{row_number}"
+
+    sheet_rows: list[str] = []
+    for row_number, row in enumerate(all_rows, start=1):
+        cells: list[str] = []
+        for column_number, value in enumerate(row, start=1):
+            ref = cell_ref(row_number, column_number)
+            if value is None:
+                cells.append(f'<c r="{ref}"/>')
+            elif isinstance(value, (int, float)):
+                cells.append(f'<c r="{ref}"><v>{value}</v></c>')
+            else:
+                text = (
+                    str(value)
+                    .replace("&", "&amp;")
+                    .replace("<", "&lt;")
+                    .replace(">", "&gt;")
+                )
+                cells.append(f'<c r="{ref}" t="inlineStr"><is><t>{text}</t></is></c>')
+        sheet_rows.append(f'<row r="{row_number}">{"".join(cells)}</row>')
+
+    sheet_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f'<sheetData>{"".join(sheet_rows)}</sheetData>'
+        "</worksheet>"
+    )
+    workbook_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="delivery_rules" sheetId="1" r:id="rId1"/></sheets>'
+        "</workbook>"
+    )
+    workbook_rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+        'Target="worksheets/sheet1.xml"/>'
+        "</Relationships>"
+    )
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" '
+        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="xl/workbook.xml"/>'
+        "</Relationships>"
+    )
+    content_types_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        "</Types>"
+    )
+
+    with ZipFile(path, "w") as archive:
+        archive.writestr("[Content_Types].xml", content_types_xml)
+        archive.writestr("_rels/.rels", rels_xml)
+        archive.writestr("xl/workbook.xml", workbook_xml)
+        archive.writestr("xl/_rels/workbook.xml.rels", workbook_rels_xml)
+        archive.writestr("xl/worksheets/sheet1.xml", sheet_xml)
+
+
+def test_import_delivery_rules_workbook_preserves_retired_baseline_and_active_successor(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "delivery_rules.xlsx"
+    _write_workbook(
+        workbook_path,
+        rows=[
+            [
+                "trr",
+                "agungi",
+                "agungi",
+                "dual_option",
+                "delivery",
+                "same_day",
+                3000,
+                "NGN",
+                100,
+                None,
+                None,
+                "TRR shipping options 2 snippet 2026-06-12",
+                1000,
+                4000,
+            ]
+        ],
+    )
+
+    with _build_session() as session:
+        summary = import_delivery_rules_workbook(
+            session,
+            workbook_path=workbook_path,
+            imported_by="system_seed",
+        )
+        session.commit()
+
+        areas = list_delivery_areas(session)
+        eligibility_rules = list_delivery_route_eligibility_rules(session)
+        active_price_rules = list_delivery_price_rules(session)
+        all_price_rules = list_delivery_price_rules(session, include_inactive=True)
+
+        assert summary == {
+            "areas_created": 1,
+            "eligibility_rules_created": 1,
+            "price_rule_versions_created": 2,
+            "price_rules_retired": 1,
+        }
+        assert len(areas) == 1
+        assert areas[0].delivery_area_code == "agungi"
+        assert areas[0].state_code == "LA"
+        assert areas[0].zone_group_code == "dual_option"
+        assert len(eligibility_rules) == 1
+        assert eligibility_rules[0].service_level_code == "same_day"
+        assert len(active_price_rules) == 1
+        assert active_price_rules[0].customer_charge_amount == Decimal("4000.00")
+        assert len(all_price_rules) == 2
+        retired_rule = next(rule for rule in all_price_rules if rule.is_active is False)
+        successor_rule = next(rule for rule in all_price_rules if rule.is_active is True)
+        assert retired_rule.customer_charge_amount == Decimal("3000.00")
+        assert retired_rule.retired_by == "system_seed"
+        assert successor_rule.customer_charge_amount == Decimal("4000.00")
+        assert successor_rule.supersedes_rule_id == retired_rule.id
+
+
+def test_import_delivery_rules_workbook_is_idempotent_for_existing_active_successor(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "delivery_rules.xlsx"
+    _write_workbook(
+        workbook_path,
+        rows=[
+            [
+                "trr",
+                "agungi",
+                "agungi",
+                "dual_option",
+                "delivery",
+                "same_day",
+                3000,
+                "NGN",
+                100,
+                None,
+                None,
+                "TRR shipping options 2 snippet 2026-06-12",
+                1000,
+                4000,
+            ]
+        ],
+    )
+
+    with _build_session() as session:
+        first_summary = import_delivery_rules_workbook(
+            session,
+            workbook_path=workbook_path,
+            imported_by="system_seed",
+        )
+        second_summary = import_delivery_rules_workbook(
+            session,
+            workbook_path=workbook_path,
+            imported_by="system_seed",
+        )
+        session.commit()
+
+        assert first_summary["price_rule_versions_created"] == 2
+        assert second_summary == {
+            "areas_created": 0,
+            "eligibility_rules_created": 0,
+            "price_rule_versions_created": 0,
+            "price_rules_retired": 0,
+        }
+        assert len(list_delivery_areas(session)) == 1
+        assert len(list_delivery_route_eligibility_rules(session)) == 1
+        assert len(list_delivery_price_rules(session)) == 1
+        assert len(list_delivery_price_rules(session, include_inactive=True)) == 2
+
+
+def test_import_delivery_rules_workbook_keeps_single_active_row_when_price_does_not_change(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "delivery_rules.xlsx"
+    _write_workbook(
+        workbook_path,
+        rows=[
+            [
+                "trr",
+                "lekki_phase_1",
+                "Lekki Phase 1",
+                "dual_option",
+                "delivery",
+                "standard",
+                3000,
+                "NGN",
+                100,
+                None,
+                None,
+                "TRR shipping options 2 snippet 2026-06-12",
+                0,
+                3000,
+            ]
+        ],
+    )
+
+    with _build_session() as session:
+        summary = import_delivery_rules_workbook(
+            session,
+            workbook_path=workbook_path,
+            imported_by="system_seed",
+        )
+        session.commit()
+
+        assert summary == {
+            "areas_created": 1,
+            "eligibility_rules_created": 1,
+            "price_rule_versions_created": 1,
+            "price_rules_retired": 0,
+        }
+        active_rules = list_delivery_price_rules(session)
+        all_rules = list_delivery_price_rules(session, include_inactive=True)
+        assert len(active_rules) == 1
+        assert len(all_rules) == 1
+        assert active_rules[0].customer_charge_amount == Decimal("3000.00")
+
+
+def test_import_delivery_rules_workbook_can_override_store_code_for_woo_backfill(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "delivery_rules.xlsx"
+    _write_workbook(
+        workbook_path,
+        rows=[
+            [
+                "trr",
+                "agungi",
+                "Agungi",
+                "dual_option",
+                "delivery",
+                "same_day",
+                3000,
+                "NGN",
+                100,
+                None,
+                None,
+                "Legacy workbook row",
+                1000,
+                4000,
+            ]
+        ],
+    )
+
+    with _build_session() as session:
+        summary = import_delivery_rules_workbook(
+            session,
+            workbook_path=workbook_path,
+            imported_by="system_seed",
+            store_code_override="uby",
+        )
+        session.commit()
+
+        assert summary == {
+            "areas_created": 1,
+            "eligibility_rules_created": 1,
+            "price_rule_versions_created": 2,
+            "price_rules_retired": 1,
+        }
+
+        areas = list_delivery_areas(session)
+        eligibility_rules = list_delivery_route_eligibility_rules(session)
+        all_price_rules = list_delivery_price_rules(session, include_inactive=True)
+
+        assert {area.store_code for area in areas} == {"uby"}
+        assert {rule.store_code for rule in eligibility_rules} == {"uby"}
+        assert {rule.store_code for rule in all_price_rules} == {"uby"}
+        assert not any(area.store_code == "trr" for area in areas)

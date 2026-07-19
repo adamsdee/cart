@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cart Titan Commerce Checkout Integration Reference</title>
+    <style>
+      @page {
+        size: A4;
+        margin: 14mm;
+      }
+
+      :root {
+        --ink: #14202b;
+        --muted: #5f6f7d;
+        --line: #d9e2e8;
+        --paper: #f4f0e8;
+        --card: #fffdf8;
+        --accent: #0d6b52;
+        --accent-soft: #dceee7;
+        --accent-strong: #083f32;
+        --code-bg: #f5f7fa;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: linear-gradient(180deg, #f6f1e7 0%, #efe7da 100%);
+        color: var(--ink);
+        font-family: Georgia, "Times New Roman", serif;
+      }
+
+      body {
+        padding: 18px;
+      }
+
+      .page {
+        width: 100%;
+        max-width: 980px;
+        margin: 0 auto;
+        background: var(--card);
+        border: 1px solid rgba(20, 32, 43, 0.08);
+        border-radius: 26px;
+        box-shadow: 0 18px 54px rgba(26, 34, 39, 0.08);
+        overflow: hidden;
+      }
+
+      .hero {
+        padding: 28px 34px 22px;
+        background:
+          radial-gradient(circle at top right, rgba(13, 107, 82, 0.16), transparent 34%),
+          linear-gradient(135deg, #fcfaf5 0%, #f3eee4 100%);
+        border-bottom: 1px solid var(--line);
+      }
+
+      .eyebrow {
+        display: inline-block;
+        padding: 7px 12px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent-strong);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.8pt;
+        text-transform: uppercase;
+      }
+
+      h1 {
+        margin: 14px 0 8px;
+        font-size: 31px;
+        line-height: 1.06;
+        font-weight: 700;
+      }
+
+      .intro {
+        margin: 0;
+        max-width: 780px;
+        color: var(--muted);
+        font-size: 15px;
+        line-height: 1.55;
+      }
+
+      .meta {
+        margin-top: 14px;
+        color: var(--muted);
+        font-size: 12px;
+        letter-spacing: 0.2pt;
+      }
+
+      .content {
+        padding: 22px 28px 30px;
+      }
+
+      .section {
+        margin-bottom: 18px;
+        padding: 18px 18px 16px;
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        background: #fffefa;
+      }
+
+      .section h2 {
+        margin: 0 0 10px;
+        font-size: 20px;
+        line-height: 1.2;
+        break-after: avoid;
+        page-break-after: avoid;
+      }
+
+      .section h3 {
+        margin: 14px 0 8px;
+        font-size: 14px;
+        line-height: 1.2;
+        letter-spacing: 0.35pt;
+        text-transform: uppercase;
+        color: var(--accent-strong);
+        break-after: avoid;
+        page-break-after: avoid;
+      }
+
+      .section p {
+        margin: 0 0 10px;
+        color: var(--muted);
+        font-size: 14px;
+        line-height: 1.6;
+      }
+
+      .section p:last-child {
+        margin-bottom: 0;
+      }
+
+      ol,
+      ul {
+        margin: 0 0 10px;
+        padding-left: 20px;
+      }
+
+      li {
+        margin: 0 0 6px;
+        font-size: 14px;
+        line-height: 1.55;
+        overflow-wrap: anywhere;
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+        margin-top: 10px;
+      }
+
+      .grid-tight {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 12px;
+        margin-top: 10px;
+      }
+
+      .grid-compact {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+        margin-top: 8px;
+      }
+
+      .mini-card {
+        padding: 14px 15px;
+        border-radius: 14px;
+        border: 1px solid var(--line);
+        background: #fcfbf7;
+        break-inside: avoid;
+      }
+
+      .mini-card h3 {
+        margin-top: 0;
+      }
+
+      .mini-card-compact {
+        padding: 12px 12px 10px;
+      }
+
+      .mini-card-compact h3 {
+        margin-bottom: 6px;
+        font-size: 13px;
+      }
+
+      .mini-card-compact ul {
+        margin-bottom: 0;
+      }
+
+      .mini-card-compact li {
+        margin-bottom: 5px;
+        font-size: 13px;
+        line-height: 1.45;
+      }
+
+      .callout {
+        margin-top: 10px;
+        padding: 12px 14px;
+        border-radius: 14px;
+        background: linear-gradient(180deg, rgba(220, 238, 231, 0.5) 0%, rgba(255, 255, 255, 0.96) 100%);
+        border: 1px solid rgba(13, 107, 82, 0.2);
+      }
+
+      .callout strong {
+        display: block;
+        margin-bottom: 4px;
+        font-size: 13px;
+        color: var(--accent-strong);
+      }
+
+      pre {
+        margin: 10px 0 12px;
+        padding: 12px 14px;
+        overflow-x: auto;
+        border-radius: 14px;
+        border: 1px solid #e2e8ee;
+        background: var(--code-bg);
+        color: #183042;
+        font-size: 12px;
+        line-height: 1.5;
+        white-space: pre-wrap;
+        word-break: break-word;
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+
+      code {
+        font-family: "SFMono-Regular", "Consolas", "Menlo", monospace;
+        font-size: 0.9em;
+        padding: 0.08em 0.32em;
+        border-radius: 6px;
+        background: rgba(20, 32, 43, 0.06);
+        white-space: normal;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      .footer-note {
+        color: var(--muted);
+        font-size: 12px;
+      }
+
+      @media print {
+        body {
+          padding: 0;
+          background: #ffffff;
+        }
+
+        .page {
+          max-width: none;
+          border: 0;
+          border-radius: 0;
+          box-shadow: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="hero">
+        <div class="eyebrow">Cart Titan / Commerce Checkout</div>
+        <h1>Cart Titan Commerce Checkout Integration Reference</h1>
+        <p class="intro">
+          This reference explains exactly when Woo checkout calls <code>Cart Titan</code>, what request shape is sent,
+          how the returned data is used inside checkout, how revalidation works, and how the final order is ingested.
+        </p>
+        <div class="meta">Prepared on Friday, July 17, 2026</div>
+      </header>
+
+      <section class="content">
+        <section class="section">
+          <h2>1. Checkout Data Flow</h2>
+          <p>
+            <code>Cart Titan</code> is the fulfillment and delivery-pricing brain. The storefront should request a quote,
+            render only returned options, and avoid plugin-side pricing logic or duplicated rule tables.
+          </p>
+          <ol>
+            <li>Customer opens Woo checkout.</li>
+            <li>Plugin renders fulfillment mode options: <code>delivery</code>, <code>store_pickup</code>, <code>locker_pickup</code>.</li>
+            <li>Woo gathers cart, destination, and selected fulfillment intent.</li>
+            <li>Woo calls <code>Cart Titan</code> quote API.</li>
+            <li><code>Cart Titan</code> returns allowed options and checkout delivery charges.</li>
+            <li>Woo maps those options into native shipping rates and renders them to the customer.</li>
+            <li>At place order, Woo revalidates the selected option against <code>Cart Titan</code>.</li>
+            <li>Woo writes normalized fulfillment facts to order meta and sends post-order ingest.</li>
+          </ol>
+        </section>
+
+        <section class="section">
+          <h2>2. Exact Woo Call Points</h2>
+          <div class="grid-compact">
+            <article class="mini-card mini-card-compact">
+              <h3>Before Quote Call</h3>
+              <ul>
+                <li><code>woocommerce_before_order_notes</code>: render fulfillment mode UI</li>
+                <li><code>wp_enqueue_scripts</code>: mode change triggers Woo <code>update_checkout</code></li>
+                <li><code>woocommerce_checkout_update_order_review</code>: capture current mode and selected shipping method into session</li>
+              </ul>
+            </article>
+            <article class="mini-card mini-card-compact">
+              <h3>Quote And Revalidation</h3>
+              <ul>
+                <li><code>woocommerce_package_rates</code>: main quote request seam</li>
+                <li><code>woocommerce_checkout_process</code>: pre-place-order revalidation seam</li>
+                <li><code>woocommerce_checkout_create_order</code>: persist normalized quote and order meta</li>
+                <li><code>woocommerce_checkout_order_processed</code>: send post-order ingest packet</li>
+              </ul>
+            </article>
+          </div>
+        </section>
+
+        <section class="section">
+          <h2>3. Quote API Contract</h2>
+          <h3>Route And Auth</h3>
+          <ul>
+            <li>Route: <code>POST /api/v1/storefront/woo/quotes</code></li>
+            <li>Header: <code>Authorization: Bearer &lt;storefront_secret&gt;</code></li>
+            <li>Caller: <code>CT_Woo_Client::request_quote(...)</code></li>
+          </ul>
+
+          <h3>Called When</h3>
+          <ul>
+            <li>Primary quote render during <code>woocommerce_package_rates</code></li>
+            <li>Fresh revalidation during <code>woocommerce_checkout_process</code></li>
+          </ul>
+        </section>
+
+        <section class="section">
+          <h3>Request Example</h3>
+          <pre>{
+  "channel": "woocommerce",
+  "store_code": "uby",
+  "currency": "NGN",
+  "requested_at": "2026-07-17T12:00:00Z",
+  "cart": {
+    "subtotal_amount": 11850,
+    "lines": [
+      {
+        "line_ref": "9f31b",
+        "product_ref": "woo:product:433172",
+        "sku": "SKU-123",
+        "name": "Example product",
+        "quantity": 1,
+        "unit_price_amount": 11850,
+        "weight_grams": 500
+      }
+    ]
+  },
+  "customer_context": {
+    "country_code": "NG",
+    "state_code": "LA",
+    "state_name": "LA",
+    "city_name": "Lekki",
+    "delivery_area_code": null,
+    "postal_code": "106104"
+  },
+  "fulfillment_intent": {
+    "mode": "delivery",
+    "pickup_location_code": null,
+    "locker_location_code": null
+  }
+}</pre>
+        </section>
+
+        <section class="section">
+          <h3>Response Example</h3>
+          <pre>{
+  "quote_id": "qt_20260717_001",
+  "expires_at": "2026-07-17T12:15:00Z",
+  "allowed_modes": ["delivery", "store_pickup", "locker_pickup"],
+  "options": [
+    {
+      "option_code": "delivery.standard.lekki",
+      "mode": "delivery",
+      "label": "Standard Delivery to Lekki (2-3 business days)",
+      "checkout_delivery_charge_amount": 2800,
+      "currency": "NGN",
+      "pickup_location_code": null,
+      "locker_location_code": null,
+      "service_level_code": "standard",
+      "provider_hint": null,
+      "metadata": {
+        "area_code": "lekki",
+        "area_label": "Lekki",
+        "resolution_source": "area_match",
+        "decision_status": "priced",
+        "reason_code": null,
+        "rule_refs": ["price_rule:pr_001"]
+      }
+    }
+  ],
+  "messages": []
+}</pre>
+
+          <h3>How Woo Uses The Response</h3>
+          <ul>
+            <li>Each returned option becomes a native Woo <code>WC_Shipping_Rate</code>.</li>
+            <li>The Woo rate id is built as <code>cart_titan:</code> + sanitized <code>option_code</code>.</li>
+            <li>The customer sees the returned <code>label</code> and <code>checkout_delivery_charge_amount</code>.</li>
+            <li>The plugin persists <code>quote_id</code>, <code>expires_at</code>, the selected option packet, and a request fingerprint for safe quote reuse.</li>
+          </ul>
+
+          <div class="callout">
+            <strong>Failure Rule</strong>
+            Woo must not invent fallback pricing locally. If quote request or revalidation fails, checkout should block the affected fulfillment route rather than silently guessing.
+          </div>
+        </section>
+
+        <section class="section">
+          <h2>4. Revalidation Rule</h2>
+          <p>
+            At <code>Place order</code>, Woo does not trust the earlier session quote blindly. It calls the same quote route again with the current package and current normalized fulfillment intent.
+          </p>
+          <ul>
+            <li>If customer chose <code>store_pickup</code>, plugin resends <code>pickup_location_code</code>.</li>
+            <li>If customer chose <code>locker_pickup</code>, plugin resends <code>locker_location_code</code>.</li>
+            <li>If the selected option is no longer present in the new response, checkout blocks and customer must choose again.</li>
+          </ul>
+        </section>
+
+        <section class="section">
+          <h2>5. Order Meta Persistence</h2>
+          <p>
+            During <code>woocommerce_checkout_create_order</code>, Woo writes normalized <code>Cart Titan</code> facts to durable order meta. The operational truth is the normalized snapshot, not the rendered shipping label.
+          </p>
+          <div class="grid">
+            <article class="mini-card">
+              <h3>Core Fields</h3>
+              <ul>
+                <li><code>_ct_quote_id</code></li>
+                <li><code>_ct_store_code</code></li>
+                <li><code>_ct_fulfillment_mode</code></li>
+                <li><code>_ct_selected_option_code</code></li>
+                <li><code>_ct_checkout_delivery_charge_amount</code></li>
+                <li><code>_ct_checkout_delivery_currency</code></li>
+                <li><code>_ct_service_level_code</code></li>
+              </ul>
+            </article>
+            <article class="mini-card">
+              <h3>Diagnostic Fields</h3>
+              <ul>
+                <li><code>_ct_delivery_area_code</code></li>
+                <li><code>_ct_delivery_area_label</code></li>
+                <li><code>_ct_resolution_source</code></li>
+                <li><code>_ct_quote_status</code></li>
+                <li><code>_ct_unavailability_reason</code></li>
+                <li><code>_ct_rule_refs_json</code></li>
+                <li><code>_ct_quote_snapshot_json</code></li>
+              </ul>
+            </article>
+          </div>
+        </section>
+
+        <section class="section">
+          <h2>6. Post-Order Ingest Contract</h2>
+          <h3>Route And Auth</h3>
+          <ul>
+            <li>Route: <code>POST /ingest/ymir/orders</code></li>
+            <li>Header: <code>X-Cart-Titan-Ingest-Secret: &lt;ingest_secret&gt;</code></li>
+            <li>Caller: <code>CT_Woo_Client::ingest_order(...)</code></li>
+            <li>Hook: <code>woocommerce_checkout_order_processed</code></li>
+          </ul>
+
+          <h3>Payload Example</h3>
+          <pre>{
+  "external_id": "woo_order:12345",
+  "source_system": "woocommerce",
+  "channel_code": "ECOM",
+  "occurred_at": "2026-07-17T12:04:00Z",
+  "payload": {
+    "external_order_id": "12345",
+    "currency_code": "NGN",
+    "payment_state": "cleared",
+    "is_actionable": true,
+    "checkout_delivery_charge_amount": "2800",
+    "customer": {
+      "name": "Jane Doe",
+      "email": "jane@example.com",
+      "phone": "08000000000"
+    },
+    "line_items": [
+      {
+        "id": "501",
+        "sku": "SKU-123",
+        "name": "Example product",
+        "quantity": 1,
+        "unit_price": 11850,
+        "product_ref": "woo:product:433172"
+      }
+    ],
+    "quote_snapshot": {
+      "quote_id": "qt_20260717_001",
+      "expires_at": "2026-07-17T12:15:00Z",
+      "selected_rate_id": "cart_titan:delivery-standard-lekki",
+      "option": {
+        "option_code": "delivery.standard.lekki",
+        "mode": "delivery"
+      }
+    }
+  }
+}</pre>
+
+          <h3>What Cart Titan Does With It</h3>
+          <ul>
+            <li>Validates ingest secret.</li>
+            <li>Creates or reuses a normalized operational order record.</li>
+            <li>Stores checkout delivery charge snapshot, line items, and quote snapshot.</li>
+            <li>Returns a workflow response with <code>status</code> and <code>order_operation_id</code>.</li>
+          </ul>
+        </section>
+
+        <section class="section">
+          <h2>7. Cache Refresh Mechanism</h2>
+          <p>
+            We did not add a manual refresh button. Instead, we implemented automatic invalidation with a shared Redis cache beside the <code>Cart Titan</code> API on the Hetzner stack.
+          </p>
+          <div class="grid">
+            <article class="mini-card">
+              <h3>What Is Cached</h3>
+              <ul>
+                <li>Delivery areas and aliases</li>
+                <li>Delivery price and eligibility rules</li>
+                <li>Fallback rules</li>
+                <li>Same-day policies</li>
+                <li>Fulfillment and pricing rules</li>
+                <li>Scoped per <code>store_code</code> and <code>channel_code</code></li>
+              </ul>
+            </article>
+            <article class="mini-card">
+              <h3>How It Refreshes</h3>
+              <ul>
+                <li>First quote builds and stores a snapshot in Redis.</li>
+                <li>Later requests reuse that snapshot.</li>
+                <li>When a live approved rule changes, only the affected key is invalidated.</li>
+                <li>The next quote rebuilds only that store-channel snapshot.</li>
+              </ul>
+            </article>
+          </div>
+        </section>
+
+        <section class="section">
+          <h2>8. Status Ownership Recommendation</h2>
+          <p>
+            Do not mirror the full internal <code>Cart Titan</code> operational state machine back into <code>WooCommerce</code> or <code>Shopify</code>.
+          </p>
+          <div class="grid">
+            <article class="mini-card">
+              <h3>Keep Inside Cart Titan</h3>
+              <ul>
+                <li>Finance holds</li>
+                <li>QC states</li>
+                <li>Packing and dispatch prep</li>
+                <li>Provider assignment and reassignment</li>
+                <li>Delivery exceptions</li>
+                <li>Refund and replacement workflows</li>
+              </ul>
+            </article>
+            <article class="mini-card">
+              <h3>Project Back To Channels</h3>
+              <ul>
+                <li>Order accepted</li>
+                <li>Preparing</li>
+                <li>Shipped / handed to courier</li>
+                <li>Ready for pickup</li>
+                <li>Delivered</li>
+                <li>Cancelled</li>
+              </ul>
+            </article>
+          </div>
+          <div class="callout">
+            <strong>Practical Rule</strong>
+            Pricing and fulfillment logic live in <code>Cart Titan</code>, broader channel integration flows through <code>Ymir</code>, and customer-visible channel updates should stay small and deliberate.
+          </div>
+        </section>
+
+        <p class="footer-note">
+          This reference reflects the current Woo adapter route names and hooks in the repo as of Friday, July 17, 2026.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

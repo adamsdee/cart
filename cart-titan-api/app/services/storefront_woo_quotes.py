@@ -1,0 +1,329 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from uuid import uuid4
+
+from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.models.operations import DeliveryArea, DeliveryAreaAlias
+from app.schemas.storefront import WooQuoteRequest
+from app.services.delivery_quote_parity import QuoteRequest, resolve_normalized_delivery_quote
+from app.services.fallback_rules_workspace import ensure_seeded_fallback_rules_workspace
+from app.services.same_day_policy_workspace import ensure_seeded_same_day_policy_workspace
+from app.services.service_levels import canonical_service_level_code, compatible_service_level_codes
+from app.services.settings_workspace import ensure_seeded_settings_workspace
+from app.services.storefront_config_cache import get_storefront_config_snapshot
+
+
+@dataclass(frozen=True)
+class ResolvedArea:
+    delivery_area_code: str | None
+    delivery_area_label: str | None
+    resolution_source: str
+
+
+def build_woo_quote(db: Session, payload: WooQuoteRequest) -> dict:
+    if payload.channel not in {"woocommerce", "shopify"}:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="channel must be one of: woocommerce, shopify")
+
+    ensure_seeded_settings_workspace(db)
+    ensure_seeded_fallback_rules_workspace(db)
+    ensure_seeded_same_day_policy_workspace(db)
+    snapshot = get_storefront_config_snapshot(db, store_code=payload.store_code)
+    quote_id = f"qt_{uuid4().hex[:18]}"
+    expires_at = datetime.now(UTC) + timedelta(minutes=15)
+    area = _resolve_area(snapshot, payload.customer_context.delivery_area_code, payload.customer_context.city_name)
+    requested_at = _requested_at(payload.requested_at)
+    all_options = []
+    all_options.extend(_build_delivery_options(db, snapshot, payload, area, requested_at))
+    all_options.extend(_build_pickup_options(snapshot, "store_pickup"))
+    all_options.extend(_build_pickup_options(snapshot, "locker_pickup"))
+    options = _apply_fulfillment_intent_filter(
+        all_options, payload.fulfillment_intent.mode, payload.fulfillment_intent.pickup_location_code, payload.fulfillment_intent.locker_location_code
+    )
+
+    allowed_modes = []
+    for mode in ("delivery", "store_pickup", "locker_pickup"):
+        if any(option["mode"] == mode for option in all_options):
+            allowed_modes.append(mode)
+    if not options:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error_code": "serviceability_unavailable", "message": "No supported fulfillment options are available for this destination.", "retryable": False},
+        )
+    return {
+        "quote_id": quote_id,
+        "expires_at": expires_at.isoformat(),
+        "allowed_modes": allowed_modes,
+        "options": options,
+        "messages": [],
+        "debug": None,
+    }
+
+
+def _build_delivery_options(
+    db: Session,
+    snapshot,
+    payload: WooQuoteRequest,
+    area: ResolvedArea,
+    requested_at: datetime,
+) -> list[dict]:
+    delivery_options: list[dict] = []
+    price_rules = snapshot.delivery_price_rules
+    eligibility_rules = snapshot.delivery_route_eligibility_rules
+    fallback_rules = snapshot.delivery_fallback_rules
+    same_day_policies = snapshot.same_day_eligibility_policies
+    for service_level_code in ("same_day", "standard", "extended"):
+        outcome = resolve_normalized_delivery_quote(
+            db,
+            QuoteRequest(
+                store_code=payload.store_code,
+                delivery_area_code=area.delivery_area_code,
+                state_code=payload.customer_context.state_code,
+                fulfillment_method_code="delivery",
+                service_level_code=service_level_code,
+                requested_at=requested_at,
+                channel_code=payload.channel,
+            ),
+        )
+        if outcome.status != "priced" or outcome.customer_charge_amount is None:
+            continue
+        resolved_area_code = area.delivery_area_code or "lagos_fallback"
+        option_code = f"delivery.{service_level_code}.{resolved_area_code}"
+        price_rule = _find_price_rule(price_rules, payload.store_code, area.delivery_area_code, "delivery", service_level_code)
+        eligibility_rule = _find_eligibility_rule(
+            eligibility_rules, payload.store_code, area.delivery_area_code, "delivery", service_level_code
+        )
+        fallback_rule = _find_fallback_rule(
+            fallback_rules, payload.store_code, payload.customer_context.state_code, "delivery", service_level_code
+        )
+        same_day_policy = _find_same_day_policy(same_day_policies, payload.store_code, service_level_code)
+        delivery_options.append(
+            {
+                "option_code": option_code,
+                "mode": "delivery",
+                "label": _delivery_option_label(service_level_code),
+                "checkout_delivery_charge_amount": int(outcome.customer_charge_amount),
+                "currency": payload.currency,
+                "pickup_location_code": None,
+                "locker_location_code": None,
+                "service_level_code": service_level_code,
+                "provider_hint": None,
+                "metadata": {
+                    "area_code": area.delivery_area_code,
+                    "area_label": area.delivery_area_label,
+                    "decision_status": outcome.status,
+                    "reason_code": outcome.reason_code,
+                    "resolution_source": "lagos_fallback" if outcome.matched_source == "fallback" else area.resolution_source,
+                    "rule_refs": {
+                        "price_rule_id": str(price_rule.id) if price_rule else None,
+                        "eligibility_rule_id": str(eligibility_rule.id) if eligibility_rule else None,
+                        "fallback_rule_id": str(fallback_rule.id) if outcome.matched_source == "fallback" and fallback_rule else None,
+                        "same_day_policy_id": str(same_day_policy.id) if same_day_policy else None,
+                    },
+                },
+            }
+        )
+    return delivery_options
+
+
+def _delivery_option_label(service_level_code: str) -> str:
+    labels = {
+        "same_day": "Same-day Delivery",
+        "standard": "Standard Delivery (2-3 business days)",
+        "extended": "Extended Delivery (3-5 business days)",
+    }
+    return labels.get(service_level_code, f"{service_level_code.replace('_', ' ').title()} Delivery")
+
+
+def _build_pickup_options(snapshot, mode: str) -> list[dict]:
+    rules = _select_preferred_rules(
+        (
+            rule
+            for rule in snapshot.fulfillment_rules
+            if rule.fulfillment_method_code == mode
+        ),
+        key_builder=lambda rule: (rule.fulfillment_method_code, rule.pickup_location_code or rule.area_code or rule.rule_name),
+    )
+    pricing = _select_preferred_rules(
+        (
+            rule
+            for rule in snapshot.pricing_rules
+            if rule.fulfillment_method_code == mode
+        ),
+        key_builder=lambda rule: (rule.fulfillment_method_code, rule.area_code, rule.service_level_code),
+    )
+    pricing_map = {
+        (rule.store_code, rule.area_code, rule.fulfillment_method_code, rule.service_level_code): rule
+        for rule in pricing
+    }
+    options: list[dict] = []
+    for rule in rules:
+        price = pricing_map.get((rule.store_code, rule.area_code, rule.fulfillment_method_code, None))
+        location_code = rule.pickup_location_code or rule.area_code
+        option_code = f"{mode}.{location_code}"
+        options.append(
+            {
+                "option_code": option_code,
+                "mode": mode,
+                "label": rule.area_label,
+                "checkout_delivery_charge_amount": int(price.customer_charge_amount) if price else 0,
+                "currency": price.currency_code if price else "NGN",
+                "pickup_location_code": location_code if mode == "store_pickup" else None,
+                "locker_location_code": location_code if mode == "locker_pickup" else None,
+                "service_level_code": "pickup" if mode == "store_pickup" else "locker",
+                "provider_hint": rule.provider_code,
+                "metadata": {
+                    "area_code": rule.area_code,
+                    "area_label": rule.area_label,
+                    "decision_status": "priced",
+                    "reason_code": None,
+                    "resolution_source": "pickup_point",
+                    "rule_refs": {
+                        "fulfillment_rule_id": str(rule.id),
+                        "pricing_rule_id": str(price.id) if price else None,
+                    },
+                },
+            }
+        )
+    return options
+
+
+def _resolve_area(snapshot, delivery_area_code: str | None, city_name: str | None) -> ResolvedArea:
+    areas = list(snapshot.delivery_areas)
+    aliases = list(snapshot.delivery_area_aliases)
+    by_code = {area.delivery_area_code: area for area in areas}
+    if delivery_area_code and delivery_area_code in by_code:
+        area = by_code[delivery_area_code]
+        return ResolvedArea(delivery_area_code=area.delivery_area_code, delivery_area_label=area.city_label, resolution_source="explicit_area")
+    normalized_city = _normalize(city_name)
+    if normalized_city:
+        for area in areas:
+            if _normalize(area.city_label) == normalized_city:
+                return ResolvedArea(delivery_area_code=area.delivery_area_code, delivery_area_label=area.city_label, resolution_source="explicit_area")
+        for alias in aliases:
+            if _normalize(alias.alias_text) == normalized_city and alias.delivery_area_code in by_code:
+                area = by_code[alias.delivery_area_code]
+                return ResolvedArea(delivery_area_code=area.delivery_area_code, delivery_area_label=area.city_label, resolution_source="alias")
+    return ResolvedArea(delivery_area_code=None, delivery_area_label=None, resolution_source="lagos_fallback")
+
+
+def _normalize(value: str | None) -> str:
+    return " ".join(str(value or "").strip().lower().split())
+
+
+def _requested_at(raw_value: str | None) -> datetime:
+    if not raw_value:
+        return datetime.now(UTC)
+    parsed = datetime.fromisoformat(str(raw_value).replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _apply_fulfillment_intent_filter(
+    options: list[dict], mode: str | None, pickup_location_code: str | None, locker_location_code: str | None
+) -> list[dict]:
+    normalized_mode = str(mode or "").strip()
+    if normalized_mode not in {"delivery", "store_pickup", "locker_pickup"}:
+        return options
+    filtered = [option for option in options if option.get("mode") == normalized_mode]
+    if normalized_mode == "store_pickup" and pickup_location_code:
+        narrowed = [option for option in filtered if option.get("pickup_location_code") == pickup_location_code]
+        return narrowed or filtered
+    if normalized_mode == "locker_pickup" and locker_location_code:
+        narrowed = [option for option in filtered if option.get("locker_location_code") == locker_location_code]
+        return narrowed or filtered
+    return filtered
+
+
+def _find_price_rule(rules, store_code: str, area_code: str | None, fulfillment_method_code: str, service_level_code: str | None):
+    matching_codes = compatible_service_level_codes(service_level_code)
+    return _select_storefront_rule(
+        [
+            rule
+            for rule in rules
+            if (
+                rule.store_code == store_code
+                and rule.delivery_area_code == area_code
+                and rule.fulfillment_method_code == fulfillment_method_code
+                and canonical_service_level_code(rule.service_level_code) in matching_codes
+            )
+        ],
+        tie_breaker=lambda rule: rule.priority,
+    )
+
+
+def _find_eligibility_rule(rules, store_code: str, area_code: str | None, fulfillment_method_code: str, service_level_code: str | None):
+    matching_codes = compatible_service_level_codes(service_level_code)
+    return _select_storefront_rule(
+        [
+            rule
+            for rule in rules
+            if (
+                rule.store_code == store_code
+                and rule.delivery_area_code == area_code
+                and rule.fulfillment_method_code == fulfillment_method_code
+                and canonical_service_level_code(rule.service_level_code) in matching_codes
+            )
+        ],
+    )
+
+
+def _find_fallback_rule(rules, store_code: str, state_code: str | None, fulfillment_method_code: str, service_level_code: str | None):
+    matching_codes = compatible_service_level_codes(service_level_code)
+    return _select_storefront_rule(
+        [
+            rule
+            for rule in rules
+            if (
+                rule.store_code == store_code
+                and rule.state_code == state_code
+                and rule.fulfillment_method_code == fulfillment_method_code
+                and canonical_service_level_code(rule.service_level_code) in matching_codes
+            )
+        ],
+    )
+
+
+def _find_same_day_policy(rules, store_code: str, service_level_code: str | None):
+    if service_level_code != "same_day":
+        return None
+    return _select_storefront_rule(
+        [rule for rule in rules if rule.store_code == store_code and rule.service_level_code == service_level_code],
+    )
+
+
+def _select_preferred_rules(rules, *, key_builder) -> list:
+    selected = {}
+    for rule in rules:
+        key = key_builder(rule)
+        current = selected.get(key)
+        if current is None:
+            selected[key] = rule
+            continue
+        selected[key] = _prefer_rule(current, rule)
+    return list(selected.values())
+
+
+def _prefer_rule(current, candidate):
+    current_score = _legacy_channel_rank(getattr(current, "channel_code", None))
+    candidate_score = _legacy_channel_rank(getattr(candidate, "channel_code", None))
+    return candidate if candidate_score < current_score else current
+
+
+def _select_storefront_rule(rules: list, tie_breaker=None):
+    ranked = []
+    for rule in rules:
+        score = _legacy_channel_rank(getattr(rule, "channel_code", None))
+        ranked.append((score, tie_breaker(rule) if tie_breaker else 0, rule))
+    if not ranked:
+        return None
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    return ranked[0][2]
+
+
+def _legacy_channel_rank(rule_channel_code: str | None) -> int:
+    normalized_rule = (rule_channel_code or "").strip() or None
+    return 0 if normalized_rule is None else 1

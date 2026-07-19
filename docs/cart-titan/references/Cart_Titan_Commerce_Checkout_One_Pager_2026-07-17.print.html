@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cart Titan Commerce Checkout One-Pager</title>
+    <style>
+      @page {
+        size: A4;
+        margin: 18mm 16mm;
+      }
+
+      body {
+        margin: 0;
+        color: #1b2430;
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: 11pt;
+        line-height: 1.42;
+      }
+
+      .eyebrow {
+        margin-bottom: 8pt;
+        color: #0b6a53;
+        font-size: 9pt;
+        font-weight: bold;
+        text-transform: uppercase;
+      }
+
+      h1 {
+        margin: 0 0 8pt;
+        font-size: 22pt;
+        line-height: 1.1;
+      }
+
+      .intro,
+      .meta {
+        margin: 0 0 10pt;
+        color: #495564;
+      }
+
+      .section {
+        margin-top: 12pt;
+        padding-top: 10pt;
+        border-top: 1pt solid #d6dee6;
+      }
+
+      h2 {
+        margin: 0 0 6pt;
+        font-size: 13pt;
+        line-height: 1.2;
+      }
+
+      h3 {
+        margin: 8pt 0 4pt;
+        font-size: 11pt;
+        line-height: 1.2;
+      }
+
+      p {
+        margin: 0 0 7pt;
+      }
+
+      ul,
+      ol {
+        margin: 0 0 8pt 18pt;
+        padding: 0;
+      }
+
+      li {
+        margin: 0 0 4pt;
+      }
+
+      .box {
+        margin-top: 8pt;
+        padding: 8pt 10pt;
+        border: 1pt solid #d6dee6;
+        background: #f7faf8;
+      }
+
+      .cols {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 6pt;
+      }
+
+      .cols td {
+        width: 50%;
+        vertical-align: top;
+        padding-right: 10pt;
+      }
+
+      code {
+        font-size: 9pt;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="eyebrow">Cart Titan / Commerce Checkout</div>
+    <h1>How Commerce Checkout Consumes Cart Titan Data</h1>
+    <p class="intro">
+      A practical one-page summary of the checkout quote flow, the automatic cache refresh mechanism,
+      and the recommended boundary for order ingest and status ownership across
+      <code>WooCommerce</code>, <code>Shopify</code>, <code>Cart Titan</code>, and <code>Ymir</code>.
+    </p>
+    <p class="meta">Prepared on Friday, July 17, 2026.</p>
+
+    <div class="section">
+      <h2>1. How Commerce Checkout Consumes Cart Titan Data</h2>
+      <p><code>Cart Titan</code> is the fulfillment and delivery-pricing brain. Storefronts should consume its quote result, not calculate shipping logic themselves.</p>
+      <ol>
+        <li>Customer reaches checkout.</li>
+        <li>The storefront adapter collects cart lines, subtotal, destination context, and fulfillment intent.</li>
+        <li>The storefront calls the <code>Cart Titan</code> quote API.</li>
+        <li><code>Cart Titan</code> resolves delivery area, allowed fulfillment modes, service level, delivery price, and configured fallback behavior.</li>
+        <li>The storefront renders only the returned fulfillment options.</li>
+        <li>At place order, the storefront revalidates the chosen option with <code>Cart Titan</code>.</li>
+        <li>The storefront writes normalized quote facts to order metadata.</li>
+        <li>The completed order is ingested downstream for operations.</li>
+      </ol>
+      <p>In the Woo adapter, this currently means: mode capture, quote request, native shipping-rate replacement, place-order revalidation, normalized order-meta persistence, and post-order ingest.</p>
+    </div>
+
+    <div class="section">
+      <h2>2. Automatic Cache Refresh</h2>
+      <p>We did not add a manual refresh button. We implemented automatic invalidation.</p>
+      <h3>What is cached</h3>
+      <p><code>Cart Titan</code> builds a storefront config snapshot per <code>store_code</code> and <code>channel_code</code>. The snapshot contains the live approved records needed for quote resolution, including delivery areas, aliases, price rules, route eligibility, fallback rules, same-day policies, fulfillment rules, and pricing rules.</p>
+      <h3>How it refreshes</h3>
+      <ul>
+        <li>On the first quote request for a given store and channel, <code>Cart Titan</code> builds the snapshot, stores it in Redis, and reuses it for later requests.</li>
+        <li>When a live quote-affecting rule changes, <code>Cart Titan</code> invalidates only the affected cache key.</li>
+        <li>The next quote request rebuilds that snapshot from the database.</li>
+      </ul>
+      <div class="box">
+        This gives scoped invalidation, no manual button dependency, and no stale in-process-only cache problem in production.
+      </div>
+      <p>As of Friday, July 17, 2026, production uses Redis on the same Hetzner stack as <code>Cart Titan</code>.</p>
+    </div>
+
+    <div class="section">
+      <h2>3. Order Ingest Into Ymir</h2>
+      <p>Checkout fulfillment selection and delivery pricing happen through <code>Cart Titan</code>, but downstream order integration still needs a normalized ingest seam.</p>
+      <p>The model is: storefront completes order, normalized fulfillment facts are written at checkout, the order payload is sent into the downstream ingest path, and <code>Ymir</code> remains the integration spine for broader channel and order coordination.</p>
+      <p><code>Cart Titan</code> makes the fulfillment facts durable before ingest, including quote id, selected option, fulfillment mode, service level, resolved area, delivery amount, and rule references.</p>
+    </div>
+
+    <div class="section">
+      <h2>4. Status Ownership Recommendation</h2>
+      <table class="cols">
+        <tr>
+          <td>
+            <h3>Keep inside Cart Titan</h3>
+            <ul>
+              <li>Finance holds</li>
+              <li>QC states</li>
+              <li>Packing and dispatch prep</li>
+              <li>Provider assignment and reassignment history</li>
+              <li>Proof capture</li>
+              <li>Delivery exceptions</li>
+              <li>Resolution and refund workflows</li>
+            </ul>
+          </td>
+          <td>
+            <h3>Project back to channels</h3>
+            <ul>
+              <li>Order accepted</li>
+              <li>Preparing</li>
+              <li>Shipped or handed to courier</li>
+              <li>Ready for pickup</li>
+              <li>Delivered</li>
+              <li>Cancelled</li>
+            </ul>
+          </td>
+        </tr>
+      </table>
+      <p>The reason is operational clarity: <code>Cart Titan</code> is the control plane, while <code>WooCommerce</code> and <code>Shopify</code> are storefront and order shells. Pushing the full internal state machine back to channels makes those models noisy and brittle.</p>
+    </div>
+
+    <div class="section">
+      <h2>5. Practical Rule</h2>
+      <div class="box">
+        Pricing and fulfillment logic lives in <code>Cart Titan</code>. Order orchestration and channel integration span <code>Cart Titan</code> and <code>Ymir</code>. Full internal operational state stays in <code>Cart Titan</code>. Only curated customer-facing milestones should be projected back to channels.
+      </div>
+    </div>
+  </body>
+</html>
