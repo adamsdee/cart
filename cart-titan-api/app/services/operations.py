@@ -22,6 +22,7 @@ from app.models.operations import (
 )
 from app.models.resolutions import ResolutionCase, ResolutionEvent
 from app.models.resolutions import PaymentTransactionSnapshot, ResolutionExecutionEffect
+from app.repositories.providers import list_providers
 from app.repositories.operations import (
     OrderOperationContext,
     create_fulfillment_event,
@@ -44,6 +45,8 @@ from app.repositories.operations import (
 )
 from app.schemas.operations import (
     AssignmentResponse,
+    DeliveryAssignmentOptionResponse,
+    DeliveryAssignmentOptionsResponse,
     OrderDetailResponse,
     OrderLineResponse,
     OrderQueueItem,
@@ -222,6 +225,7 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
         storefront_code=operation.storefront_code,
         channel_code=operation.channel_code,
         route_code=operation.route_code,
+        service_level_code=operation.service_level_code,
         current_status=operation.current_status,
         payment_state=operation.payment_state,
         customer_name_snapshot=operation.customer_name_snapshot,
@@ -248,6 +252,7 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
             AssignmentResponse(
                 id=row.id,
                 provider_code=row.provider_code,
+                provider_name=(db.get(Provider, row.provider_code).provider_name if db.get(Provider, row.provider_code) else None),
                 provider_mode=row.provider_mode,
                 assignment_status=row.assignment_status,
                 provider_reference=row.provider_reference,
@@ -288,6 +293,40 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
             for row in context.payment_snapshots
         ],
         print_batch_ids=context.print_batch_ids,
+    )
+
+
+def list_delivery_assignment_options(db: Session, *, order_operation_id: UUID) -> DeliveryAssignmentOptionsResponse:
+    context = _require_operation_context(db, order_operation_id)
+    route = db.get(FulfillmentRoute, context.operation.route_code)
+    required_fulfillment_method_code = _resolve_required_fulfillment_method_code(route)
+    items: list[DeliveryAssignmentOptionResponse] = []
+    for provider in list_providers(db):
+        is_supported, _ = provider_supports_assignment(
+            provider,
+            required_fulfillment_method_code=required_fulfillment_method_code,
+        )
+        if not is_supported:
+            continue
+        items.append(
+            DeliveryAssignmentOptionResponse(
+                provider_code=provider.provider_code,
+                provider_name=provider.provider_name,
+                provider_mode=provider.provider_mode,
+                fulfillment_method_codes=list(provider.fulfillment_method_codes or []),
+                service_codes=list(provider.service_codes or []),
+                coverage_codes=list(provider.coverage_codes or []),
+                default_cost_policy=provider.default_cost_policy,
+                supports_api=provider.supports_api,
+                requires_manual_update=provider.requires_manual_update,
+                integration_enabled=provider.integration_enabled,
+            )
+        )
+    return DeliveryAssignmentOptionsResponse(
+        order_operation_id=context.operation.id,
+        route_code=context.operation.route_code,
+        required_fulfillment_method_code=required_fulfillment_method_code,
+        items=items,
     )
 
 
@@ -741,6 +780,12 @@ def add_provider_status_update(
     actual_delivery_cost_amount: Decimal | None,
 ) -> UUID:
     context = _require_operation_context(db, order_operation_id)
+    assignment = next((candidate for candidate in context.assignments if candidate.id == provider_assignment_id), None)
+    if assignment is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="provider assignment not found")
+    if actual_delivery_cost_amount is not None:
+        assignment.actual_delivery_cost_amount = actual_delivery_cost_amount
+        assignment.actual_delivery_cost_confirmed_at = datetime.now(UTC)
     row = create_provider_status_update(
         db,
         ProviderStatusUpdate(
@@ -849,6 +894,7 @@ def _build_queue_item(context: OrderOperationContext, classified: ClassifiedOper
         customer_name=context.operation.customer_name_snapshot,
         channel_code=context.operation.channel_code,
         route_code=context.operation.route_code,
+        service_level_code=context.operation.service_level_code,
         current_status=context.operation.current_status,
         payment_state=context.operation.payment_state,
         verification_status=latest_payment_snapshot.verification_status if latest_payment_snapshot else None,

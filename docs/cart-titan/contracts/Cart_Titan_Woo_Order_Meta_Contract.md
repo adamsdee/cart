@@ -96,6 +96,8 @@ Examples:
 - `pickup`
 - `locker`
 
+This value should be forwarded unchanged in the post-order ingest payload so `Cart Titan` can persist the canonical service level on the operational order record.
+
 ### `_ct_quote_snapshot_json`
 
 Canonical serialized quote/selection payload used for downstream ingest.

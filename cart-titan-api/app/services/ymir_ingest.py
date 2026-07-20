@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.operations import FulfillmentRoute, OrderOperation, OrderOperationLine
 from app.repositories.operations import get_order_operation_by_source
+from app.services.service_levels import canonical_service_level_code
 
 
 def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, bool]:
@@ -22,6 +23,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     customer = payload.get("customer") or {}
     line_items = payload.get("line_items") or []
     checkout_delivery_charge = _decimal_or_none(payload.get("checkout_delivery_charge_amount"))
+    service_level_code = canonical_service_level_code(payload.get("service_level_code"))
     line_total = sum((_decimal_or_zero(row.get("unit_price")) * _decimal_or_zero(row.get("quantity"))) for row in line_items)
     order_total = line_total + (checkout_delivery_charge or Decimal("0"))
     occurred_at = _parse_datetime(payload.get("occurred_at") or envelope.get("occurred_at"))
@@ -31,6 +33,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         storefront_code=storefront_code,
         channel_code=str(envelope["channel_code"]),
         route_code="standard_delivery",
+        service_level_code=service_level_code,
         current_status="needs_printing",
         payment_state=str(payload.get("payment_state") or "cleared"),
         is_actionable=payload.get("is_actionable", True),

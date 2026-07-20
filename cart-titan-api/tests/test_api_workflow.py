@@ -12,6 +12,7 @@ from app.db.session import build_engine, build_session_factory
 from app.main import app
 from app.models import Base, FulfillmentRoute, OrderOperation, OrderOperationLine, Provider
 from app.services.auth_bootstrap import bootstrap_auth
+from app.services.packing_slips import _service_label
 
 
 def _build_session() -> Session:
@@ -77,6 +78,7 @@ def _seed_foundation(session: Session) -> OrderOperation:
         storefront_code="woocommerce",
         channel_code="ECOM",
         route_code="standard_delivery",
+        service_level_code="standard",
         current_status="needs_printing",
         payment_state="cleared",
         is_actionable=True,
@@ -203,6 +205,8 @@ def test_print_mark_picked_and_mark_ready_flow_moves_between_queues() -> None:
 def test_packing_slip_pdf_view_does_not_advance_workflow() -> None:
     with _build_session() as session:
         operation = _seed_foundation(session)
+        operation.service_level_code = "extended"
+        session.commit()
         processor = _client_with_seed(session)
         _login(processor, "processor@buybetter.ng")
 
@@ -221,6 +225,13 @@ def test_packing_slip_pdf_view_does_not_advance_workflow() -> None:
         assert detail.status_code == 200
         assert detail.json()["current_status"] == "needs_printing"
         assert detail.json()["print_batch_ids"] == []
+        assert detail.json()["service_level_code"] == "extended"
+
+
+def test_packing_slip_service_label_prefers_canonical_service_level() -> None:
+    assert _service_label("extended", "standard_delivery") == "Extended Delivery"
+    assert _service_label("pickup", "standard_delivery") == "Pickup"
+    assert _service_label("same_day", "standard_delivery") == "Same-Day Delivery"
 
 
 def test_packing_slip_pdf_print_can_record_batch_and_advance_workflow() -> None:
@@ -604,6 +615,11 @@ def test_dispatch_handover_provider_update_and_delivery_cost_flow() -> None:
         assert ready_deliveries.status_code == 200
         assert ready_deliveries.json()["total"] == 1
 
+        assignment_options = dispatch.get(f"/deliveries/{operation.id}/assignment-options")
+        assert assignment_options.status_code == 200
+        assert assignment_options.json()["required_fulfillment_method_code"] == "provider_delivery"
+        assert [item["provider_code"] for item in assignment_options.json()["items"]] == ["fez"]
+
         assigned = dispatch.post(
             f"/deliveries/{operation.id}/assign-provider",
             json={"provider_code": "fez", "provider_mode": "sheet_update", "estimated_delivery_cost_amount": "3000.00"},
@@ -644,6 +660,7 @@ def test_dispatch_handover_provider_update_and_delivery_cost_flow() -> None:
                 "submitted_by_ref": "fez-rider-1",
                 "submitted_by_display": "Fez Rider",
                 "status_note": "Delivered to customer",
+                "actual_delivery_cost_amount": "3200.00",
             },
         )
         assert delivered.status_code == 200
@@ -651,6 +668,9 @@ def test_dispatch_handover_provider_update_and_delivery_cost_flow() -> None:
         completed = tracker.get("/deliveries?bucket=completed")
         assert completed.status_code == 200
         assert completed.json()["items"][0]["current_status"] == "delivered"
+        detail = tracker.get(f"/orders/{operation.id}")
+        assert detail.status_code == 200
+        assert detail.json()["assignments"][0]["actual_delivery_cost_amount"] == "3200.00"
 
 
 def test_resolution_case_moves_order_out_of_operational_queue() -> None:

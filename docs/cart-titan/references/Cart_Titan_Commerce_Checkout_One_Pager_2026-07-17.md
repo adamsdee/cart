@@ -6,6 +6,12 @@ Date: `2026-07-17`
 
 This note explains, at a practical level, how commerce checkout consumes `Cart Titan` data, exactly when the APIs are called, what payload shape is sent, how the returned data is used inside checkout, how cache refresh works, and how order ingest and status ownership should be handled across `WooCommerce`, `Shopify`, `Cart Titan`, and `Ymir`.
 
+Update on `2026-07-19`:
+
+- the Woo post-order ingest payload now sends canonical `service_level_code`
+- `Cart Titan` now persists that `service_level_code` on `order_operation`
+- packing slips prefer the stored canonical service level and only fall back to route inference for compatibility
+
 ## 1. How Commerce Checkout Consumes Cart Titan Data
 
 `Cart Titan` is the fulfillment and checkout-pricing brain. `WooCommerce` and `Shopify` should not calculate delivery logic themselves.
@@ -290,6 +296,7 @@ The durable operational truth is this normalized meta and snapshot, not the rend
     "currency_code": "NGN",
     "payment_state": "cleared",
     "is_actionable": true,
+    "service_level_code": "standard",
     "checkout_delivery_charge_amount": "2800",
     "customer": {
       "name": "Jane Doe",
@@ -323,6 +330,7 @@ The durable operational truth is this normalized meta and snapshot, not the rend
 
 - validates ingest secret
 - creates or reuses normalized operational order record
+- stores canonical `service_level_code` on `order_operation`
 - stores checkout delivery charge snapshot
 - stores line items
 - stores fulfillment snapshot
@@ -406,6 +414,15 @@ The correct model is:
 - rule references
 
 That prevents downstream systems from re-deriving fulfillment truth from display labels or storefront-specific plugin behavior.
+
+Operationally, this now means the packing slip and order detail seam can render:
+
+- `Same-Day Delivery`
+- `Standard Delivery`
+- `Extended Delivery`
+- `Pickup`
+
+from the stored canonical fulfillment fact instead of guessing from `route_code`.
 
 ## 9. Status Transition Recommendation
 

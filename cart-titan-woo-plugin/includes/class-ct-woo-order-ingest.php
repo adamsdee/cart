@@ -52,6 +52,7 @@ final class CT_Woo_Order_Ingest
                 'currency_code' => $order->get_currency(),
                 'payment_state' => $order->is_paid() ? 'cleared' : 'pending',
                 'is_actionable' => $order->is_paid(),
+                'service_level_code' => $order->get_meta('_ct_service_level_code', true),
                 'checkout_delivery_charge_amount' => $order->get_meta('_ct_checkout_delivery_charge_amount', true),
                 'customer' => [
                     'name' => trim($order->get_billing_first_name() . ' ' . $order->get_billing_last_name()),

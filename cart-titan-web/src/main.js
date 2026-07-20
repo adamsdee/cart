@@ -55,6 +55,7 @@ const state = {
   activeOrderId: null,
   activeDetail: null,
   activeTimeline: [],
+  deliveryAssignmentOptions: null,
   overview: null,
   orderQueue: null,
   deliveryQueue: null,
@@ -551,6 +552,7 @@ const refresh = async () => {
     if (state.activeOrderId) {
       state.activeDetail = await api(`/orders/${state.activeOrderId}`);
       state.activeTimeline = await api(`/orders/${state.activeOrderId}/timeline`);
+      await loadDeliveryAssignmentOptions(state.activeOrderId, state.activeDetail);
     }
   });
 };
@@ -559,6 +561,21 @@ const loadQueue = async () => {
   await safeRun(async () => {
     await loadCurrentPageData();
   });
+};
+
+const loadDeliveryAssignmentOptions = async (orderId, detail = state.activeDetail) => {
+  if (!orderId || !detail) {
+    state.deliveryAssignmentOptions = null;
+    return;
+  }
+  const shouldLoad =
+    detail.current_status === "ready" &&
+    (can("provider.assign") || can("handover.record") || state.page === "deliveries");
+  if (!shouldLoad) {
+    state.deliveryAssignmentOptions = null;
+    return;
+  }
+  state.deliveryAssignmentOptions = await api(`/deliveries/${orderId}/assignment-options`);
 };
 
 const navigate = async (page) => {
@@ -578,6 +595,7 @@ const navigate = async (page) => {
   state.activeOrderId = null;
   state.activeDetail = null;
   state.activeTimeline = [];
+  state.deliveryAssignmentOptions = null;
   state.activeDiagnosticAuditId = null;
   state.activeDiagnosticAuditDetail = null;
   if (page !== "settings") {
@@ -602,6 +620,7 @@ const loadDetail = async (orderId) => {
     state.activeOrderId = orderId;
     state.activeDetail = await api(`/orders/${orderId}`);
     state.activeTimeline = await api(`/orders/${orderId}/timeline`);
+    await loadDeliveryAssignmentOptions(orderId, state.activeDetail);
   });
 };
 
@@ -765,6 +784,35 @@ const financePaymentFormPayload = (form) => {
   };
 };
 
+const deliveryAssignmentFormPayload = (form) => ({
+  provider_code: form.querySelector('[name="provider_code"]')?.value || "",
+  provider_mode: form.querySelector('[name="provider_mode"]')?.value || "",
+  estimated_delivery_cost_amount: form.querySelector('[name="estimated_delivery_cost_amount"]')?.value?.trim() || null,
+  note: form.querySelector('[name="note"]')?.value || "",
+});
+
+const deliveryHandoverFormPayload = (form) => ({
+  handover_mode: form.querySelector('[name="handover_mode"]')?.value || "provider_dispatch",
+  handover_party_type: form.querySelector('[name="handover_party_type"]')?.value || "provider",
+  handover_party_ref: form.querySelector('[name="handover_party_ref"]')?.value || "",
+  note: form.querySelector('[name="note"]')?.value || "",
+});
+
+const deliveryUpdateFormPayload = (form, submitterValue) => {
+  const mappedInternalStatus = submitterValue === "delivery_exception" ? "delivery_exception" : "delivered";
+  return {
+    provider_code: form.querySelector('[name="provider_code"]')?.value || "",
+    provider_assignment_id: form.querySelector('[name="provider_assignment_id"]')?.value || "",
+    update_source_type: "internal_manual",
+    provider_status_code: mappedInternalStatus === "delivered" ? "delivered" : "issue_reported",
+    mapped_internal_status: mappedInternalStatus,
+    submitted_by_ref: state.user?.email || "",
+    submitted_by_display: state.user?.name || "",
+    status_note: form.querySelector('[name="status_note"]')?.value || "",
+    actual_delivery_cost_amount: form.querySelector('[name="actual_delivery_cost_amount"]')?.value?.trim() || null,
+  };
+};
+
 const saveProvider = async (form) => {
   await safeRun(async () => {
     const payload = providerFormPayload(form);
@@ -821,6 +869,39 @@ const saveFinancePaymentReview = async (form) => {
     await api(`/orders/${state.activeDetail.id}/payment-snapshots`, {
       method: "POST",
       body: JSON.stringify(payload),
+    });
+    await refresh();
+  });
+};
+
+const saveDeliveryAssignment = async (form) => {
+  if (!state.activeDetail) return;
+  await safeRun(async () => {
+    await api(`/deliveries/${state.activeDetail.id}/assign-provider`, {
+      method: "POST",
+      body: JSON.stringify(deliveryAssignmentFormPayload(form)),
+    });
+    await refresh();
+  });
+};
+
+const saveDeliveryHandover = async (form) => {
+  if (!state.activeDetail) return;
+  await safeRun(async () => {
+    await api(`/deliveries/${state.activeDetail.id}/handover`, {
+      method: "POST",
+      body: JSON.stringify(deliveryHandoverFormPayload(form)),
+    });
+    await refresh();
+  });
+};
+
+const saveDeliveryUpdate = async (form, submitterValue) => {
+  if (!state.activeDetail) return;
+  await safeRun(async () => {
+    await api(`/deliveries/${state.activeDetail.id}/status-updates`, {
+      method: "POST",
+      body: JSON.stringify(deliveryUpdateFormPayload(form, submitterValue)),
     });
     await refresh();
   });
@@ -994,9 +1075,10 @@ const logout = () => {
       state.user = null;
       state.loading = false;
       state.error = "";
-      state.activeOrderId = null;
-      state.activeDetail = null;
-      state.activeTimeline = [];
+    state.activeOrderId = null;
+    state.activeDetail = null;
+    state.activeTimeline = [];
+    state.deliveryAssignmentOptions = null;
       render();
     },
     { showBusy: false },
@@ -2776,6 +2858,147 @@ const renderAuditTimeline = (timeline) => {
   `;
 };
 
+const renderProviderModeBadge = (provider) => {
+  if (!provider) return "Not set";
+  if (provider.supports_api && provider.integration_enabled) return "API-connected";
+  if (provider.provider_mode === "provider_form") return "Provider form";
+  if (provider.provider_mode === "sheet_update") return "Sheet-assisted";
+  if (provider.provider_mode === "manual_update") return "Manual follow-up";
+  return titleCase(provider.provider_mode);
+};
+
+const renderDeliveryWorkspace = (detail) => {
+  const latestAssignment = detail.assignments?.[0] || null;
+  const assignmentOptions = state.deliveryAssignmentOptions?.items || [];
+  const requiredMethod = state.deliveryAssignmentOptions?.required_fulfillment_method_code;
+  const canAssignProvider = detail.current_status === "ready" && can("provider.assign");
+  const canRecordHandover = detail.current_status === "ready" && can("handover.record");
+  const canRecordDeliveryUpdate =
+    ["in_progress", "delivery_exception"].includes(detail.current_status) &&
+    (can("provider_status.update") || can("delivery_cost.record"));
+  const selectedProvider = latestAssignment
+    ? assignmentOptions.find((item) => item.provider_code === latestAssignment.provider_code) || latestAssignment
+    : assignmentOptions[0] || null;
+
+  if (!canAssignProvider && !canRecordHandover && !canRecordDeliveryUpdate && !latestAssignment) {
+    return "";
+  }
+
+  return `
+    <section class="order-detail-card">
+      <div class="order-detail-card-head">
+        <div class="order-detail-title-row">
+          <span class="order-detail-icon order-detail-icon-green">↗</span>
+          <h3>Logistics dispatch</h3>
+        </div>
+      </div>
+      ${
+        latestAssignment
+          ? `
+            <div class="order-detail-inline-panel order-detail-inline-panel-stack">
+              <div class="order-detail-copy-stack">
+                <strong>${escapeHtml(latestAssignment.provider_name || titleCase(latestAssignment.provider_code))}</strong>
+                <span>${titleCase(latestAssignment.provider_mode)} · ${latestAssignment.estimated_delivery_cost_amount ? `Est. ${money(latestAssignment.estimated_delivery_cost_amount)}` : "No estimate yet"}</span>
+                <span>${latestAssignment.actual_delivery_cost_amount ? `Final cost ${money(latestAssignment.actual_delivery_cost_amount)}` : "Final delivery cost not recorded yet."}</span>
+              </div>
+              <div class="order-detail-chip-row">
+                <span class="status-chip">${titleCase(latestAssignment.assignment_status || "assigned")}</span>
+                <span class="status-chip">${escapeHtml(renderProviderModeBadge(selectedProvider))}</span>
+              </div>
+            </div>
+          `
+          : ""
+      }
+      ${
+        canAssignProvider && !latestAssignment
+          ? `
+            <form class="detail-form-grid" data-delivery-assignment-form>
+              <label>Approved provider
+                <select name="provider_code" data-delivery-provider-select ${assignmentOptions.length ? "" : "disabled"}>
+                  ${
+                    assignmentOptions.length
+                      ? assignmentOptions
+                          .map(
+                            (item) => `
+                              <option value="${item.provider_code}" data-provider-mode="${item.provider_mode}">
+                                ${item.provider_name} · ${titleCase(item.provider_mode)}
+                              </option>
+                            `,
+                          )
+                          .join("")
+                      : `<option value="">No approved providers available</option>`
+                  }
+                </select>
+              </label>
+              <label>Provider mode
+                <input name="provider_mode" data-delivery-provider-mode value="${assignmentOptions[0]?.provider_mode || ""}" readonly />
+              </label>
+              <label>Estimated delivery cost
+                <input name="estimated_delivery_cost_amount" type="number" min="0" step="0.01" placeholder="3200.00" />
+              </label>
+              <label>Dispatch note
+                <input name="note" placeholder="Assign based on approved route and availability" />
+              </label>
+              <div class="detail-form-actions detail-form-actions-span">
+                <button class="dub-button dub-button-primary" type="submit" ${assignmentOptions.length ? "" : "disabled"}>Assign provider</button>
+              </div>
+            </form>
+          `
+          : ""
+      }
+      ${
+        canRecordHandover && latestAssignment
+          ? `
+            <form class="detail-form-grid" data-delivery-handover-form>
+              <input type="hidden" name="handover_mode" value="provider_dispatch" />
+              <input type="hidden" name="handover_party_type" value="provider" />
+              <label>Handover reference
+                <input name="handover_party_ref" value="${escapeHtml(latestAssignment.provider_code || "")}" placeholder="Provider rider or desk ref" />
+              </label>
+              <label>Handover note
+                <input name="note" placeholder="Bag handed to provider and out for delivery" />
+              </label>
+              <div class="detail-form-actions detail-form-actions-span">
+                <button class="dub-button dub-button-outline" type="submit">Start delivery</button>
+              </div>
+            </form>
+          `
+          : ""
+      }
+      ${
+        canRecordDeliveryUpdate && latestAssignment
+          ? `
+            <form class="detail-form-grid" data-delivery-update-form>
+              <input type="hidden" name="provider_code" value="${latestAssignment.provider_code}" />
+              <input type="hidden" name="provider_assignment_id" value="${latestAssignment.id}" />
+              <label>Final provider cost
+                <input name="actual_delivery_cost_amount" type="number" min="0" step="0.01" placeholder="3200.00" value="${latestAssignment.actual_delivery_cost_amount || ""}" />
+              </label>
+              <label>Update note
+                <input name="status_note" placeholder="Delivered to customer or explain the issue reported" />
+              </label>
+              <div class="detail-form-actions detail-form-actions-span">
+                <button class="dub-button dub-button-primary" type="submit" name="intent" value="delivered">Mark delivered</button>
+                <button class="dub-button dub-button-outline" type="submit" name="intent" value="delivery_exception">Report issue</button>
+              </div>
+            </form>
+          `
+          : ""
+      }
+      ${
+        canAssignProvider && !assignmentOptions.length
+          ? `<p class="muted order-detail-footnote">No approved and compatible providers are available for this route yet. Approve or complete a provider record first.</p>`
+          : ""
+      }
+      ${
+        requiredMethod
+          ? `<p class="muted order-detail-footnote">Required fulfillment method: ${titleCase(requiredMethod)}</p>`
+          : ""
+      }
+    </section>
+  `;
+};
+
 const renderSlipWorkspace = (detail) => {
   if (!can("print_batch.create")) return "";
   const printCount = detail.print_batch_ids?.length || 0;
@@ -2812,10 +3035,6 @@ const renderDetailDrawer = () => {
     detail.current_status === "ready_to_pack" && can("order.pack.mark") ? `<button class="dub-button dub-button-primary" data-action="mark-picked">Mark picked</button>` : "",
     detail.current_status === "picked" && can("qc.perform") ? `<button class="dub-button dub-button-primary" data-action="mark-ready">Mark ready</button>` : "",
     detail.current_status === "picked" && can("qc.perform") ? `<button class="dub-button dub-button-outline" data-action="rework">Return for rework</button>` : "",
-    detail.current_status === "ready" && can("provider.assign") ? `<button class="dub-button dub-button-primary" data-action="assign-provider">Assign Fez</button>` : "",
-    detail.current_status === "ready" && can("handover.record") ? `<button class="dub-button dub-button-outline" data-action="handover">Record handover</button>` : "",
-    detail.current_status === "in_progress" && can("provider_status.update") ? `<button class="dub-button dub-button-primary" data-action="delivered">Mark delivered</button>` : "",
-    detail.current_status === "in_progress" && can("provider_status.update") ? `<button class="dub-button dub-button-outline" data-action="exception">Delivery exception</button>` : "",
   ].filter(Boolean);
   const secondaryActions = [
     can("resolution.case.create")
@@ -2915,6 +3134,7 @@ const renderDetailDrawer = () => {
           <span>${workflowStatusDescriptions[detail.current_status] || "Operational status currently active on this order."}</span>
         </div>
       </section>
+      ${renderDeliveryWorkspace(detail)}
       ${renderSlipWorkspace(detail)}
       <section class="order-detail-card">
         <div class="order-detail-card-head">
@@ -3044,6 +3264,27 @@ const bindEvents = () => {
     if (financeNoteForm instanceof HTMLFormElement) {
       event.preventDefault();
       await saveFinanceNote(financeNoteForm);
+      return;
+    }
+
+    const deliveryAssignmentForm = event.target instanceof HTMLFormElement ? event.target.closest("[data-delivery-assignment-form]") : null;
+    if (deliveryAssignmentForm instanceof HTMLFormElement) {
+      event.preventDefault();
+      await saveDeliveryAssignment(deliveryAssignmentForm);
+      return;
+    }
+
+    const deliveryHandoverForm = event.target instanceof HTMLFormElement ? event.target.closest("[data-delivery-handover-form]") : null;
+    if (deliveryHandoverForm instanceof HTMLFormElement) {
+      event.preventDefault();
+      await saveDeliveryHandover(deliveryHandoverForm);
+      return;
+    }
+
+    const deliveryUpdateForm = event.target instanceof HTMLFormElement ? event.target.closest("[data-delivery-update-form]") : null;
+    if (deliveryUpdateForm instanceof HTMLFormElement) {
+      event.preventDefault();
+      await saveDeliveryUpdate(deliveryUpdateForm, event.submitter?.value || "delivered");
       return;
     }
 
@@ -3359,6 +3600,7 @@ const bindEvents = () => {
       state.activeOrderId = null;
       state.activeDetail = null;
       state.activeTimeline = [];
+      state.deliveryAssignmentOptions = null;
       render();
       return;
     }
@@ -3440,6 +3682,18 @@ const bindEvents = () => {
     if (target.checked) state.selectedFinanceIds.add(target.dataset.selectFinance);
     else state.selectedFinanceIds.delete(target.dataset.selectFinance);
     render();
+  });
+
+  app.addEventListener("change", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLSelectElement)) return;
+    if (!target.matches("[data-delivery-provider-select]")) return;
+    const form = target.closest("form");
+    const selectedOption = target.selectedOptions?.[0];
+    const modeField = form?.querySelector('[data-delivery-provider-mode]');
+    if (modeField instanceof HTMLInputElement) {
+      modeField.value = selectedOption?.dataset.providerMode || "";
+    }
   });
 
   app.addEventListener("click", async (event) => {
@@ -3550,6 +3804,7 @@ window.addEventListener("popstate", async () => {
   state.activeOrderId = null;
   state.activeDetail = null;
   state.activeTimeline = [];
+  state.deliveryAssignmentOptions = null;
   state.activeDiagnosticAuditId = null;
   state.activeDiagnosticAuditDetail = null;
   state.activeProviderCode = null;

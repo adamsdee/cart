@@ -41,6 +41,7 @@ Operational rules already enforced:
 - no plugin-side price computation
 - order placement revalidates the selected option
 - normalized order meta is persisted for downstream ingest
+- post-order ingest forwards canonical `service_level_code` from Woo order meta into `Cart Titan`
 
 ## Remaining follow-on work
 

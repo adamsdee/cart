@@ -34,10 +34,12 @@ def test_alembic_upgrade_head_creates_phase1_schema(tmp_path: Path, monkeypatch)
     assert "delivery_quote_audit" in table_names
 
     provider_columns = {column["name"] for column in inspector.get_columns("provider")}
+    order_operation_columns = {column["name"] for column in inspector.get_columns("order_operation")}
     assert "service_codes" in provider_columns
     assert "coverage_codes" in provider_columns
     assert "fulfillment_method_codes" in provider_columns
     assert "approval_status" in provider_columns
+    assert "service_level_code" in order_operation_columns
 
 
 def test_alembic_upgrade_renames_extreme_service_levels_to_extended(tmp_path: Path, monkeypatch) -> None:

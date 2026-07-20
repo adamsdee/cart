@@ -63,6 +63,8 @@ The child tickets are the implementation units.
   - status: done; provider/manual updates map to in-progress, delivered, exception, and returned statuses
 - `CT-005.4` Actual delivery cost capture and Odoo reflection hookup
   - status: capture done; Odoo reflection call remains a deployment integration follow-up
+- `CT-005.5` Real logistics dispatch and provider update UX
+  - status: done locally on Sunday, July 19, 2026; drawer flow now uses approved provider options, handover, delivered/issue updates, and final-cost capture
 
 ### `CT-006` Cart Titan Woo Checkout And Fulfillment Adapter
 
@@ -74,6 +76,8 @@ The child tickets are the implementation units.
 - `CT-006.4.1` Immutable normalized quote facts on Woo order meta
 - `CT-006.5` Woo post-order ingest
   - status: Cart Titan Ymir-normalized order ingest seam done; direct Woo replacement remains future CT-006 work
+- `CT-006.5.1` Persist canonical service level on post-order ingest
+  - status: done locally on `Sunday, July 19, 2026`; plugin payload, API persistence, and packing-slip read path aligned
 - `CT-006.6` TRR / UBY parity and legacy snippet retirement
 - `CT-006.6.1` Remove alternate plugin-side pricing and enforce fail-closed checkout behavior
 - `CT-006.7` Live rollout guardrails and observability

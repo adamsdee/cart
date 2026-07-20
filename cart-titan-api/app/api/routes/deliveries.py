@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_db, require_permission
 from app.schemas.operations import (
+    DeliveryAssignmentOptionsResponse,
     DeliveryCostRequest,
     HandoverRequest,
     OrderQueueResponse,
@@ -17,6 +18,7 @@ from app.schemas.operations import (
 from app.services.operations import (
     add_provider_status_update,
     assign_provider,
+    list_delivery_assignment_options,
     list_deliveries_queue,
     record_actual_delivery_cost,
     record_handover,
@@ -37,6 +39,15 @@ def list_deliveries(
 ) -> OrderQueueResponse:
     buckets, items, total = list_deliveries_queue(db, bucket=bucket, search=search, limit=limit, offset=offset)
     return OrderQueueResponse(buckets=buckets, active_bucket=bucket, items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get("/{order_operation_id}/assignment-options", response_model=DeliveryAssignmentOptionsResponse)
+def delivery_assignment_options(
+    order_operation_id: UUID,
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("queue.read")),
+) -> DeliveryAssignmentOptionsResponse:
+    return list_delivery_assignment_options(db, order_operation_id=order_operation_id)
 
 
 @router.post("/{order_operation_id}/assign-provider", response_model=WorkflowMutationResponse)

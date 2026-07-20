@@ -20,6 +20,7 @@ class OrderQueueItem(BaseModel):
     customer_name: str
     channel_code: str
     route_code: str
+    service_level_code: str | None = None
     current_status: str
     payment_state: str
     verification_status: str | None = None
@@ -67,6 +68,7 @@ class OrderLineResponse(BaseModel):
 class AssignmentResponse(BaseModel):
     id: UUID
     provider_code: str
+    provider_name: str | None = None
     provider_mode: str
     assignment_status: str
     provider_reference: str | None
@@ -123,6 +125,7 @@ class OrderDetailResponse(BaseModel):
     storefront_code: str
     channel_code: str
     route_code: str
+    service_level_code: str | None = None
     current_status: str
     payment_state: str
     customer_name_snapshot: str
@@ -224,6 +227,26 @@ class ResolutionEffectRequest(BaseModel):
 class WorkflowMutationResponse(BaseModel):
     status: str
     order_operation_id: UUID
+
+
+class DeliveryAssignmentOptionResponse(BaseModel):
+    provider_code: str
+    provider_name: str
+    provider_mode: str
+    fulfillment_method_codes: list[str]
+    service_codes: list[str]
+    coverage_codes: list[str]
+    default_cost_policy: str | None = None
+    supports_api: bool
+    requires_manual_update: bool
+    integration_enabled: bool
+
+
+class DeliveryAssignmentOptionsResponse(BaseModel):
+    order_operation_id: UUID
+    route_code: str
+    required_fulfillment_method_code: str | None = None
+    items: list[DeliveryAssignmentOptionResponse]
 
 
 class YmirOrderLinePayload(BaseModel):

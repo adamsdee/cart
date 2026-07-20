@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.models.operations import OrderOperation
 from app.repositories.operations import get_order_operation_context
+from app.services.service_levels import canonical_service_level_code
 
 PAGE_WIDTH, PAGE_HEIGHT = letter
 PAGE_MARGIN_X = 13 * mm
@@ -75,7 +76,7 @@ def generate_packing_slips_pdf(db: Session, order_operation_ids: list[UUID]) -> 
 def _draw_order(pdf: canvas.Canvas, operation: OrderOperation, lines) -> None:
     item_count = sum(int(line.quantity_ordered or 0) for line in lines)
     print_date = _format_date(_print_now())
-    service_label = _service_label(operation.route_code)
+    service_label = _service_label(operation.service_level_code, operation.route_code)
 
     x = PAGE_MARGIN_X
     top = PAGE_HEIGHT - PAGE_MARGIN_Y
@@ -362,13 +363,22 @@ def _print_now():
     return datetime.now(ZoneInfo("Africa/Lagos"))
 
 
-def _service_label(route_code: str | None) -> str:
+def _service_label(service_level_code: str | None, route_code: str | None) -> str:
+    normalized_service_level = canonical_service_level_code(service_level_code)
+    if normalized_service_level == "same_day":
+        return "Same-Day Delivery"
+    if normalized_service_level == "extended":
+        return "Extended Delivery"
+    if normalized_service_level in {"pickup", "locker"}:
+        return "Pickup"
+    if normalized_service_level == "standard":
+        return "Standard Delivery"
     value = (route_code or "").lower()
     if "same_day" in value:
         return "Same-Day Delivery"
     if "extended" in value or "extreme" in value:
         return "Extended Delivery"
-    if "pickup" in value:
+    if "pickup" in value or "locker" in value:
         return "Pickup"
     return "Standard Delivery"
 

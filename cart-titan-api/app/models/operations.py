@@ -324,6 +324,7 @@ class OrderOperation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     storefront_code: Mapped[str] = mapped_column(String(80), nullable=False)
     channel_code: Mapped[str] = mapped_column(String(80), nullable=False)
     route_code: Mapped[str] = mapped_column(ForeignKey("fulfillment_route.route_code"), nullable=False)
+    service_level_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
     current_status: Mapped[str] = mapped_column(String(64), nullable=False)
     payment_state: Mapped[str] = mapped_column(String(64), nullable=False)
     is_actionable: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

@@ -1343,6 +1343,13 @@ textarea:focus {
   gap: 6px;
 }
 
+.order-detail-inline-panel-stack {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg-soft);
+}
+
 .order-detail-copy-stack strong,
 .order-detail-inline-panel strong {
   font-size: 15px;
@@ -1435,8 +1442,19 @@ textarea:focus {
   grid-column: 1 / -1;
 }
 
+.detail-form-actions-span {
+  grid-column: 1 / -1;
+}
+
 .detail-form-span {
   grid-column: 1 / -1;
+}
+
+.order-detail-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
 }
 
 .money-input-row {

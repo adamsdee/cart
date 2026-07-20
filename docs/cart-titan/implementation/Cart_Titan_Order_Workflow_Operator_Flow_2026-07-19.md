@@ -75,6 +75,65 @@ Operational meaning:
 - result:
   - moves the order back to `ready_to_pack`
 
+## Logistics Flow
+
+Once QC has moved the order to `ready`, logistics owns the next operational lane.
+
+### Provider assignment
+
+- available from:
+  - `ready`
+- actor:
+  - `logistics_coordinator`
+  - `logistics_lead`
+  - `head_ops`
+- result:
+  - Cart Titan shows only approved and compatible providers
+  - assignment is recorded against the order
+  - estimated delivery cost can be captured at assignment time
+
+### Handover
+
+- available from:
+  - `ready`
+  - after a provider has been assigned
+- actor:
+  - `logistics_coordinator`
+  - `logistics_lead`
+  - `head_ops`
+- result:
+  - order moves from `ready` to `in_progress`
+  - handover reference and note are recorded
+
+### Delivered
+
+- available from:
+  - `in_progress`
+  - `delivery_exception`
+- actor:
+  - `logistics_tracker`
+  - `logistics_lead`
+  - `head_ops`
+- result:
+  - provider-side delivered update is recorded
+  - final delivery cost can be captured in the same update
+  - order moves to `delivered`
+  - delivery queue classifies it under `completed`
+
+### Issue reported
+
+- available from:
+  - `in_progress`
+  - `delivery_exception`
+- actor:
+  - `logistics_tracker`
+  - `logistics_lead`
+  - `head_ops`
+- result:
+  - Cart Titan records a provider-side issue update
+  - order moves to `delivery_exception`
+  - delivery queue classifies it under `needs_attention`
+
 ## Actor Rules
 
 - `order_processor`
