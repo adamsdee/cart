@@ -156,6 +156,48 @@ Implement and verify the following:
 - Verification:
   - `vite build` succeeded
 
+### Run 006
+
+- Date:
+  - `Monday, July 20, 2026`
+- Goal:
+  - deploy the logistics dispatch slice to staging and prove the live read paths without mutating the existing sample Woo-backed order
+- Actions:
+  - pushed commit `cff10c6` to `origin/staging`
+  - pulled `origin/staging` on `ymir-staging-app-01` under:
+    - `/srv/cart-titan-staging`
+  - rebuilt the staging stack with:
+    - `docker compose --env-file deploy/hetzner/stack.env -f deploy/hetzner/docker-compose.cart-titan.yml up -d --build`
+  - ran the new Alembic migration:
+    - `20260719_0009_order_operation_service_level`
+  - seeded one staging-only provider and one staging-only order to make the dispatch lane testable without touching WooCommerce:
+    - provider:
+      - `staging_fez`
+    - order:
+      - `STG-LOG-001`
+  - advanced the staging-only order through:
+    - `needs_printing`
+    - `ready_to_pack`
+    - `picked`
+    - `ready`
+- Result:
+  - success
+- Verification:
+  - `GET /api/orders?bucket=ready` returned `STG-LOG-001`
+  - `GET /api/deliveries/{order_id}/assignment-options` returned `staging_fez`
+  - `GET /api/orders/{order_id}/timeline` showed:
+    - `slip_printed`
+    - `order_picked`
+    - `qc_passed`
+  - `POST /api/orders/packing-slips/pdf` returned:
+    - `200 OK`
+    - `content-type: application/pdf`
+    - `x-cart-titan-packing-slip-count: 1`
+    - `x-cart-titan-packing-slip-generation-ms`
+- Notes:
+  - the existing staging sample order `324065` was left untouched
+  - the staging-only dispatch demo order exists specifically so the user can open a `ready` drawer immediately and test assignment / handover / delivery updates
+
 ## Outcome
 
 The logistics drawer now supports a usable internal dispatch flow:
