@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+import logging
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
+import httpx
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.domain.workflow import DELIVERY_ATTENTION_STATUSES, DELIVERY_QUEUE_BUCKETS, ORDER_QUEUE_BUCKETS, TERMINAL_ORDER_STATUSES
 from app.models.operations import (
     FulfillmentEvent,
@@ -19,6 +23,7 @@ from app.models.operations import (
     ProviderAssignment,
     ProviderStatusUpdate,
     QualityCheck,
+    SameDayEligibilityPolicy,
 )
 from app.models.resolutions import ResolutionCase, ResolutionEvent
 from app.models.resolutions import PaymentTransactionSnapshot, ResolutionExecutionEffect
@@ -35,6 +40,7 @@ from app.repositories.operations import (
     create_resolution_case,
     create_resolution_event,
     create_resolution_execution_effect,
+    get_fulfillment_event,
     get_resolution_case,
     get_order_operation,
     get_order_operation_context,
@@ -45,6 +51,10 @@ from app.repositories.operations import (
 )
 from app.schemas.operations import (
     AssignmentResponse,
+    CustomerCommAttemptResponse,
+    CustomerCommItemResponse,
+    CustomerCommsResponse,
+    CustomerCommsSummaryResponse,
     DeliveryAssignmentOptionResponse,
     DeliveryAssignmentOptionsResponse,
     OrderDetailResponse,
@@ -57,6 +67,8 @@ from app.schemas.operations import (
 )
 from app.services.token_auth import AuthContext
 from app.services.provider_directory import provider_supports_assignment
+
+logger = logging.getLogger(__name__)
 
 
 QUEUE_LABELS = {
@@ -78,6 +90,56 @@ QUEUE_LABELS = {
     "completed": "Completed",
 }
 
+ORDER_WORKSPACE_ROLE_CODES = frozenset(
+    {
+        "order_processor",
+        "order_processing_lead",
+        "qc_operator",
+        "finance_officer",
+        "finance_lead",
+        "head_ops",
+    }
+)
+
+LOGISTICS_WORKSPACE_ROLE_CODES = frozenset(
+    {
+        "logistics_coordinator",
+        "logistics_tracker",
+        "logistics_lead",
+        "head_ops",
+    }
+)
+
+OVERDUE_WORKSPACE_LABELS = {
+    "order_processing": {
+        "packing_overdue",
+        "pickup_ready_overdue",
+    },
+    "logistics": {
+        "dispatch_overdue",
+        "delivery_completion_overdue",
+        "customer_collection_overdue",
+    },
+}
+
+OVERDUE_SUMMARY_LABELS = {
+    "packing_overdue": "Packing overdue",
+    "pickup_ready_overdue": "Pickup ready overdue",
+    "customer_collection_overdue": "Customer collection overdue",
+    "dispatch_overdue": "Dispatch overdue",
+    "delivery_completion_overdue": "Delivery completion overdue",
+}
+
+CUSTOMER_COMM_EVENT_TYPES = frozenset({"pickup_ready_email_requested", "delivery_dispatch_notification_requested"})
+CUSTOMER_COMM_EVENT_LABELS = {
+    "pickup_ready_email_requested": "Pickup ready email",
+    "delivery_dispatch_notification_requested": "Dispatch update email",
+}
+CUSTOMER_COMM_SUBJECTS = {
+    "pickup_ready_email_requested": "Your order is ready for pickup",
+    "delivery_dispatch_notification_requested": "Your order is on the way",
+}
+
 FINANCE_QUEUE_BUCKETS = [
     "finance_all",
     "finance_review",
@@ -95,6 +157,13 @@ class ClassifiedOperation:
     blocked_reason: str | None
 
 
+@dataclass(frozen=True)
+class OverdueState:
+    reason_code: str
+    label: str
+    target_at: datetime
+
+
 def list_orders_queue(
     db: Session,
     *,
@@ -108,6 +177,8 @@ def list_orders_queue(
         return list_finance_orders_queue(db, auth=auth, bucket=bucket, search=search, limit=limit, offset=offset)
     if bucket not in ORDER_QUEUE_BUCKETS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown queue bucket")
+    if not can_access_orders_workspace(auth):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     operations = list_order_operations(db, search=search)
     contexts = list_contexts_for_operations(db, operations)
 
@@ -127,7 +198,7 @@ def list_orders_queue(
         total += 1
         if total <= offset or len(items) >= limit:
             continue
-        items.append(_build_queue_item(context, classified))
+        items.append(_build_queue_item(db, context, classified))
 
     summaries = [
         QueueBucketSummary(key=key, label=QUEUE_LABELS[key], count=counts.get(key, 0), is_visible=True)
@@ -172,7 +243,7 @@ def list_finance_orders_queue(
         total += 1
         if total <= offset or len(items) >= limit:
             continue
-        items.append(_build_queue_item(context, classified))
+        items.append(_build_queue_item(db, context, classified))
 
     summaries = [
         QueueBucketSummary(key=key, label=QUEUE_LABELS[key], count=counts[key], is_visible=True)
@@ -184,6 +255,7 @@ def list_finance_orders_queue(
 def list_deliveries_queue(
     db: Session,
     *,
+    auth: AuthContext,
     bucket: str,
     search: str | None = None,
     limit: int = 100,
@@ -191,6 +263,8 @@ def list_deliveries_queue(
 ) -> tuple[list[QueueBucketSummary], list[OrderQueueItem], int]:
     if bucket not in DELIVERY_QUEUE_BUCKETS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown delivery bucket")
+    if not can_access_logistics_workspace(auth):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     operations = list_order_operations(db, search=search)
     contexts = list_contexts_for_operations(db, operations)
     counts = {key: 0 for key in DELIVERY_QUEUE_BUCKETS}
@@ -206,7 +280,7 @@ def list_deliveries_queue(
             total += 1
             if total <= offset or len(items) >= limit:
                 continue
-            items.append(_build_queue_item(context, classified))
+            items.append(_build_queue_item(db, context, classified))
     summaries = [
         QueueBucketSummary(key=key, label=QUEUE_LABELS[key], count=counts[key], is_visible=True)
         for key in DELIVERY_QUEUE_BUCKETS
@@ -214,18 +288,60 @@ def list_deliveries_queue(
     return summaries, items, total
 
 
+def get_overdue_summary(db: Session, *, auth: AuthContext) -> dict:
+    operations = list_order_operations(db)
+    contexts = list_contexts_for_operations(db, operations)
+    scope = _overdue_workspace_scope(auth)
+    allowed_reason_codes = None if scope == "system" else OVERDUE_WORKSPACE_LABELS[scope]
+    counts: dict[str, dict[str, int | str]] = {}
+
+    for operation in operations:
+        context = contexts[operation.id]
+        overdue = _compute_overdue_state(db, context)
+        if overdue is None:
+            continue
+        if allowed_reason_codes is not None and overdue.reason_code not in allowed_reason_codes:
+            continue
+        row = counts.setdefault(
+            overdue.reason_code,
+            {
+                "reason_code": overdue.reason_code,
+                "label": OVERDUE_SUMMARY_LABELS.get(overdue.reason_code, overdue.label),
+                "count": 0,
+            },
+        )
+        row["count"] = int(row["count"]) + 1
+
+    items = sorted(counts.values(), key=lambda row: (str(row["label"]), str(row["reason_code"])))
+    return {
+        "scope": scope,
+        "total": sum(int(row["count"]) for row in items),
+        "items": items,
+    }
+
+
 def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailResponse:
     context = get_order_operation_context(db, order_operation_id)
     if context is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="order operation not found")
     operation = context.operation
+    route = db.get(FulfillmentRoute, operation.route_code)
+    fulfillment_method_code = _resolve_required_fulfillment_method_code(route)
     return OrderDetailResponse(
         id=operation.id,
         external_order_ref=operation.external_order_ref,
         storefront_code=operation.storefront_code,
         channel_code=operation.channel_code,
         route_code=operation.route_code,
+        route_name=route.route_name if route else None,
+        fulfillment_method_code=fulfillment_method_code,
         service_level_code=operation.service_level_code,
+        coverage_code=operation.coverage_code,
+        delivery_area_code=operation.delivery_area_code,
+        state_code=operation.state_code,
+        pickup_location_code=operation.route_code if fulfillment_method_code == "store_pickup" else None,
+        pickup_location_label=route.route_name if fulfillment_method_code == "store_pickup" and route else None,
+        same_day_policy_version_used=operation.same_day_policy_version_used,
         current_status=operation.current_status,
         payment_state=operation.payment_state,
         customer_name_snapshot=operation.customer_name_snapshot,
@@ -300,11 +416,24 @@ def list_delivery_assignment_options(db: Session, *, order_operation_id: UUID) -
     context = _require_operation_context(db, order_operation_id)
     route = db.get(FulfillmentRoute, context.operation.route_code)
     required_fulfillment_method_code = _resolve_required_fulfillment_method_code(route)
+    required_service_code = context.operation.service_level_code
+    required_coverage_code = context.operation.coverage_code
     items: list[DeliveryAssignmentOptionResponse] = []
+    if required_fulfillment_method_code == "store_pickup":
+        return DeliveryAssignmentOptionsResponse(
+            order_operation_id=context.operation.id,
+            route_code=context.operation.route_code,
+            required_fulfillment_method_code=required_fulfillment_method_code,
+            required_service_code=required_service_code,
+            required_coverage_code=required_coverage_code,
+            items=[],
+        )
     for provider in list_providers(db):
         is_supported, _ = provider_supports_assignment(
             provider,
             required_fulfillment_method_code=required_fulfillment_method_code,
+            required_service_code=required_service_code,
+            required_coverage_code=required_coverage_code,
         )
         if not is_supported:
             continue
@@ -326,6 +455,8 @@ def list_delivery_assignment_options(db: Session, *, order_operation_id: UUID) -
         order_operation_id=context.operation.id,
         route_code=context.operation.route_code,
         required_fulfillment_method_code=required_fulfillment_method_code,
+        required_service_code=required_service_code,
+        required_coverage_code=required_coverage_code,
         items=items,
     )
 
@@ -334,7 +465,7 @@ def get_timeline(db: Session, order_operation_id: UUID) -> list[TimelineEntry]:
     context = get_order_operation_context(db, order_operation_id)
     if context is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="order operation not found")
-    events = [
+    workflow_events = [
         TimelineEntry(
             source="workflow",
             event_type=row.event_type,
@@ -346,6 +477,7 @@ def get_timeline(db: Session, order_operation_id: UUID) -> list[TimelineEntry]:
         )
         for row in list_fulfillment_events(db, order_operation_id)
     ]
+    events = list(workflow_events)
     events.extend(
         TimelineEntry(
             source="resolution",
@@ -358,8 +490,88 @@ def get_timeline(db: Session, order_operation_id: UUID) -> list[TimelineEntry]:
         )
         for row in list_resolution_events(db, order_operation_id)
     )
+    events.extend(_build_overdue_timeline_entries(db, context, workflow_events))
     events.sort(key=lambda row: row.occurred_at, reverse=True)
     return events
+
+
+def get_customer_comms(db: Session, *, order_operation_id: UUID) -> CustomerCommsResponse:
+    context = _require_operation_context(db, order_operation_id)
+    events = [event for event in list_fulfillment_events(db, order_operation_id) if event.event_type in CUSTOMER_COMM_EVENT_TYPES]
+    customer_email = _normalize_customer_email(context.operation.customer_ref)
+    items = [
+        CustomerCommItemResponse(
+            notification_id=event.id,
+            event_type=event.event_type,
+            event_label=CUSTOMER_COMM_EVENT_LABELS.get(event.event_type, event.event_type.replace("_", " ").title()),
+            status="sent",
+            subject=CUSTOMER_COMM_SUBJECTS.get(event.event_type),
+            recipient_email=customer_email,
+            attempt_count=1,
+            max_attempts=3,
+            created_at=event.occurred_at,
+            last_attempted_at=event.occurred_at,
+            can_retry=_can_retry_customer_comm(context, event),
+            attempts=[
+                CustomerCommAttemptResponse(
+                    attempt_number=1,
+                    status="sent",
+                    started_at=event.occurred_at,
+                    completed_at=event.occurred_at,
+                    provider_code="ymir",
+                )
+            ],
+        )
+        for event in events
+    ]
+    return CustomerCommsResponse(
+        status="available",
+        source_ref=context.operation.external_order_ref,
+        customer_name=context.operation.customer_name_snapshot,
+        customer_email=customer_email,
+        summary=CustomerCommsSummaryResponse(
+            total_notifications=len(items),
+            sent=len(items),
+            pending=0,
+            processing=0,
+            failed=0,
+            suppressed=0,
+            retryable=sum(1 for item in items if item.can_retry),
+        ),
+        items=items,
+    )
+
+
+def retry_customer_comm(db: Session, *, auth: AuthContext, order_operation_id: UUID, notification_id: UUID) -> None:
+    context = _require_operation_context(db, order_operation_id)
+    event = get_fulfillment_event(db, notification_id)
+    if event is None or event.order_operation_id != order_operation_id or event.event_type not in CUSTOMER_COMM_EVENT_TYPES:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="customer communication not found")
+    _require_customer_comm_retry_permission(auth, event)
+    if not _can_retry_customer_comm(context, event):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="customer communication can no longer be retried")
+    if event.event_type == "pickup_ready_email_requested":
+        send_pickup_ready_notification(
+            db,
+            auth=auth,
+            order_operation_id=order_operation_id,
+            note=(event.note or "Pickup ready notification requested") + " (retried)",
+        )
+        return
+    create_fulfillment_event(
+        db,
+        FulfillmentEvent(
+            order_operation_id=order_operation_id,
+            event_type="delivery_dispatch_notification_requested",
+            from_status=context.operation.current_status,
+            to_status=context.operation.current_status,
+            actor_type="user",
+            actor_ref=auth.email,
+            note=(event.note or "Dispatch update requested") + " (retried)",
+        ),
+    )
+    context.operation.latest_operational_event_at = datetime.now(UTC)
+    db.commit()
 
 
 def create_print_batch_for_orders(db: Session, *, auth: AuthContext, order_operation_ids: list[UUID], note: str | None = None) -> UUID:
@@ -368,6 +580,8 @@ def create_print_batch_for_orders(db: Session, *, auth: AuthContext, order_opera
         classified = classify_order_bucket(context)
         if classified.bucket != "needs_printing":
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="only needs-printing orders can be printed")
+        if classified.blocked_reason:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=classified.blocked_reason)
         _require_actionable(context.operation)
 
     batch = PrintBatch(
@@ -403,6 +617,7 @@ def mark_ready(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_r
     context = _require_operation_context(db, order_operation_id)
     if context.operation.current_status != "picked":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="this order has not been picked yet")
+    route = db.get(FulfillmentRoute, context.operation.route_code)
     create_quality_check(
         db,
         QualityCheck(
@@ -414,6 +629,9 @@ def mark_ready(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_r
         ),
     )
     _transition_operation(db, context.operation, "ready", "qc_passed", auth.email, qc_note)
+    if _resolve_required_fulfillment_method_code(route) == "store_pickup":
+        send_pickup_ready_notification(db, auth=auth, order_operation_id=order_operation_id, note=qc_note)
+        return
     db.commit()
 
 
@@ -701,6 +919,8 @@ def assign_provider(
     is_supported, blocked_reason = provider_supports_assignment(
         provider,
         required_fulfillment_method_code=required_fulfillment_method_code,
+        required_service_code=context.operation.service_level_code,
+        required_coverage_code=context.operation.coverage_code,
     )
     if not is_supported:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=blocked_reason or "provider cannot be assigned")
@@ -747,6 +967,7 @@ def record_handover(
     context = _require_operation_context(db, order_operation_id)
     if context.operation.current_status != "ready":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="only ready orders can be handed over")
+    route = db.get(FulfillmentRoute, context.operation.route_code)
     row = create_handover_record(
         db,
         HandoverRecord(
@@ -759,6 +980,31 @@ def record_handover(
             note=note,
         ),
     )
+    if _resolve_required_fulfillment_method_code(route) == "provider_delivery":
+        provider = db.get(Provider, context.assignments[0].provider_code) if context.assignments else None
+        _emit_fulfillment_notification_to_ymir(
+            context=context,
+            route=route,
+            event_type="delivery_dispatched",
+            handover=row,
+            provider=provider,
+        )
+        create_fulfillment_event(
+            db,
+            FulfillmentEvent(
+                order_operation_id=order_operation_id,
+                event_type="delivery_dispatch_notification_requested",
+                from_status=context.operation.current_status,
+                to_status=context.operation.current_status,
+                actor_type="user",
+                actor_ref=auth.email,
+                note=_delivery_dispatch_notification_note(
+                    route_name=route.route_name if route else None,
+                    handover_party_ref=handover_party_ref,
+                    fallback_note=note,
+                ),
+            ),
+        )
     _transition_operation(db, context.operation, "in_progress", "handover_recorded", auth.email, note)
     db.commit()
     return row.id
@@ -850,6 +1096,40 @@ def record_actual_delivery_cost(
     db.commit()
 
 
+def send_pickup_ready_notification(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None) -> None:
+    context = _require_operation_context(db, order_operation_id)
+    _require_store_pickup_ready(context.operation, db)
+    route = db.get(FulfillmentRoute, context.operation.route_code)
+    _emit_fulfillment_notification_to_ymir(
+        context=context,
+        route=route,
+        event_type="pickup_ready",
+        handover=None,
+        provider=None,
+    )
+    create_fulfillment_event(
+        db,
+        FulfillmentEvent(
+            order_operation_id=order_operation_id,
+            event_type="pickup_ready_email_requested",
+            from_status=context.operation.current_status,
+            to_status=context.operation.current_status,
+            actor_type="user",
+            actor_ref=auth.email,
+            note=note or (route.route_name if route else "Pickup ready notification requested"),
+        ),
+    )
+    context.operation.latest_operational_event_at = datetime.now(UTC)
+    db.commit()
+
+
+def mark_collected(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None) -> None:
+    context = _require_operation_context(db, order_operation_id)
+    _require_store_pickup_ready(context.operation, db)
+    _transition_operation(db, context.operation, "delivered", "pickup_collected", auth.email, note)
+    db.commit()
+
+
 def classify_order_bucket(context: OrderOperationContext) -> ClassifiedOperation:
     operation = context.operation
     open_resolutions = [row for row in context.resolutions if row.current_status not in {"closed", "rejected"}]
@@ -865,7 +1145,7 @@ def classify_order_bucket(context: OrderOperationContext) -> ClassifiedOperation
         return ClassifiedOperation("ready", None)
     if operation.current_status == "ready_to_pack":
         return ClassifiedOperation("ready_to_pack", None)
-    blocked_reason = None
+    blocked_reason = _delivery_mapping_blocked_reason(operation)
     if not operation.is_actionable or operation.payment_state != "cleared":
         blocked_reason = "This order cannot move forward because payment is still on hold."
     return ClassifiedOperation("needs_printing", blocked_reason)
@@ -884,10 +1164,11 @@ def classify_delivery_bucket(context: OrderOperationContext) -> ClassifiedOperat
     return None
 
 
-def _build_queue_item(context: OrderOperationContext, classified: ClassifiedOperation) -> OrderQueueItem:
+def _build_queue_item(db: Session, context: OrderOperationContext, classified: ClassifiedOperation) -> OrderQueueItem:
     latest_assignment = context.assignments[0] if context.assignments else None
     latest_payment_snapshot = context.payment_snapshots[0] if context.payment_snapshots else None
     proof_status = "Proof Missing" if context.operation.current_status in {"ready", "in_progress"} and not context.handovers else "Complete"
+    overdue = _compute_overdue_state(db, context)
     return OrderQueueItem(
         id=context.operation.id,
         external_order_ref=context.operation.external_order_ref,
@@ -895,6 +1176,9 @@ def _build_queue_item(context: OrderOperationContext, classified: ClassifiedOper
         channel_code=context.operation.channel_code,
         route_code=context.operation.route_code,
         service_level_code=context.operation.service_level_code,
+        coverage_code=context.operation.coverage_code,
+        delivery_area_code=context.operation.delivery_area_code,
+        state_code=context.operation.state_code,
         current_status=context.operation.current_status,
         payment_state=context.operation.payment_state,
         verification_status=latest_payment_snapshot.verification_status if latest_payment_snapshot else None,
@@ -909,14 +1193,43 @@ def _build_queue_item(context: OrderOperationContext, classified: ClassifiedOper
         is_actionable=context.operation.is_actionable,
         bucket=classified.bucket,
         blocked_reason=classified.blocked_reason,
+        is_overdue=overdue is not None,
+        overdue_reason_code=overdue.reason_code if overdue else None,
+        overdue_label=overdue.label if overdue else None,
+        sla_target_at=overdue.target_at if overdue else None,
     )
 
 
 def _visible_order_buckets(auth: AuthContext) -> list[str]:
-    buckets = ["needs_printing", "ready_to_pack", "picked", "ready", "needs_resolution", "closed"]
+    if "order.status.override" in auth.permissions or "override.reopen" in auth.permissions:
+        buckets = ["needs_printing", "ready_to_pack", "picked", "ready", "needs_resolution", "closed"]
+    elif "qc.perform" in auth.permissions and "order.pack.mark" not in auth.permissions:
+        buckets = ["picked", "needs_resolution", "closed"]
+    else:
+        buckets = ["needs_printing", "ready_to_pack", "needs_resolution", "closed"]
     if _can_view_finance_lane(auth):
         buckets.append("finance_review")
     return buckets
+
+
+def _overdue_workspace_scope(auth: AuthContext) -> str:
+    if "order.status.override" in auth.permissions or "override.reopen" in auth.permissions:
+        return "system"
+    if "provider.assign" in auth.permissions or "handover.record" in auth.permissions or "provider_status.update" in auth.permissions:
+        return "logistics"
+    return "order_processing"
+
+
+def can_access_orders_workspace(auth: AuthContext) -> bool:
+    return any(role_code in ORDER_WORKSPACE_ROLE_CODES for role_code in auth.role_codes)
+
+
+def can_access_logistics_workspace(auth: AuthContext) -> bool:
+    return any(role_code in LOGISTICS_WORKSPACE_ROLE_CODES for role_code in auth.role_codes)
+
+
+def can_access_exports_workspace(auth: AuthContext) -> bool:
+    return "queue.read" in auth.permissions
 
 
 def _can_view_finance_lane(auth: AuthContext) -> bool:
@@ -931,6 +1244,18 @@ def _can_view_finance_lane(auth: AuthContext) -> bool:
             "refund.approve",
         }
     )
+
+
+def _delivery_dispatch_notification_note(
+    *, route_name: str | None, handover_party_ref: str | None, fallback_note: str | None
+) -> str:
+    route_label = route_name or "delivery route"
+    provider_ref = handover_party_ref.strip() if handover_party_ref else ""
+    if provider_ref:
+        return f"Dispatch update requested for {route_label} via {provider_ref}."
+    if fallback_note:
+        return fallback_note
+    return f"Dispatch update requested for {route_label}."
 
 
 def _require_finance_lane_access(auth: AuthContext) -> None:
@@ -976,6 +1301,324 @@ def _derive_settlement_status(payment_snapshot: PaymentTransactionSnapshot | Non
     return None
 
 
+def _compute_overdue_state(db: Session, context: OrderOperationContext) -> OverdueState | None:
+    operation = context.operation
+    now = datetime.now(UTC)
+    pre_ready_statuses = {"needs_printing", "ready_to_pack", "picked"}
+
+    if _is_store_pickup_route(operation.route_code):
+        if operation.current_status in pre_ready_statuses and operation.placed_at:
+            target = _as_utc(operation.placed_at) + _hours(48)
+            if now > target:
+                return OverdueState("pickup_ready_overdue", "Pickup not made ready within 48 hours", target)
+        if operation.current_status == "ready":
+            ready_at = _as_utc(operation.latest_operational_event_at)
+            target = _add_working_days(ready_at, 4)
+            if now > target:
+                return OverdueState("customer_collection_overdue", "Customer pickup window expired", target)
+        return None
+
+    if operation.service_level_code == "same_day":
+        policy = _resolve_same_day_policy(db, operation)
+        if operation.placed_at and policy is not None:
+            packing_target = _same_day_cutoff_target(_as_utc(operation.placed_at), policy.cutoff_time_local)
+            if operation.current_status in pre_ready_statuses and now > packing_target:
+                return OverdueState("packing_overdue", "Same-day order missed pack cutoff", packing_target)
+            dispatch_target = packing_target + _hours(1)
+            if operation.current_status == "ready" and now > dispatch_target:
+                return OverdueState("dispatch_overdue", "Same-day order missed dispatch cutoff", dispatch_target)
+            completion_target = packing_target + _hours(10)
+            if operation.current_status == "in_progress" and now > completion_target:
+                return OverdueState("delivery_completion_overdue", "Same-day order missed completion window", completion_target)
+        return None
+
+    if operation.placed_at and operation.current_status in pre_ready_statuses:
+        target = _as_utc(operation.placed_at) + _hours(24)
+        if now > target:
+            return OverdueState("packing_overdue", "Order not packed within 24 hours", target)
+
+    if operation.current_status == "ready":
+        target = _as_utc(operation.latest_operational_event_at) + _hours(24)
+        if now > target:
+            return OverdueState("dispatch_overdue", "Dispatch handover is overdue", target)
+
+    if operation.current_status == "in_progress" and operation.placed_at:
+        business_days = 5 if operation.service_level_code == "extended" else 3
+        target = _add_working_days(_as_utc(operation.placed_at), business_days)
+        if now > target:
+            return OverdueState("delivery_completion_overdue", "Delivery completion is overdue", target)
+    return None
+
+
+def _delivery_mapping_blocked_reason(operation: OrderOperation) -> str | None:
+    if operation.current_status != "needs_printing":
+        return None
+    if not operation.delivery_area_code or not operation.state_code or not operation.coverage_code:
+        return "Delivery area mapping required before printing."
+    return None
+
+
+def _build_overdue_timeline_entries(
+    db: Session,
+    context: OrderOperationContext,
+    workflow_events: list[TimelineEntry],
+) -> list[TimelineEntry]:
+    operation = context.operation
+    if operation.placed_at is None:
+        return []
+
+    entries: list[TimelineEntry] = []
+    pre_ready_statuses = {"needs_printing", "ready_to_pack", "picked"}
+    placed_at = _as_utc(operation.placed_at)
+    ready_at = _status_time(workflow_events, "ready") or _fallback_status_time(operation, {"ready", "in_progress", "delivered", "closed"})
+    in_progress_at = _status_time(workflow_events, "in_progress") or _fallback_status_time(operation, {"in_progress", "delivered", "closed"})
+    delivered_at = _status_time(workflow_events, "delivered") or _fallback_status_time(operation, {"delivered", "closed"})
+
+    if _is_store_pickup_route(operation.route_code):
+        pickup_ready_target = placed_at + _hours(48)
+        if ready_at and ready_at > pickup_ready_target:
+            entries.append(
+                _overdue_timeline_entry(
+                    "pickup_ready_overdue",
+                    pickup_ready_target,
+                    _resolved_sla_note("Order reached ready", pickup_ready_target, ready_at),
+                )
+            )
+        elif operation.current_status in pre_ready_statuses and datetime.now(UTC) > pickup_ready_target:
+            entries.append(
+                _overdue_timeline_entry(
+                    "pickup_ready_overdue",
+                    pickup_ready_target,
+                    _active_sla_note(pickup_ready_target),
+                )
+            )
+
+        if ready_at:
+            collection_target = _add_working_days(ready_at, 4)
+            if delivered_at and delivered_at > collection_target:
+                entries.append(
+                    _overdue_timeline_entry(
+                        "customer_collection_overdue",
+                        collection_target,
+                        _resolved_sla_note("Order was closed", collection_target, delivered_at),
+                    )
+                )
+            elif operation.current_status == "ready" and datetime.now(UTC) > collection_target:
+                entries.append(
+                    _overdue_timeline_entry(
+                        "customer_collection_overdue",
+                        collection_target,
+                        _active_sla_note(collection_target),
+                    )
+                )
+        return entries
+
+    if operation.service_level_code == "same_day":
+        policy = _resolve_same_day_policy(db, operation)
+        if policy is None:
+            return entries
+        packing_target = _same_day_cutoff_target(placed_at, policy.cutoff_time_local)
+        if ready_at and ready_at > packing_target:
+            entries.append(
+                _overdue_timeline_entry(
+                    "packing_overdue",
+                    packing_target,
+                    _resolved_sla_note("Order reached ready", packing_target, ready_at),
+                )
+            )
+        elif operation.current_status in pre_ready_statuses and datetime.now(UTC) > packing_target:
+            entries.append(
+                _overdue_timeline_entry(
+                    "packing_overdue",
+                    packing_target,
+                    _active_sla_note(packing_target),
+                )
+            )
+
+        dispatch_target = packing_target + _hours(1)
+        if in_progress_at and in_progress_at > dispatch_target:
+            entries.append(
+                _overdue_timeline_entry(
+                    "dispatch_overdue",
+                    dispatch_target,
+                    _resolved_sla_note("Delivery handover started", dispatch_target, in_progress_at),
+                )
+            )
+        elif operation.current_status == "ready" and datetime.now(UTC) > dispatch_target:
+            entries.append(
+                _overdue_timeline_entry(
+                    "dispatch_overdue",
+                    dispatch_target,
+                    _active_sla_note(dispatch_target),
+                )
+            )
+
+        completion_target = packing_target + _hours(10)
+        if delivered_at and delivered_at > completion_target:
+            entries.append(
+                _overdue_timeline_entry(
+                    "delivery_completion_overdue",
+                    completion_target,
+                    _resolved_sla_note("Order was delivered", completion_target, delivered_at),
+                )
+            )
+        elif operation.current_status == "in_progress" and datetime.now(UTC) > completion_target:
+            entries.append(
+                _overdue_timeline_entry(
+                    "delivery_completion_overdue",
+                    completion_target,
+                    _active_sla_note(completion_target),
+                )
+            )
+        return entries
+
+    packing_target = placed_at + _hours(24)
+    if ready_at and ready_at > packing_target:
+        entries.append(
+            _overdue_timeline_entry(
+                "packing_overdue",
+                packing_target,
+                _resolved_sla_note("Order reached ready", packing_target, ready_at),
+            )
+        )
+    elif operation.current_status in pre_ready_statuses and datetime.now(UTC) > packing_target:
+        entries.append(
+            _overdue_timeline_entry(
+                "packing_overdue",
+                packing_target,
+                _active_sla_note(packing_target),
+            )
+        )
+
+    if ready_at:
+        dispatch_target = ready_at + _hours(24)
+        if in_progress_at and in_progress_at > dispatch_target:
+            entries.append(
+                _overdue_timeline_entry(
+                    "dispatch_overdue",
+                    dispatch_target,
+                    _resolved_sla_note("Delivery handover started", dispatch_target, in_progress_at),
+                )
+            )
+        elif operation.current_status == "ready" and datetime.now(UTC) > dispatch_target:
+            entries.append(
+                _overdue_timeline_entry(
+                    "dispatch_overdue",
+                    dispatch_target,
+                    _active_sla_note(dispatch_target),
+                )
+            )
+
+    business_days = 5 if operation.service_level_code == "extended" else 3
+    completion_target = _add_working_days(placed_at, business_days)
+    if delivered_at and delivered_at > completion_target:
+        entries.append(
+            _overdue_timeline_entry(
+                "delivery_completion_overdue",
+                completion_target,
+                _resolved_sla_note("Order was delivered", completion_target, delivered_at),
+            )
+        )
+    elif operation.current_status == "in_progress" and datetime.now(UTC) > completion_target:
+        entries.append(
+            _overdue_timeline_entry(
+                "delivery_completion_overdue",
+                completion_target,
+                _active_sla_note(completion_target),
+            )
+        )
+
+    return entries
+
+
+def _status_time(workflow_events: list[TimelineEntry], to_status: str) -> datetime | None:
+    matches = [event.occurred_at for event in workflow_events if event.to_status == to_status]
+    if not matches:
+        return None
+    return min(_as_utc(value) for value in matches)
+
+
+def _fallback_status_time(operation: OrderOperation, statuses: set[str]) -> datetime | None:
+    if operation.current_status not in statuses or operation.latest_operational_event_at is None:
+        return None
+    return _as_utc(operation.latest_operational_event_at)
+
+
+def _overdue_timeline_entry(reason_code: str, target_at: datetime, note: str) -> TimelineEntry:
+    return TimelineEntry(
+        source="sla",
+        event_type=reason_code,
+        occurred_at=target_at,
+        actor="System",
+        from_status=None,
+        to_status=None,
+        note=note,
+    )
+
+
+def _active_sla_note(target_at: datetime) -> str:
+    return f"Target was {_format_audit_timestamp(target_at)}. This breach is still active."
+
+
+def _resolved_sla_note(label: str, target_at: datetime, resolved_at: datetime) -> str:
+    return f"Target was {_format_audit_timestamp(target_at)}. {label} at {_format_audit_timestamp(resolved_at)} after the target."
+
+
+def _format_audit_timestamp(value: datetime) -> str:
+    return _as_utc(value).strftime("%d %b %Y, %H:%M UTC")
+
+
+def _resolve_same_day_policy(db: Session, operation: OrderOperation) -> SameDayEligibilityPolicy | None:
+    if operation.same_day_policy_version_used:
+        return db.get(SameDayEligibilityPolicy, operation.same_day_policy_version_used)
+    return (
+        db.query(SameDayEligibilityPolicy)
+        .filter(SameDayEligibilityPolicy.store_code == "uby")
+        .filter(SameDayEligibilityPolicy.service_level_code == "same_day")
+        .filter(SameDayEligibilityPolicy.is_active.is_(True))
+        .order_by(SameDayEligibilityPolicy.updated_at.desc())
+        .first()
+    )
+
+
+def _same_day_cutoff_target(placed_at: datetime, cutoff_time_local: str) -> datetime:
+    timezone = ZoneInfo("Africa/Lagos")
+    local_placed = placed_at.astimezone(timezone)
+    hour_text, minute_text = cutoff_time_local.split(":", 1)
+    local_target = local_placed.replace(
+        hour=int(hour_text),
+        minute=int(minute_text),
+        second=0,
+        microsecond=0,
+    )
+    return local_target.astimezone(UTC)
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def _add_working_days(value: datetime, days: int) -> datetime:
+    current = value
+    added = 0
+    while added < days:
+        current += _hours(24)
+        if current.weekday() < 5:
+            added += 1
+    return current
+
+
+def _hours(value: int) -> timedelta:
+    return timedelta(hours=value)
+
+
+def _is_store_pickup_route(route_code: str | None) -> bool:
+    normalized = (route_code or "").lower()
+    return "pickup" in normalized and "delivery" not in normalized
+
+
 def _is_refund_ready(context: OrderOperationContext, *, verification_status: str | None) -> bool:
     latest_payment_snapshot = context.payment_snapshots[0] if context.payment_snapshots else None
     if latest_payment_snapshot is None or verification_status != "verified" or not latest_payment_snapshot.provider_transaction_ref:
@@ -986,6 +1629,191 @@ def _is_refund_ready(context: OrderOperationContext, *, verification_status: str
         and case.financial_effect_mode in {"refund_required", "full_refund", "partial_refund"}
         for case in context.resolutions
     )
+
+
+def _normalize_customer_email(customer_ref: str | None) -> str | None:
+    if not customer_ref or "@" not in customer_ref:
+        return None
+    return customer_ref.strip().lower()
+
+
+def _derive_ymir_order_source_ref(operation: OrderOperation) -> str | None:
+    external_ref = str(operation.external_order_ref or "").strip()
+    if not external_ref:
+        return None
+    if external_ref.startswith(("woo_order:", "shopify_order:")):
+        return external_ref
+
+    storefront_code = str(operation.storefront_code or "").strip().lower()
+    if storefront_code in {"woocommerce", "woo", "woo_ecom"}:
+        return f"woo_order:{external_ref}"
+    if storefront_code in {"shopify", "shopify_wholesale"}:
+        return f"shopify_order:{external_ref}"
+    return None
+
+
+def _emit_fulfillment_notification_to_ymir(
+    *,
+    context: OrderOperationContext,
+    route: FulfillmentRoute | None,
+    event_type: str,
+    handover: HandoverRecord | None,
+    provider: Provider | None,
+) -> bool:
+    settings = get_settings()
+    if not settings.ymir_admin_base_url or not settings.ymir_api_token:
+        return False
+
+    customer_email = _normalize_customer_email(context.operation.customer_ref)
+    source_ref = _derive_ymir_order_source_ref(context.operation)
+    if customer_email is None or source_ref is None:
+        return False
+
+    try:
+        response = httpx.post(
+            f"{settings.ymir_admin_base_url.rstrip('/')}/internal/notifications/cart-titan/fulfillment",
+            json={
+                "event_type": event_type,
+                "source_ref": source_ref,
+                "recipient": {
+                    "email": customer_email,
+                    "name": context.operation.customer_name_snapshot,
+                },
+                "payload": _build_ymir_fulfillment_payload(
+                    context=context,
+                    route=route,
+                    event_type=event_type,
+                    handover=handover,
+                    provider=provider,
+                ),
+                "occurrence_key": f"{event_type}:{source_ref}",
+            },
+            headers={"Authorization": f"Bearer {settings.ymir_api_token}"},
+            timeout=settings.ymir_request_timeout_seconds,
+        )
+        response.raise_for_status()
+    except httpx.HTTPError:
+        logger.exception("Failed to emit %s fulfillment notification for %s", event_type, source_ref)
+        return False
+    return True
+
+
+def _build_ymir_fulfillment_payload(
+    *,
+    context: OrderOperationContext,
+    route: FulfillmentRoute | None,
+    event_type: str,
+    handover: HandoverRecord | None,
+    provider: Provider | None,
+) -> dict[str, object]:
+    operation = context.operation
+    route_name = route.route_name if route is not None else "BuyBetter Fulfillment"
+    support_phone = (provider.contact_phone if provider is not None else None) or "+234 800 BUYBETTER"
+    payload: dict[str, object] = {
+        "brand": {
+            "company_name": "BuyBetter",
+            "ops_label": "Operations",
+            "primary_color": "#0f766e",
+            "text_color": "#111827",
+        },
+        "order": {
+            "number": operation.external_order_ref,
+            "placed_at": _format_notification_datetime(operation.placed_at),
+            "total_amount": _format_money(operation.currency_code, operation.order_total_amount),
+        },
+        "items": [
+            {
+                "name": _line_display_name(line.product_name_snapshot, line.variant_name_snapshot),
+                "quantity": line.quantity_ordered,
+                "price": _format_money(operation.currency_code, line.unit_price_amount),
+                "total": _format_money(operation.currency_code, line.line_total_amount),
+            }
+            for line in context.lines
+        ],
+    }
+    if event_type == "pickup_ready":
+        payload["order"] = {
+            **payload["order"],
+            "pickup_code": operation.external_order_ref,
+            "pickup_window": "Please collect during the confirmed pickup window.",
+        }
+        payload["store"] = {
+            "name": route_name,
+            "address_line_1": route_name,
+            "address_line_2": None,
+            "hours": "Please contact support for pickup hours.",
+            "support_phone": support_phone,
+        }
+        payload["fulfillment"] = {
+            "pickup_store": route_name,
+            "hours": "Please contact support for pickup hours.",
+            "hold_until": None,
+            "pickup_code": operation.external_order_ref,
+            "map_url": None,
+        }
+        return payload
+
+    provider_name = provider.provider_name if provider is not None else ((context.assignments[0].provider_code.upper()) if context.assignments else "BuyBetter Logistics")
+    payload["order"] = {
+        **payload["order"],
+        "route_type": route_name,
+        "delivery_window": "Your delivery is now in progress.",
+    }
+    payload["delivery"] = {
+        "provider_name": provider_name,
+        "destination_label": "your saved delivery address",
+        "support_phone": support_phone,
+        "issue_note": "We will keep you updated if anything changes.",
+    }
+    payload["fulfillment"] = {
+        "carrier": provider_name,
+        "destination": "your saved delivery address",
+        "eta": "Your delivery is now in progress.",
+        "dispatched_at": _format_notification_datetime(handover.handed_over_at if handover is not None else None),
+        "tracking_url": None,
+    }
+    return payload
+
+
+def _line_display_name(product_name: str, variant_name: str | None) -> str:
+    if variant_name:
+        return f"{product_name} - {variant_name}"
+    return product_name
+
+
+def _format_notification_datetime(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    return _as_utc(value).strftime("%Y-%m-%d %I:%M %p UTC")
+
+
+def _format_money(currency_code: str, amount: Decimal | None) -> str | None:
+    if amount is None:
+        return None
+    normalized = amount.quantize(Decimal("0.01"))
+    prefix = "₦" if currency_code.upper() == "NGN" else f"{currency_code.upper()} "
+    return f"{prefix}{normalized:,.2f}"
+
+
+def _can_retry_customer_comm(context: OrderOperationContext, event: FulfillmentEvent) -> bool:
+    if event.event_type == "pickup_ready_email_requested":
+        return context.operation.current_status == "ready" and _is_store_pickup_route(context.operation.route_code)
+    if event.event_type == "delivery_dispatch_notification_requested":
+        return context.operation.current_status in {
+            "ready",
+            "in_progress",
+            "delivery_exception",
+        }
+    return False
+
+
+def _require_customer_comm_retry_permission(auth: AuthContext, event: FulfillmentEvent) -> None:
+    if event.event_type == "pickup_ready_email_requested" and "pickup.notification.send" not in auth.permissions:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+    if event.event_type == "delivery_dispatch_notification_requested" and not any(
+        permission in auth.permissions for permission in {"handover.record", "provider_status.update", "order.status.override"}
+    ):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
 
 
 def _require_operations(db: Session, order_operation_ids: list[UUID]) -> list[OrderOperationContext]:
@@ -1014,9 +1842,19 @@ def _resolve_required_fulfillment_method_code(route: FulfillmentRoute | None) ->
         return "provider_delivery"
     if route.provider_fulfillment_method_code:
         return route.provider_fulfillment_method_code
+    if route.handover_mode == "pickup":
+        return "store_pickup"
     if route.handover_mode == "provider_pickup":
         return "provider_pickup"
     return "provider_delivery"
+
+
+def _require_store_pickup_ready(operation: OrderOperation, db: Session) -> None:
+    route = db.get(FulfillmentRoute, operation.route_code)
+    if _resolve_required_fulfillment_method_code(route) != "store_pickup":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="this order is not a store-pickup order")
+    if operation.current_status != "ready":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="only ready pickup orders can use this action")
 
 
 def _require_resolution_approval_permission(auth: AuthContext, case: ResolutionCase) -> None:

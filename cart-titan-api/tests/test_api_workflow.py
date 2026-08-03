@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Iterator
+from uuid import UUID
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -10,8 +12,10 @@ from app.api.dependencies import get_db
 from app.config import RuntimeSettings
 from app.db.session import build_engine, build_session_factory
 from app.main import app
-from app.models import Base, FulfillmentRoute, OrderOperation, OrderOperationLine, Provider
+from app.models import AuthRole, AuthUser, Base, DeliveryArea, FulfillmentRoute, HandoverRecord, OrderOperation, OrderOperationLine, Provider
+from app.repositories.operations import create_handover_record as repo_create_handover_record
 from app.services.auth_bootstrap import bootstrap_auth
+from app.services.passwords import hash_password
 from app.services.packing_slips import _service_label
 
 
@@ -60,17 +64,37 @@ def _seed_foundation(session: Session) -> OrderOperation:
         ),
     )
     route = FulfillmentRoute(route_code="standard_delivery", route_name="Standard Delivery", handover_mode="provider_dispatch")
+    mainland_area = DeliveryArea(
+        store_code="woocommerce",
+        delivery_area_code="yaba",
+        state_code="LA",
+        city_label="Yaba",
+        zone_group_code="lagos_mainland",
+    )
     provider = Provider(
         provider_code="fez",
         provider_name="Fez",
         provider_mode="sheet_update",
         requires_manual_update=True,
-        service_codes=["lagos_standard"],
+        service_codes=["standard"],
         coverage_codes=["lagos_mainland"],
         fulfillment_method_codes=["provider_delivery"],
         contact_name="Fez Desk",
         contact_phone="08000000000",
         office_address="Lekki Hub",
+        approval_status="approved",
+    )
+    island_provider = Provider(
+        provider_code="island_only",
+        provider_name="Island Only",
+        provider_mode="sheet_update",
+        requires_manual_update=True,
+        service_codes=["standard"],
+        coverage_codes=["lagos_island"],
+        fulfillment_method_codes=["provider_delivery"],
+        contact_name="Island Desk",
+        contact_phone="08000000001",
+        office_address="Victoria Island",
         approval_status="approved",
     )
     operation = OrderOperation(
@@ -79,15 +103,19 @@ def _seed_foundation(session: Session) -> OrderOperation:
         channel_code="ECOM",
         route_code="standard_delivery",
         service_level_code="standard",
+        coverage_code="lagos_mainland",
+        delivery_area_code="yaba",
+        state_code="LA",
         current_status="needs_printing",
         payment_state="cleared",
         is_actionable=True,
+        customer_ref="ada@example.com",
         customer_name_snapshot="Ada Customer",
         currency_code="NGN",
         order_total_amount=Decimal("148477.78"),
         checkout_delivery_charge_amount=Decimal("2500.00"),
     )
-    session.add_all([route, provider, operation])
+    session.add_all([route, mainland_area, provider, island_provider, operation])
     session.flush()
     session.add(
         OrderOperationLine(
@@ -124,6 +152,85 @@ def test_login_me_and_orders_queue_are_role_gated() -> None:
 
         blocked = processor.post(f"/orders/{operation.id}/mark-ready", json={})
         assert blocked.status_code == 403
+
+
+def test_order_bucket_visibility_is_shaped_by_role() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        processor = _client_with_seed(session)
+        qc = _client_with_seed(session)
+        dispatch = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+        _login(qc, "qc@buybetter.ng")
+        _login(dispatch, "dispatch@buybetter.ng")
+
+        processor_queue = processor.get("/orders?bucket=needs_printing")
+        assert processor_queue.status_code == 200
+        assert [row["key"] for row in processor_queue.json()["buckets"]] == [
+            "needs_printing",
+            "ready_to_pack",
+            "needs_resolution",
+            "closed",
+        ]
+
+        qc_queue = qc.get("/orders?bucket=picked")
+        assert qc_queue.status_code == 200
+        assert [row["key"] for row in qc_queue.json()["buckets"]] == [
+            "picked",
+            "needs_resolution",
+            "closed",
+        ]
+
+        dispatch_queue = dispatch.get("/orders?bucket=ready")
+        assert dispatch_queue.status_code == 403
+
+
+def test_logistics_roles_keep_shared_detail_context_without_orders_workspace_access() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        processor = _client_with_seed(session)
+        qc = _client_with_seed(session)
+        dispatch = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+        _login(qc, "qc@buybetter.ng")
+        _login(dispatch, "dispatch@buybetter.ng")
+
+        assert processor.post("/orders/print-batches", json={"order_operation_ids": [str(operation.id)]}).status_code == 200
+        assert processor.post(f"/orders/{operation.id}/mark-picked", json={"note": "packed"}).status_code == 200
+        assert qc.post(f"/orders/{operation.id}/mark-ready", json={"qc_note": "passed"}).status_code == 200
+
+        deliveries_queue = dispatch.get("/deliveries?bucket=ready")
+        assert deliveries_queue.status_code == 200
+        assert deliveries_queue.json()["items"][0]["id"] == str(operation.id)
+
+        detail = dispatch.get(f"/orders/{operation.id}")
+        assert detail.status_code == 200
+        assert detail.json()["current_status"] == "ready"
+
+        timeline = dispatch.get(f"/orders/{operation.id}/timeline")
+        assert timeline.status_code == 200
+        assert any(entry["event_type"] == "qc_passed" for entry in timeline.json())
+
+
+def test_non_logistics_roles_cannot_open_logistics_workspace_endpoints() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        processor = _client_with_seed(session)
+        finance = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+        _login(finance, "finance@buybetter.ng")
+
+        processor_deliveries = processor.get("/deliveries?bucket=ready")
+        assert processor_deliveries.status_code == 403
+
+        finance_deliveries = finance.get("/deliveries?bucket=ready")
+        assert finance_deliveries.status_code == 403
+
+        processor_assignment_options = processor.get(f"/deliveries/{operation.id}/assignment-options")
+        assert processor_assignment_options.status_code == 403
+
+        finance_assignment_options = finance.get(f"/deliveries/{operation.id}/assignment-options")
+        assert finance_assignment_options.status_code == 403
 
 
 def test_cookie_session_restores_me_and_logout_clears_session() -> None:
@@ -193,13 +300,116 @@ def test_print_mark_picked_and_mark_ready_flow_moves_between_queues() -> None:
         )
         assert marked.status_code == 200
 
-        ready = processor.get("/orders?bucket=ready")
+        ready = _client_with_seed(session)
+        _login(ready, "dispatch@buybetter.ng")
+        ready = ready.get("/deliveries?bucket=ready")
         assert ready.status_code == 200
         assert ready.json()["items"][0]["id"] == str(operation.id)
 
         timeline = processor.get(f"/orders/{operation.id}/timeline")
         assert timeline.status_code == 200
         assert [row["event_type"] for row in timeline.json()] == ["qc_passed", "order_picked", "slip_printed"]
+
+
+def test_standard_order_queue_marks_pre_ready_work_as_overdue_after_24_hours() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.placed_at = datetime.now(UTC) - timedelta(hours=30)
+        operation.latest_operational_event_at = operation.placed_at
+        session.commit()
+
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        queue = processor.get("/orders?bucket=needs_printing")
+        assert queue.status_code == 200
+        assert queue.json()["items"][0]["is_overdue"] is True
+        assert queue.json()["items"][0]["overdue_reason_code"] == "packing_overdue"
+
+
+def test_overview_scopes_overdue_counters_by_workspace_role() -> None:
+    with _build_session() as session:
+        packing_overdue = _seed_foundation(session)
+        packing_overdue.placed_at = datetime.now(UTC) - timedelta(hours=30)
+        packing_overdue.latest_operational_event_at = packing_overdue.placed_at
+
+        dispatch_overdue = OrderOperation(
+            external_order_ref="WOO-READY-1",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="standard_delivery",
+            service_level_code="standard",
+            coverage_code="lagos_mainland",
+            state_code="LA",
+            current_status="ready",
+            payment_state="cleared",
+            is_actionable=True,
+            customer_name_snapshot="Ready Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("50000.00"),
+            checkout_delivery_charge_amount=Decimal("2500.00"),
+            placed_at=datetime.now(UTC) - timedelta(hours=40),
+            latest_operational_event_at=datetime.now(UTC) - timedelta(hours=26),
+        )
+        session.add(dispatch_overdue)
+        session.commit()
+
+        processor = _client_with_seed(session)
+        dispatch = _client_with_seed(session)
+        ops = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+        _login(dispatch, "dispatch@buybetter.ng")
+        _login(ops, "ops@buybetter.ng")
+
+        processor_overview = processor.get("/overview")
+        assert processor_overview.status_code == 200
+        assert processor_overview.json()["overdue_summary"]["scope"] == "order_processing"
+        assert processor_overview.json()["overdue_summary"]["total"] == 1
+        assert processor_overview.json()["overdue_summary"]["items"] == [
+            {"reason_code": "packing_overdue", "label": "Packing overdue", "count": 1}
+        ]
+
+        dispatch_overview = dispatch.get("/overview")
+        assert dispatch_overview.status_code == 200
+        assert dispatch_overview.json()["overdue_summary"]["scope"] == "logistics"
+        assert dispatch_overview.json()["overdue_summary"]["total"] == 1
+        assert dispatch_overview.json()["overdue_summary"]["items"] == [
+            {"reason_code": "dispatch_overdue", "label": "Dispatch overdue", "count": 1}
+        ]
+
+        ops_overview = ops.get("/overview")
+        assert ops_overview.status_code == 200
+        assert ops_overview.json()["overdue_summary"]["scope"] == "system"
+        assert ops_overview.json()["overdue_summary"]["total"] == 2
+        assert ops_overview.json()["overdue_summary"]["items"] == [
+            {"reason_code": "dispatch_overdue", "label": "Dispatch overdue", "count": 1},
+            {"reason_code": "packing_overdue", "label": "Packing overdue", "count": 1},
+        ]
+
+
+def test_timeline_preserves_overdue_history_while_queue_row_keeps_one_active_badge() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.current_status = "ready"
+        operation.placed_at = datetime.now(UTC) - timedelta(hours=50)
+        operation.latest_operational_event_at = datetime.now(UTC) - timedelta(hours=26)
+        session.commit()
+
+        dispatch = _client_with_seed(session)
+        _login(dispatch, "dispatch@buybetter.ng")
+
+        queue = dispatch.get("/deliveries?bucket=ready")
+        assert queue.status_code == 200
+        assert queue.json()["items"][0]["is_overdue"] is True
+        assert queue.json()["items"][0]["overdue_reason_code"] == "dispatch_overdue"
+
+        timeline = dispatch.get(f"/orders/{operation.id}/timeline")
+        assert timeline.status_code == 200
+        body = timeline.json()
+        assert [row["event_type"] for row in body[:2]] == ["dispatch_overdue", "packing_overdue"]
+        assert body[0]["source"] == "sla"
+        assert "still active" in body[0]["note"].lower()
+        assert "reached ready" in body[1]["note"].lower()
 
 
 def test_packing_slip_pdf_view_does_not_advance_workflow() -> None:
@@ -639,6 +849,15 @@ def test_dispatch_handover_provider_update_and_delivery_cost_flow() -> None:
         )
         assert handover.status_code == 200
 
+        handover_timeline = dispatch.get(f"/orders/{operation.id}/timeline")
+        assert handover_timeline.status_code == 200
+        assert [row["event_type"] for row in handover_timeline.json()[:2]] == [
+            "handover_recorded",
+            "delivery_dispatch_notification_requested",
+        ]
+        assert "standard delivery" in handover_timeline.json()[1]["note"].lower()
+        assert "fez" in handover_timeline.json()[1]["note"].lower()
+
         in_progress = tracker.get("/deliveries?bucket=in_progress")
         assert in_progress.status_code == 200
         assert in_progress.json()["items"][0]["id"] == str(operation.id)
@@ -671,6 +890,196 @@ def test_dispatch_handover_provider_update_and_delivery_cost_flow() -> None:
         detail = tracker.get(f"/orders/{operation.id}")
         assert detail.status_code == 200
         assert detail.json()["assignments"][0]["actual_delivery_cost_amount"] == "3200.00"
+
+
+def test_delivery_customer_comms_history_is_exposed_after_handover() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        processor = _client_with_seed(session)
+        qc = _client_with_seed(session)
+        dispatch = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+        _login(qc, "qc@buybetter.ng")
+        _login(dispatch, "dispatch@buybetter.ng")
+
+        processor.post("/orders/print-batches", json={"order_operation_ids": [str(operation.id)]})
+        processor.post(f"/orders/{operation.id}/send-to-qc", json={"note": "packed"})
+        qc.post(f"/orders/{operation.id}/mark-ready", json={"qc_note": "ready"})
+        handover = dispatch.post(
+            f"/deliveries/{operation.id}/handover",
+            json={"handover_mode": "provider_dispatch", "handover_party_type": "provider", "handover_party_ref": "FEZ"},
+        )
+        assert handover.status_code == 200
+
+        comms = dispatch.get(f"/orders/{operation.id}/customer-comms")
+        assert comms.status_code == 200
+        body = comms.json()
+        assert body["status"] == "available"
+        assert body["summary"]["total_notifications"] == 1
+        assert body["summary"]["retryable"] == 1
+        assert body["items"][0]["event_type"] == "delivery_dispatch_notification_requested"
+        assert body["items"][0]["subject"] == "Your order is on the way"
+        assert body["items"][0]["can_retry"] is True
+
+
+def test_pickup_ready_notification_posts_to_ymir_when_pickup_order_is_marked_ready(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    class _Response:
+        def raise_for_status(self) -> None:
+            return None
+
+    def fake_post(url, *, json, headers, timeout):
+        captured["url"] = url
+        captured["json"] = json
+        captured["headers"] = headers
+        captured["timeout"] = timeout
+        return _Response()
+
+    monkeypatch.setattr(
+        "app.services.operations.get_settings",
+        lambda: RuntimeSettings(ymir_admin_base_url="https://ymir.test", ymir_api_token="secret"),
+    )
+    monkeypatch.setattr("app.services.operations.httpx.post", fake_post)
+
+    with _build_session() as session:
+        bootstrap_auth(
+            session,
+            settings=RuntimeSettings(
+                bootstrap_users_json="""
+                [
+                  {"email":"processor@buybetter.ng","name":"Processor","password":"secret","role_codes":["order_processor"]},
+                  {"email":"qc@buybetter.ng","name":"QC","password":"secret","role_codes":["qc_operator"]},
+                  {"email":"dispatch@buybetter.ng","name":"Dispatch","password":"secret","role_codes":["logistics_coordinator"]}
+                ]
+                """
+            ),
+        )
+        route = FulfillmentRoute(
+            route_code="pickup_lekki_store",
+            route_name="Lekki Store Pickup",
+            handover_mode="pickup",
+            provider_fulfillment_method_code="store_pickup",
+            requires_provider_assignment=False,
+        )
+        operation = OrderOperation(
+            external_order_ref="WOO-PICKUP-1",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="pickup_lekki_store",
+            service_level_code="pickup",
+            current_status="ready_to_pack",
+            payment_state="cleared",
+            is_actionable=True,
+            customer_ref="pickup@example.com",
+            customer_name_snapshot="Pickup Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("15000.00"),
+            placed_at=datetime(2026, 8, 3, 10, 15, tzinfo=UTC),
+        )
+        session.add_all([route, operation])
+        session.flush()
+        session.add(
+            OrderOperationLine(
+                order_operation_id=operation.id,
+                external_line_ref="pickup-line-1",
+                product_ref="sku:PICKUP-001",
+                sku="PICKUP-001",
+                product_name_snapshot="Laneige Water Sleeping Mask",
+                variant_name_snapshot="70ML",
+                quantity_ordered=1,
+                unit_price_amount=Decimal("15000.00"),
+                line_total_amount=Decimal("15000.00"),
+            )
+        )
+        session.commit()
+
+        processor = _client_with_seed(session)
+        qc = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+        _login(qc, "qc@buybetter.ng")
+
+        assert processor.post(f"/orders/{operation.id}/mark-picked", json={"note": "picked"}).status_code == 200
+        marked = qc.post(f"/orders/{operation.id}/mark-ready", json={"qc_note": "ready for collection"})
+        assert marked.status_code == 200
+
+        timeline = qc.get(f"/orders/{operation.id}/timeline")
+        assert timeline.status_code == 200
+        assert timeline.json()[0]["event_type"] == "pickup_ready_email_requested"
+
+    assert captured["url"] == "https://ymir.test/internal/notifications/cart-titan/fulfillment"
+    assert captured["headers"] == {"Authorization": "Bearer secret"}
+    assert captured["json"]["event_type"] == "pickup_ready"
+    assert captured["json"]["source_ref"] == "woo_order:WOO-PICKUP-1"
+    assert captured["json"]["recipient"] == {"email": "pickup@example.com", "name": "Pickup Customer"}
+    assert captured["json"]["payload"]["store"]["name"] == "Lekki Store Pickup"
+    assert captured["json"]["payload"]["fulfillment"]["pickup_store"] == "Lekki Store Pickup"
+
+
+def test_delivery_dispatched_notification_posts_real_handover_timestamp_to_ymir(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+    fixed_handover_at = datetime(2026, 8, 3, 20, 56, tzinfo=UTC)
+
+    class _Response:
+        def raise_for_status(self) -> None:
+            return None
+
+    def fake_post(url, *, json, headers, timeout):
+        captured["url"] = url
+        captured["json"] = json
+        captured["headers"] = headers
+        captured["timeout"] = timeout
+        return _Response()
+
+    def fixed_create_handover_record(db, row):
+        row.handed_over_at = fixed_handover_at
+        return repo_create_handover_record(db, row)
+
+    monkeypatch.setattr(
+        "app.services.operations.get_settings",
+        lambda: RuntimeSettings(ymir_admin_base_url="https://ymir.test", ymir_api_token="secret"),
+    )
+    monkeypatch.setattr("app.services.operations.httpx.post", fake_post)
+    monkeypatch.setattr("app.services.operations.create_handover_record", fixed_create_handover_record)
+
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        processor = _client_with_seed(session)
+        qc = _client_with_seed(session)
+        dispatch = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+        _login(qc, "qc@buybetter.ng")
+        _login(dispatch, "dispatch@buybetter.ng")
+
+        assert processor.post("/orders/print-batches", json={"order_operation_ids": [str(operation.id)]}).status_code == 200
+        assert processor.post(f"/orders/{operation.id}/send-to-qc", json={"note": "packed"}).status_code == 200
+        assert qc.post(f"/orders/{operation.id}/mark-ready", json={"qc_note": "ready"}).status_code == 200
+
+        assigned = dispatch.post(
+            f"/deliveries/{operation.id}/assign-provider",
+            json={"provider_code": "fez", "provider_mode": "sheet_update", "estimated_delivery_cost_amount": "3000.00"},
+        )
+        assert assigned.status_code == 200
+
+        handover = dispatch.post(
+            f"/deliveries/{operation.id}/handover",
+            json={"handover_mode": "provider_dispatch", "handover_party_type": "provider", "handover_party_ref": "FEZ"},
+        )
+        assert handover.status_code == 200
+        handover_row = session.get(HandoverRecord, UUID(handover.json()["status"].removeprefix("handover:")))
+        assert handover_row is not None
+        assert handover_row.handed_over_at.strftime("%Y-%m-%d %H:%M") == fixed_handover_at.strftime("%Y-%m-%d %H:%M")
+
+        timeline = dispatch.get(f"/orders/{operation.id}/timeline")
+        assert timeline.status_code == 200
+        assert timeline.json()[1]["event_type"] == "delivery_dispatch_notification_requested"
+
+    assert captured["url"] == "https://ymir.test/internal/notifications/cart-titan/fulfillment"
+    assert captured["json"]["event_type"] == "delivery_dispatched"
+    assert captured["json"]["source_ref"] == "woo_order:WOO-433736"
+    assert captured["json"]["recipient"] == {"email": "ada@example.com", "name": "Ada Customer"}
+    assert captured["json"]["payload"]["delivery"]["provider_name"] == "Fez"
+    assert captured["json"]["payload"]["fulfillment"]["dispatched_at"] == "2026-08-03 08:56 PM UTC"
 
 
 def test_resolution_case_moves_order_out_of_operational_queue() -> None:
@@ -787,6 +1196,211 @@ def test_payment_verified_refund_case_requires_finance_and_closes_after_effect()
         detail = finance.get(f"/orders/{operation.id}")
         assert detail.status_code == 200
         assert detail.json()["payment_snapshots"][0]["provider_transaction_ref"] == "trx_433736"
+
+
+def test_unresolved_delivery_area_blocks_printing_until_mapping_is_fixed() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.coverage_code = None
+        operation.delivery_area_code = "mystery_area"
+        operation.state_code = "LA"
+        session.commit()
+
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        queue = processor.get("/orders?bucket=needs_printing")
+        assert queue.status_code == 200
+        assert queue.json()["items"][0]["blocked_reason"] == "Delivery area mapping required before printing."
+
+        blocked = processor.post("/orders/print-batches", json={"order_operation_ids": [str(operation.id)]})
+        assert blocked.status_code == 409
+        assert blocked.json()["detail"] == "Delivery area mapping required before printing."
+
+
+def test_store_pickup_ready_flow_is_permission_gated_and_completes_without_provider_assignment() -> None:
+    with _build_session() as session:
+        bootstrap_auth(
+            session,
+            settings=RuntimeSettings(
+                bootstrap_users_json="""
+                [
+                  {"email":"processor@buybetter.ng","name":"Processor","password":"secret","role_codes":["order_processor"]},
+                  {"email":"dispatch@buybetter.ng","name":"Dispatch","password":"secret","role_codes":["logistics_coordinator"]}
+                ]
+                """
+            ),
+        )
+        route = FulfillmentRoute(
+            route_code="pickup_lekki_store",
+            route_name="Lekki Store Pickup",
+            handover_mode="pickup",
+            provider_fulfillment_method_code="store_pickup",
+            requires_provider_assignment=False,
+        )
+        operation = OrderOperation(
+            external_order_ref="WOO-PICKUP-1",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="pickup_lekki_store",
+            service_level_code="pickup",
+            current_status="ready",
+            payment_state="cleared",
+            is_actionable=True,
+            customer_name_snapshot="Pickup Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("15000.00"),
+            placed_at=datetime.now(UTC) - timedelta(hours=6),
+            latest_operational_event_at=datetime.now(UTC) - timedelta(hours=1),
+        )
+        session.add_all([route, operation])
+        session.commit()
+
+        processor = _client_with_seed(session)
+        dispatch = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+        _login(dispatch, "dispatch@buybetter.ng")
+
+        blocked = processor.post(
+            f"/deliveries/{operation.id}/pickup-notification",
+            json={"note": "Pickup ready at Lekki store."},
+        )
+        assert blocked.status_code == 403
+
+        detail = dispatch.get(f"/orders/{operation.id}")
+        assert detail.status_code == 200
+        assert detail.json()["fulfillment_method_code"] == "store_pickup"
+        assert detail.json()["pickup_location_label"] == "Lekki Store Pickup"
+
+        options = dispatch.get(f"/deliveries/{operation.id}/assignment-options")
+        assert options.status_code == 200
+        assert options.json()["required_fulfillment_method_code"] == "store_pickup"
+        assert options.json()["items"] == []
+
+        notified = dispatch.post(
+            f"/deliveries/{operation.id}/pickup-notification",
+            json={"note": "Pickup ready at Lekki store."},
+        )
+        assert notified.status_code == 200
+
+        collected = dispatch.post(
+            f"/deliveries/{operation.id}/collect",
+            json={"note": "Collected by customer."},
+        )
+        assert collected.status_code == 200
+
+        completed = dispatch.get("/deliveries?bucket=completed")
+        assert completed.status_code == 200
+        assert completed.json()["items"][0]["current_status"] == "delivered"
+
+        timeline = dispatch.get(f"/orders/{operation.id}/timeline")
+        assert timeline.status_code == 200
+        assert [row["event_type"] for row in timeline.json()[:2]] == ["pickup_collected", "pickup_ready_email_requested"]
+
+
+def test_store_pickup_customer_comms_can_be_retried_by_dispatch_role() -> None:
+    with _build_session() as session:
+        bootstrap_auth(
+            session,
+            settings=RuntimeSettings(
+                bootstrap_users_json="""
+                [
+                  {"email":"dispatch@buybetter.ng","name":"Dispatch","password":"secret","role_codes":["logistics_coordinator"]},
+                  {"email":"processor@buybetter.ng","name":"Processor","password":"secret","role_codes":["order_processor"]}
+                ]
+                """
+            ),
+        )
+        route = FulfillmentRoute(
+            route_code="pickup_lekki_store",
+            route_name="Lekki Store Pickup",
+            handover_mode="pickup",
+            provider_fulfillment_method_code="store_pickup",
+            requires_provider_assignment=False,
+        )
+        operation = OrderOperation(
+            external_order_ref="WOO-PICKUP-2",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="pickup_lekki_store",
+            service_level_code="pickup",
+            current_status="ready",
+            payment_state="cleared",
+            is_actionable=True,
+            customer_ref="pickup@example.com",
+            customer_name_snapshot="Pickup Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("15000.00"),
+            placed_at=datetime.now(UTC) - timedelta(hours=2),
+            latest_operational_event_at=datetime.now(UTC) - timedelta(hours=1),
+        )
+        session.add_all([route, operation])
+        session.commit()
+
+        dispatch = _client_with_seed(session)
+        processor = _client_with_seed(session)
+        _login(dispatch, "dispatch@buybetter.ng")
+        _login(processor, "processor@buybetter.ng")
+
+        notified = dispatch.post(
+            f"/deliveries/{operation.id}/pickup-notification",
+            json={"note": "Pickup ready at Lekki store."},
+        )
+        assert notified.status_code == 200
+
+        comms = dispatch.get(f"/orders/{operation.id}/customer-comms")
+        assert comms.status_code == 200
+        notification_id = comms.json()["items"][0]["notification_id"]
+        assert comms.json()["items"][0]["recipient_email"] == "pickup@example.com"
+        assert comms.json()["items"][0]["can_retry"] is True
+
+        retry = dispatch.post(f"/orders/{operation.id}/customer-comms/{notification_id}/retry")
+        assert retry.status_code == 200
+
+        blocked_retry = processor.post(f"/orders/{operation.id}/customer-comms/{notification_id}/retry")
+        assert blocked_retry.status_code == 403
+
+        refreshed = dispatch.get(f"/orders/{operation.id}/customer-comms")
+        assert refreshed.status_code == 200
+        assert refreshed.json()["summary"]["total_notifications"] == 2
+        assert refreshed.json()["items"][0]["subject"] == "Your order is ready for pickup"
+
+
+def test_exports_manifest_uses_explicit_queue_read_boundary() -> None:
+    with _build_session() as session:
+        _seed_foundation(session)
+        viewer_role = AuthRole(
+            code="settings_only_viewer",
+            label="Settings Only Viewer",
+            description="No queue access",
+        )
+        viewer = AuthUser(
+            email="viewer@buybetter.ng",
+            name="Viewer",
+            password_hash=hash_password("secret"),
+            is_active=True,
+        )
+        viewer.roles.append(viewer_role)
+        session.add_all([viewer_role, viewer])
+        session.commit()
+
+        processor = _client_with_seed(session)
+        dispatch = _client_with_seed(session)
+        viewer_client = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+        _login(dispatch, "dispatch@buybetter.ng")
+        _login(viewer_client, "viewer@buybetter.ng")
+
+        processor_manifest = processor.get("/exports/manifest")
+        assert processor_manifest.status_code == 200
+        assert processor_manifest.json()["access_rule"] == "queue.read"
+
+        dispatch_manifest = dispatch.get("/exports/manifest")
+        assert dispatch_manifest.status_code == 200
+        assert dispatch_manifest.json()["workspace"] == "exports"
+
+        blocked = viewer_client.get("/exports/manifest")
+        assert blocked.status_code == 403
 
 
 def teardown_module() -> None:

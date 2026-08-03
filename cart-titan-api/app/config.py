@@ -26,6 +26,9 @@ class RuntimeSettings(BaseSettings):
     auth_cookie_domain: str | None = None
     cors_allowed_origins: str = "http://localhost:3000,http://localhost:5173,https://orders.buybetter.ng,https://orders-staging.buybetter.ng"
     ymir_ingest_secret: str | None = None
+    ymir_admin_base_url: str | None = None
+    ymir_api_token: str | None = None
+    ymir_request_timeout_seconds: int = 10
     storefront_shared_secret: str | None = "storefront-secret"
     cache_redis_url: str | None = None
     cache_redis_ttl_seconds: int = 900
