@@ -10,7 +10,9 @@ from app.config import RuntimeSettings
 from app.db.session import build_engine, build_session_factory
 from app.main import app
 from app.models import Base
+from app.models.auth import AuthUser
 from app.services.auth_bootstrap import bootstrap_auth
+from app.services.passwords import verify_password
 
 
 def _build_session() -> Session:
@@ -73,6 +75,97 @@ def test_settings_workspace_seeds_fulfillment_pricing_and_integration_sections()
         assert any(item["rule_name"] == "Lagos unresolved-area fallback" for item in fulfillment_items)
         assert any(item["rule_name"] == "Lagos fallback same-day" for item in pricing_items)
         assert any(item["connection_name"] == "UBY Woo checkout" for item in integration_items)
+
+
+def test_settings_user_meta_exposes_available_roles() -> None:
+    with _build_session() as session:
+        _seed_admins(session)
+        client = _client(session)
+        _login(client, "ops1@buybetter.ng")
+
+        response = client.get("/settings/users/meta")
+
+        assert response.status_code == 200
+        role_values = {item["value"] for item in response.json()["role_options"]}
+        assert "head_ops" in role_values
+        assert "provider_user" in role_values
+
+
+def test_settings_admin_can_create_user_with_valid_role_codes() -> None:
+    with _build_session() as session:
+        _seed_admins(session)
+        client = _client(session)
+        _login(client, "ops1@buybetter.ng")
+
+        response = client.post(
+            "/settings/users",
+            json={
+                "email": "felix@buybetter.ng",
+                "name": "Felix Aondohemba",
+                "password": "FelixTempPassword1!",
+                "role_codes": ["head_ops"],
+            },
+        )
+
+        assert response.status_code == 200
+        assert response.json()["email"] == "felix@buybetter.ng"
+        assert response.json()["role_codes"] == ["head_ops"]
+        assert response.json()["created_by"] == "ops1@buybetter.ng"
+
+        user = session.query(AuthUser).filter(AuthUser.email == "felix@buybetter.ng").one()
+        assert user.password_hash != "FelixTempPassword1!"
+        assert verify_password("FelixTempPassword1!", user.password_hash) is True
+
+
+def test_settings_user_create_rejects_duplicate_email() -> None:
+    with _build_session() as session:
+        _seed_admins(session)
+        client = _client(session)
+        _login(client, "ops1@buybetter.ng")
+
+        first = client.post(
+            "/settings/users",
+            json={
+                "email": "felix@buybetter.ng",
+                "name": "Felix Aondohemba",
+                "password": "FelixTempPassword1!",
+                "role_codes": ["head_ops"],
+            },
+        )
+        assert first.status_code == 200
+
+        second = client.post(
+            "/settings/users",
+            json={
+                "email": "felix@buybetter.ng",
+                "name": "Felix Aondohemba",
+                "password": "FelixTempPassword1!",
+                "role_codes": ["head_ops"],
+            },
+        )
+
+        assert second.status_code == 409
+        assert second.json()["detail"] == "user already exists"
+
+
+def test_settings_user_create_rejects_unknown_role() -> None:
+    with _build_session() as session:
+        _seed_admins(session)
+        client = _client(session)
+        _login(client, "ops1@buybetter.ng")
+
+        response = client.post(
+            "/settings/users",
+            json={
+                "email": "felix@buybetter.ng",
+                "name": "Felix Aondohemba",
+                "password": "FelixTempPassword1!",
+                "role_codes": ["god_mode"],
+            },
+        )
+
+        assert response.status_code == 422
+        assert response.json()["detail"] == "unknown role_codes: god_mode"
 
 
 def test_fulfillment_rule_meta_and_detail_expose_locked_business_options() -> None:

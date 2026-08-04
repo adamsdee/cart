@@ -48,7 +48,7 @@ def test_bootstrap_auth_is_idempotent_for_roles_permissions_and_users() -> None:
         assert second["created_role_codes"] == []
         assert second["created_user_emails"] == []
 
-        assert session.query(AuthRole).count() == 9
+        assert session.query(AuthRole).count() == 10
         assert session.query(AuthUser).count() == 2
 
 

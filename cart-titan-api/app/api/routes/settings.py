@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_db, require_permission
+from app.services.auth_admin import create_auth_user, get_auth_user_role_options
 from app.services.provider_directory import (
     approve_provider,
     attach_provider_contract_metadata,
@@ -25,13 +26,16 @@ from app.services.delivery_rules_workspace import (
     list_delivery_rule_directory,
     update_delivery_rule,
 )
+from app.services.coverage_workspace import get_coverage_meta, list_coverage_directory, update_coverage_row
 from app.services.fallback_rules_workspace import (
+    create_fallback_rule,
     ensure_seeded_fallback_rules_workspace,
     get_fallback_rule_detail,
     get_fallback_rule_meta,
     list_fallback_rule_directory,
     update_fallback_rule,
 )
+from app.services.reference_geography import ensure_seeded_reference_states, import_reference_geography
 from app.services.same_day_policy_workspace import (
     ensure_seeded_same_day_policy_workspace,
     get_same_day_policy_detail,
@@ -97,6 +101,25 @@ def settings_provider_meta(
 ) -> dict:
     _ensure_seeded(db)
     return get_provider_form_meta()
+
+
+@router.get("/users/meta")
+def settings_user_meta(
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("admin.settings")),
+) -> dict:
+    _ensure_seeded(db)
+    return get_auth_user_role_options()
+
+
+@router.post("/users")
+def settings_create_user(
+    payload: dict,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("admin.settings")),
+) -> dict:
+    _ensure_seeded(db)
+    return create_auth_user(db, auth=auth, payload=payload)
 
 
 @router.get("/providers/{provider_code}")
@@ -350,6 +373,16 @@ def settings_fallback_rule_meta(
     return get_fallback_rule_meta()
 
 
+@router.post("/fallback-rules")
+def settings_create_fallback_rule(
+    payload: dict,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("admin.settings")),
+) -> dict:
+    _ensure_seeded(db)
+    return create_fallback_rule(db, auth=auth, payload=payload)
+
+
 @router.get("/fallback-rules/{rule_id}")
 def settings_get_fallback_rule(
     rule_id: str,
@@ -408,6 +441,57 @@ def settings_update_same_day_policy(
 ) -> dict:
     _ensure_seeded(db)
     return update_same_day_policy(db, auth=auth, policy_id=policy_id, payload=payload)
+
+
+@router.get("/coverage")
+def settings_list_coverage(
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("admin.settings")),
+) -> dict:
+    _ensure_seeded(db)
+    return list_coverage_directory(db)
+
+
+@router.get("/coverage/meta")
+def settings_coverage_meta(
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("admin.settings")),
+) -> dict:
+    _ensure_seeded(db)
+    return get_coverage_meta(db)
+
+
+@router.patch("/coverage")
+def settings_update_coverage(
+    payload: dict,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("admin.settings")),
+) -> dict:
+    _ensure_seeded(db)
+    return update_coverage_row(db, auth=auth, payload=payload)
+
+
+@router.post("/coverage/reference-states/bootstrap")
+def settings_bootstrap_reference_states(
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("admin.settings")),
+) -> dict:
+    created = ensure_seeded_reference_states(db)
+    return {"created": created}
+
+
+@router.post("/coverage/reference-geography/import")
+def settings_import_reference_geography(
+    payload: dict,
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("admin.settings")),
+) -> dict:
+    _ensure_seeded(db)
+    return import_reference_geography(
+        db,
+        states=payload.get("states"),
+        lgas=payload.get("lgas"),
+    )
 
 
 @router.get("/pricing-rules/meta")

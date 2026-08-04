@@ -1,4 +1,5 @@
 import "./styles.css";
+import { detectWorkspaceSurface, mountSpecialSurface } from "./special-surfaces";
 
 const API_BASE_URL = import.meta.env.VITE_CART_TITAN_API_URL || "http://127.0.0.1:8000";
 
@@ -38,30 +39,41 @@ const state = {
   settingsLimit: 8,
   settingsSectionSearch: {
     providers: "",
+    coverage: "",
     deliveryRules: "",
     fallbackRules: "",
     sameDayPolicies: "",
     integrations: "",
+    users: "",
   },
   settingsSectionOffset: {
     providers: 0,
+    coverage: 0,
     deliveryRules: 0,
     fallbackRules: 0,
     sameDayPolicies: 0,
     integrations: 0,
+    users: 0,
   },
   selectedOrderIds: new Set(),
   selectedFinanceIds: new Set(),
   activeOrderId: null,
   activeDetail: null,
   activeTimeline: [],
+  activeCustomerComms: null,
+  customerCommsPageOrderId: null,
+  customerCommsPageDetail: null,
+  customerCommsPageData: null,
   deliveryAssignmentOptions: null,
   overview: null,
   orderQueue: null,
   deliveryQueue: null,
+  exportManifest: null,
   financeQueue: null,
   settingsProviders: null,
   settingsProviderMeta: null,
+  settingsCoverage: null,
+  settingsCoverageMeta: null,
   settingsDeliveryRules: null,
   settingsDeliveryRulesMeta: null,
   settingsFallbackRules: null,
@@ -70,6 +82,8 @@ const state = {
   settingsSameDayPoliciesMeta: null,
   settingsIntegrations: null,
   settingsIntegrationsMeta: null,
+  settingsUsersMeta: null,
+  settingsLastCreatedUser: null,
   diagnosticsQuoteAudits: null,
   activeProviderCode: null,
   activeProviderDetail: null,
@@ -93,6 +107,8 @@ if (!app) {
   throw new Error("Cart Titan app root was not found");
 }
 
+const workspaceSurface = detectWorkspaceSurface(window.location.hostname);
+
 const navItems = [
   { key: "overview", label: "Overview" },
   { key: "orders", label: "Orders" },
@@ -102,6 +118,7 @@ const navItems = [
 ];
 
 const can = (permission) => state.user?.permissions?.includes(permission);
+const hasRole = (roleCode) => state.user?.role_codes?.includes(roleCode);
 const canOverrideOrderStatus = () => can("order.status.override");
 const canFinanceLane = () =>
   can("payment_verification.review") ||
@@ -112,21 +129,33 @@ const canFinanceLane = () =>
   can("refund.approve");
 const isHeadOps = () => state.user?.role_codes?.includes("head_ops");
 const canManageSettings = () => can("admin.settings") || isHeadOps();
+const canAccessOrdersWorkspace = () =>
+  hasRole("order_processor") ||
+  hasRole("order_processing_lead") ||
+  hasRole("qc_operator") ||
+  hasRole("finance_officer") ||
+  hasRole("finance_lead") ||
+  isHeadOps();
+const canAccessLogisticsWorkspace = () =>
+  hasRole("logistics_coordinator") || hasRole("logistics_tracker") || hasRole("logistics_lead") || isHeadOps();
+const canAccessExportsWorkspace = () => can("queue.read");
 const pagePaths = {
   overview: "/",
   orders: "/orders",
   deliveries: "/logistics",
   reports: "/finance-review",
   exports: "/exports",
+  messages: "/customer-comms",
   settings: "/settings",
   diagnostics: "/diagnostics",
 };
 const pageAccess = {
   overview: () => true,
-  orders: () => can("queue.read"),
-  deliveries: () => can("provider.assign") || can("provider_status.update") || can("handover.record") || can("proof.capture"),
+  orders: () => canAccessOrdersWorkspace(),
+  deliveries: () => canAccessLogisticsWorkspace(),
   reports: () => canFinanceLane(),
-  exports: () => can("queue.read"),
+  exports: () => canAccessExportsWorkspace(),
+  messages: () => canAccessOrdersWorkspace() || canAccessLogisticsWorkspace() || canFinanceLane(),
   settings: () => canManageSettings(),
   diagnostics: () => can("view_cart_titan_diagnostics"),
 };
@@ -175,6 +204,14 @@ const settingsSectionConfig = {
     createEndpoint: "/settings/providers",
     updateEndpoint: (id) => `/settings/providers/${id}`,
   },
+  coverage: {
+    label: "Coverage",
+    listEndpoint: "/settings/coverage",
+    metaEndpoint: "/settings/coverage/meta",
+    detailEndpoint: null,
+    createEndpoint: null,
+    updateEndpoint: null,
+  },
   deliveryRules: {
     label: "Delivery rules",
     listEndpoint: "/settings/delivery-rules",
@@ -188,7 +225,7 @@ const settingsSectionConfig = {
     listEndpoint: "/settings/fallback-rules",
     metaEndpoint: "/settings/fallback-rules/meta",
     detailEndpoint: (id) => `/settings/fallback-rules/${id}`,
-    createEndpoint: null,
+    createEndpoint: "/settings/fallback-rules",
     updateEndpoint: (id) => `/settings/fallback-rules/${id}`,
   },
   sameDayPolicies: {
@@ -207,6 +244,14 @@ const settingsSectionConfig = {
     createEndpoint: "/settings/integrations",
     updateEndpoint: (id) => `/settings/integrations/${id}`,
   },
+  users: {
+    label: "Users",
+    listEndpoint: null,
+    metaEndpoint: "/settings/users/meta",
+    detailEndpoint: null,
+    createEndpoint: "/settings/users",
+    updateEndpoint: null,
+  },
 };
 
 const canAccessPage = (page) => (pageAccess[page] ? pageAccess[page]() : false);
@@ -215,11 +260,18 @@ const firstAccessiblePage = () => navItems.find((item) => canAccessPage(item.key
 const pageFromPath = (pathname) => Object.entries(pagePaths).find(([, path]) => path === pathname)?.[0] || "overview";
 const syncPageFromLocation = () => {
   state.page = pageFromPath(window.location.pathname);
+  if (state.page === "messages") {
+    state.customerCommsPageOrderId = new URL(window.location.href).searchParams.get("order") || null;
+  }
 };
 const syncLocationForPage = (page) => {
   const nextPath = pagePaths[page] || "/";
-  if (window.location.pathname !== nextPath) {
-    window.history.pushState({}, "", nextPath);
+  const nextUrl =
+    page === "messages" && state.customerCommsPageOrderId
+      ? `${nextPath}?order=${encodeURIComponent(state.customerCommsPageOrderId)}`
+      : nextPath;
+  if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+    window.history.pushState({}, "", nextUrl);
   }
 };
 
@@ -250,6 +302,14 @@ const timelineEventLabels = {
   order_picked: "Marked picked",
   qc_passed: "QC passed",
   qc_failed: "Returned for rework",
+  delivery_dispatch_notification_requested: "Dispatch update requested",
+  pickup_ready_email_requested: "Pickup email requested",
+  pickup_collected: "Pickup collected",
+  packing_overdue: "Packing overdue",
+  pickup_ready_overdue: "Pickup ready overdue",
+  customer_collection_overdue: "Customer collection overdue",
+  dispatch_overdue: "Dispatch overdue",
+  delivery_completion_overdue: "Delivery completion overdue",
   status_overridden: "Status override",
   sent_to_finance_review: "Sent to finance review",
   finance_note_added: "Finance note added",
@@ -259,6 +319,14 @@ const timelineEventTone = {
   order_picked: "warning",
   qc_passed: "success",
   qc_failed: "danger",
+  delivery_dispatch_notification_requested: "neutral",
+  pickup_ready_email_requested: "neutral",
+  pickup_collected: "success",
+  packing_overdue: "danger",
+  pickup_ready_overdue: "danger",
+  customer_collection_overdue: "warning",
+  dispatch_overdue: "danger",
+  delivery_completion_overdue: "danger",
   status_overridden: "warning",
 };
 const formatDateTime = (value) => {
@@ -278,6 +346,7 @@ const getOrderCreatedAt = (detail, timeline) => {
   return timelineDates[0] || detail?.created_at || null;
 };
 const getLatestSlipPrintEvent = (timeline) => (timeline || []).find((event) => event.event_type === "slip_printed") || null;
+const isStorePickupDetail = (detail) => detail?.fulfillment_method_code === "store_pickup";
 
 const getGreeting = () => {
   const hour = new Date().getHours();
@@ -406,19 +475,23 @@ const currentSettingsList = () =>
   (
     {
       providers: state.settingsProviders,
+      coverage: state.settingsCoverage,
       deliveryRules: state.settingsDeliveryRules,
       fallbackRules: state.settingsFallbackRules,
       sameDayPolicies: state.settingsSameDayPolicies,
       integrations: state.settingsIntegrations,
+      users: { items: [] },
     }[state.settingsSection] || { items: [] }
   ).items || [];
 const currentSettingsMeta = () =>
   ({
     providers: state.settingsProviderMeta,
+    coverage: state.settingsCoverageMeta,
     deliveryRules: state.settingsDeliveryRulesMeta,
     fallbackRules: state.settingsFallbackRulesMeta,
     sameDayPolicies: state.settingsSameDayPoliciesMeta,
     integrations: state.settingsIntegrationsMeta,
+    users: state.settingsUsersMeta,
   }[state.settingsSection] || {});
 const clearSettingsDrawer = () => {
   state.activeProviderCode = null;
@@ -459,11 +532,51 @@ const safeRun = async (task, options = {}) => {
   }
 };
 
+const emptyCustomerCommsState = (reason = "Customer comms are temporarily unavailable from Ymir.") => ({
+  status: "unavailable",
+  source_ref: null,
+  customer_name: state.activeDetail?.customer_name_snapshot || null,
+  customer_email: null,
+  unavailable_reason: reason,
+  summary: {
+    total_notifications: 0,
+    sent: 0,
+    pending: 0,
+    processing: 0,
+    failed: 0,
+    suppressed: 0,
+    retryable: 0,
+  },
+  items: [],
+});
+
+const loadOrderCustomerComms = async (orderId) => {
+  try {
+    return await api(`/orders/${orderId}/customer-comms`);
+  } catch (error) {
+    return emptyCustomerCommsState(error.message || "Customer comms are temporarily unavailable from Ymir.");
+  }
+};
+
 const loadCurrentPageData = async () => {
   if (state.page === "overview") {
     state.overview = await api("/overview");
-    state.orderQueue = await api("/orders?bucket=needs_printing&limit=6");
-    state.deliveryQueue = await api("/deliveries?bucket=ready&limit=6");
+    state.orderQueue = null;
+    state.deliveryQueue = null;
+    if (canAccessOrdersWorkspace()) {
+      state.orderQueue = await api("/orders?bucket=needs_printing&limit=6");
+      if (!(state.orderQueue?.buckets || []).some((bucket) => bucket.key === "needs_printing") && state.orderQueue?.buckets?.length) {
+        state.orderQueue = await api(`/orders?bucket=${state.orderQueue.buckets[0].key}&limit=6`);
+      }
+    }
+    if (canAccessLogisticsWorkspace()) {
+      state.deliveryQueue = await api("/deliveries?bucket=ready&limit=6");
+    }
+    return;
+  }
+
+  if (state.page === "exports") {
+    state.exportManifest = await api("/exports/manifest");
     return;
   }
 
@@ -476,6 +589,10 @@ const loadCurrentPageData = async () => {
 
   if (state.page === "orders") {
     state.orderQueue = await api(`/orders?bucket=${state.orderBucket}&search=${encodeURIComponent(state.search)}&limit=${state.orderLimit}&offset=${state.orderOffset}`);
+    if (!(state.orderQueue?.buckets || []).some((bucket) => bucket.key === state.orderBucket) && state.orderQueue?.buckets?.length) {
+      state.orderBucket = state.orderQueue.buckets[0].key;
+      state.orderQueue = await api(`/orders?bucket=${state.orderBucket}&search=${encodeURIComponent(state.search)}&limit=${state.orderLimit}&offset=${state.orderOffset}`);
+    }
     return;
   }
 
@@ -490,10 +607,25 @@ const loadCurrentPageData = async () => {
     return;
   }
 
+  if (state.page === "messages") {
+    if (!state.customerCommsPageOrderId) {
+      state.customerCommsPageDetail = null;
+      state.customerCommsPageData = null;
+      return;
+    }
+    [state.customerCommsPageDetail, state.customerCommsPageData] = await Promise.all([
+      api(`/orders/${state.customerCommsPageOrderId}`),
+      loadOrderCustomerComms(state.customerCommsPageOrderId),
+    ]);
+    return;
+  }
+
   if (state.page === "settings") {
-    const [providers, providerMeta, deliveryRules, deliveryRulesMeta, fallbackRules, fallbackRulesMeta, sameDayPolicies, sameDayPoliciesMeta, integrations, integrationsMeta] = await Promise.all([
+    const [providers, providerMeta, coverage, coverageMeta, deliveryRules, deliveryRulesMeta, fallbackRules, fallbackRulesMeta, sameDayPolicies, sameDayPoliciesMeta, integrations, integrationsMeta, usersMeta] = await Promise.all([
       api("/settings/providers"),
       api("/settings/providers/meta"),
+      api("/settings/coverage"),
+      api("/settings/coverage/meta"),
       api("/settings/delivery-rules"),
       api("/settings/delivery-rules/meta"),
       api("/settings/fallback-rules"),
@@ -502,9 +634,12 @@ const loadCurrentPageData = async () => {
       api("/settings/same-day-policies/meta"),
       api("/settings/integrations"),
       api("/settings/integrations/meta"),
+      api("/settings/users/meta"),
     ]);
     state.settingsProviders = providers;
     state.settingsProviderMeta = providerMeta;
+    state.settingsCoverage = coverage;
+    state.settingsCoverageMeta = coverageMeta;
     state.settingsDeliveryRules = deliveryRules;
     state.settingsDeliveryRulesMeta = deliveryRulesMeta;
     state.settingsFallbackRules = fallbackRules;
@@ -513,10 +648,11 @@ const loadCurrentPageData = async () => {
     state.settingsSameDayPoliciesMeta = sameDayPoliciesMeta;
     state.settingsIntegrations = integrations;
     state.settingsIntegrationsMeta = integrationsMeta;
+    state.settingsUsersMeta = usersMeta;
     if (state.settingsSection === "providers" && state.activeProviderCode && state.activeProviderCode !== "__new__") {
       state.activeProviderDetail = await api(`/settings/providers/${state.activeProviderCode}`);
     }
-    if (state.settingsSection !== "providers" && state.activeSettingsRecordId && state.activeSettingsRecordId !== "__new__") {
+    if (state.settingsSection !== "providers" && state.settingsSection !== "coverage" && state.settingsSection !== "users" && state.activeSettingsRecordId && state.activeSettingsRecordId !== "__new__") {
       state.activeSettingsDetail = await api(settingsSectionConfig[state.settingsSection].detailEndpoint(state.activeSettingsRecordId));
     }
     return;
@@ -550,9 +686,18 @@ const refresh = async () => {
     state.user = user;
     await loadCurrentPageData();
     if (state.activeOrderId) {
-      state.activeDetail = await api(`/orders/${state.activeOrderId}`);
-      state.activeTimeline = await api(`/orders/${state.activeOrderId}/timeline`);
+      [state.activeDetail, state.activeTimeline, state.activeCustomerComms] = await Promise.all([
+        api(`/orders/${state.activeOrderId}`),
+        api(`/orders/${state.activeOrderId}/timeline`),
+        loadOrderCustomerComms(state.activeOrderId),
+      ]);
       await loadDeliveryAssignmentOptions(state.activeOrderId, state.activeDetail);
+    }
+    if (state.page === "messages" && state.customerCommsPageOrderId) {
+      [state.customerCommsPageDetail, state.customerCommsPageData] = await Promise.all([
+        api(`/orders/${state.customerCommsPageOrderId}`),
+        loadOrderCustomerComms(state.customerCommsPageOrderId),
+      ]);
     }
   });
 };
@@ -595,13 +740,19 @@ const navigate = async (page) => {
   state.activeOrderId = null;
   state.activeDetail = null;
   state.activeTimeline = [];
+  state.activeCustomerComms = null;
+  state.customerCommsPageDetail = null;
+  state.customerCommsPageData = null;
+  if (page !== "messages") {
+    state.customerCommsPageOrderId = null;
+  }
   state.deliveryAssignmentOptions = null;
   state.activeDiagnosticAuditId = null;
   state.activeDiagnosticAuditDetail = null;
   if (page !== "settings") {
     clearSettingsDrawer();
-    state.settingsSectionSearch = { providers: "", deliveryRules: "", fallbackRules: "", sameDayPolicies: "", integrations: "" };
-    state.settingsSectionOffset = { providers: 0, deliveryRules: 0, fallbackRules: 0, sameDayPolicies: 0, integrations: 0 };
+    state.settingsSectionSearch = { providers: "", coverage: "", deliveryRules: "", fallbackRules: "", sameDayPolicies: "", integrations: "", users: "" };
+    state.settingsSectionOffset = { providers: 0, coverage: 0, deliveryRules: 0, fallbackRules: 0, sameDayPolicies: 0, integrations: 0, users: 0 };
   }
   if (page !== "diagnostics") {
     state.diagnosticsSection = "quoteAudits";
@@ -618,10 +769,21 @@ const loadDetail = async (orderId) => {
     state.activeProviderMode = null;
     resetProviderContractUpload();
     state.activeOrderId = orderId;
-    state.activeDetail = await api(`/orders/${orderId}`);
-    state.activeTimeline = await api(`/orders/${orderId}/timeline`);
+    [state.activeDetail, state.activeTimeline, state.activeCustomerComms] = await Promise.all([
+      api(`/orders/${orderId}`),
+      api(`/orders/${orderId}/timeline`),
+      loadOrderCustomerComms(orderId),
+    ]);
     await loadDeliveryAssignmentOptions(orderId, state.activeDetail);
   });
+};
+
+const openCustomerCommsPage = async (orderId) => {
+  if (!orderId) return;
+  state.customerCommsPageOrderId = orderId;
+  state.customerCommsPageDetail = state.activeDetail && state.activeDetail.id === orderId ? state.activeDetail : null;
+  state.customerCommsPageData = state.activeOrderId === orderId ? state.activeCustomerComms : null;
+  await navigate("messages");
 };
 
 const exportSelectedFinanceRows = () => {
@@ -741,6 +903,12 @@ const deliveryRuleFormPayload = (form) => ({
 });
 
 const fallbackRuleFormPayload = (form) => ({
+  store_code: form.querySelector('[name="store_code"]')?.value || "",
+  scope_type: form.querySelector('[name="scope_type"]')?.value || "state",
+  state_code: form.querySelector('[name="state_code"]')?.value || "",
+  geopolitical_zone_code: form.querySelector('[name="geopolitical_zone_code"]')?.value || "",
+  fulfillment_method_code: form.querySelector('[name="fulfillment_method_code"]')?.value || "delivery",
+  service_level_code: form.querySelector('[name="service_level_code"]')?.value || "",
   customer_charge_amount: form.querySelector('[name="customer_charge_amount"]')?.value || "",
   currency_code: form.querySelector('[name="currency_code"]')?.value || "",
   source_note: form.querySelector('[name="source_note"]')?.value || "",
@@ -766,6 +934,14 @@ const integrationFormPayload = (form) => ({
   provider_code: form.querySelector('[name="provider_code"]')?.value || "",
   last_checked_at: form.querySelector('[name="last_checked_at"]')?.value || "",
   notes: form.querySelector('[name="notes"]')?.value || "",
+});
+
+const userFormPayload = (form) => ({
+  email: form.querySelector('[name="email"]')?.value || "",
+  name: form.querySelector('[name="name"]')?.value || "",
+  password: form.querySelector('[name="password"]')?.value || "",
+  role_codes: Array.from(form.querySelectorAll('[name="role_codes"]:checked')).map((input) => input.value),
+  is_active: Boolean(form.querySelector('[name="is_active"]')?.checked),
 });
 
 const financePaymentFormPayload = (form) => {
@@ -813,6 +989,10 @@ const deliveryUpdateFormPayload = (form, submitterValue) => {
   };
 };
 
+const pickupNotificationFormPayload = (form) => ({
+  note: form.querySelector('[name="note"]')?.value || "",
+});
+
 const saveProvider = async (form) => {
   await safeRun(async () => {
     const payload = providerFormPayload(form);
@@ -849,6 +1029,19 @@ const saveSettingsRecord = async (form) => {
     state.activeSettingsMode = "view";
     state.activeSettingsDetail = detail;
     await loadCurrentPageData();
+  });
+};
+
+const saveSettingsUser = async (form) => {
+  await safeRun(async () => {
+    const detail = await api("/settings/users", {
+      method: "POST",
+      body: JSON.stringify(userFormPayload(form)),
+    });
+    state.settingsLastCreatedUser = detail;
+    form.reset();
+    const activeCheckbox = form.querySelector('[name="is_active"]');
+    if (activeCheckbox) activeCheckbox.checked = true;
   });
 };
 
@@ -904,6 +1097,33 @@ const saveDeliveryUpdate = async (form, submitterValue) => {
       body: JSON.stringify(deliveryUpdateFormPayload(form, submitterValue)),
     });
     await refresh();
+  });
+};
+
+const savePickupNotification = async (form) => {
+  if (!state.activeDetail) return;
+  await safeRun(async () => {
+    await api(`/deliveries/${state.activeDetail.id}/pickup-notification`, {
+      method: "POST",
+      body: JSON.stringify(pickupNotificationFormPayload(form)),
+    });
+    await refresh();
+  });
+};
+
+const retryCustomerComm = async (notificationId) => {
+  const orderId = state.activeDetail?.id || state.customerCommsPageOrderId;
+  if (!orderId || !notificationId) return;
+  await safeRun(async () => {
+    await api(`/orders/${orderId}/customer-comms/${notificationId}/retry`, {
+      method: "POST",
+    });
+    if (state.activeDetail?.id === orderId) {
+      state.activeCustomerComms = await loadOrderCustomerComms(orderId);
+    }
+    if (state.customerCommsPageOrderId === orderId) {
+      state.customerCommsPageData = await loadOrderCustomerComms(orderId);
+    }
   });
 };
 
@@ -1179,30 +1399,56 @@ const renderTopHero = ({ chips = [], title, copy, actions = "", titleClass = "" 
 `;
 
 const renderOverviewMetrics = () => {
+  const overdueSummary = state.overview?.overdue_summary || { scope: "system", total: 0, items: [] };
+  const overdueScopeLabel =
+    overdueSummary.scope === "logistics"
+      ? "Logistics overdue"
+      : overdueSummary.scope === "order_processing"
+        ? "Processing overdue"
+        : "System overdue";
+  const overdueNote =
+    overdueSummary.items.length > 0
+      ? overdueSummary.items.map((item) => `${item.count} ${item.label.toLowerCase()}`).join(" · ")
+      : overdueSummary.scope === "logistics"
+        ? "No dispatch or delivery SLA misses in this workspace."
+        : overdueSummary.scope === "order_processing"
+          ? "No upstream packing SLA misses in this workspace."
+          : "No active SLA misses across the operation.";
   const cards = [
     {
       label: "Ready to pack",
       value: state.overview?.ready_to_pack ?? 0,
       note: "Orders cleared for packing work.",
       accent: "+live",
+      tone: "is-up",
     },
     {
       label: "Picked",
       value: state.overview?.picked ?? 0,
       note: "Packed orders still pending quality review.",
       accent: "watch",
+      tone: "is-up",
     },
     {
       label: "Ready dispatch",
       value: state.overview?.ready ?? 0,
       note: "Dispatch-ready orders waiting for provider handling.",
       accent: "lane",
+      tone: "is-down",
     },
     {
       label: "Needs attention",
       value: state.overview?.needs_attention ?? 0,
       note: "Exceptions and issues needing active intervention.",
       accent: "urgent",
+      tone: "is-neutral",
+    },
+    {
+      label: overdueScopeLabel,
+      value: overdueSummary.total ?? 0,
+      note: overdueNote,
+      accent: "sla",
+      tone: "is-neutral",
     },
   ];
 
@@ -1215,7 +1461,7 @@ const renderOverviewMetrics = () => {
               <p class="dub-card-label">${card.label}</p>
               <div class="dub-metric-row">
                 <strong class="dub-metric">${card.value}</strong>
-                <span class="dub-delta ${index === 0 || index === 1 ? "is-up" : index === 2 ? "is-down" : "is-neutral"}">${card.accent}</span>
+                <span class="dub-delta ${card.tone}">${card.accent}</span>
               </div>
               <p class="dub-card-note">${card.note}</p>
             </article>
@@ -1228,6 +1474,7 @@ const renderOverviewMetrics = () => {
 
 const renderOverviewScorecard = () => {
   const orderRows = state.orderQueue?.items || [];
+  const canOpenOrders = canAccessOrdersWorkspace();
   return `
     <article class="dub-card dub-card-large stagger-2">
       <div class="dub-card-head">
@@ -1235,7 +1482,7 @@ const renderOverviewScorecard = () => {
           <p class="dub-card-label">Lane performance</p>
           <h3 class="dub-heading-sm">Operational scorecard</h3>
         </div>
-        <button class="dub-button dub-button-outline" data-page="orders">Open live queue</button>
+        ${canOpenOrders ? `<button class="dub-button dub-button-outline" data-page="orders">Open live queue</button>` : ""}
       </div>
       <div class="dub-table-wrap">
       <table class="dub-table">
@@ -1263,7 +1510,7 @@ const renderOverviewScorecard = () => {
                     `,
                   )
                   .join("")
-              : `<tr><td colspan="4" class="empty-table">No live queue rows yet.</td></tr>`
+              : `<tr><td colspan="4" class="empty-table">${canOpenOrders ? "No live queue rows yet." : "This workspace does not own the packing queue."}</td></tr>`
           }
         </tbody>
       </table>
@@ -1274,6 +1521,7 @@ const renderOverviewScorecard = () => {
 
 const renderOverviewEvents = () => {
   const deliveryRows = state.deliveryQueue?.items || [];
+  const canOpenLogistics = canAccessLogisticsWorkspace();
   return `
     <article class="dub-card dub-stack-card stagger-3">
       <div class="dub-card-head">
@@ -1281,7 +1529,7 @@ const renderOverviewEvents = () => {
           <p class="dub-card-label">Live events</p>
           <h3 class="dub-heading-sm">What changed</h3>
         </div>
-        <span class="dub-mono">Live feed</span>
+        <span class="dub-mono">${canOpenLogistics ? "Live feed" : "Shared context"}</span>
       </div>
       <div class="dub-timeline">
         ${
@@ -1300,14 +1548,21 @@ const renderOverviewEvents = () => {
                   `,
                 )
                 .join("")
-            : `<div class="empty-copy">No logistics movement yet.</div>`
+            : `<div class="empty-copy">${canOpenLogistics ? "No logistics movement yet." : "This workspace does not own the logistics lane."}</div>`
         }
       </div>
     </article>
   `;
 };
 
-const renderOverview = () => `
+const renderOverview = () => {
+  const primaryAction = canAccessOrdersWorkspace()
+    ? `<button class="dub-button dub-button-primary" data-page="orders">Open live queue</button>`
+    : canAccessLogisticsWorkspace()
+      ? `<button class="dub-button dub-button-primary" data-page="deliveries">Open logistics lane</button>`
+      : "";
+
+  return `
   ${renderTopHero({
     chips: [
       { label: "Same-day control", tone: "dub-pill-orange" },
@@ -1319,7 +1574,7 @@ const renderOverview = () => `
       "Quiet control for a noisy operation. Watch the live order lanes, spot blockers fast, and keep fulfillment work moving without turning the workspace into clutter.",
     actions: `
       <button class="dub-button dub-button-ghost" data-page="reports">Finance review</button>
-      <button class="dub-button dub-button-primary" data-page="orders">Open live queue</button>
+      ${primaryAction}
     `,
   })}
   ${renderOverviewMetrics()}
@@ -1328,6 +1583,7 @@ const renderOverview = () => `
     ${renderOverviewEvents()}
   </section>
 `;
+};
 
 const renderQueueRail = (queue, activeKey, attr) => `
   <aside class="queue-rail">
@@ -1598,10 +1854,12 @@ const renderStaticPage = (title, copy, options = {}) => {
 const renderSettingsSectionRail = () => {
   const sections = [
     { key: "providers", label: "Delivery partners", count: state.settingsProviders?.items?.length ?? 0 },
+    { key: "coverage", label: "Coverage", count: state.settingsCoverage?.items?.length ?? 0 },
     { key: "deliveryRules", label: "Delivery rules", count: state.settingsDeliveryRules?.items?.length ?? 0 },
     { key: "fallbackRules", label: "Fallback rules", count: state.settingsFallbackRules?.items?.length ?? 0 },
     { key: "sameDayPolicies", label: "Same-day policy", count: state.settingsSameDayPolicies?.items?.length ?? 0 },
     { key: "integrations", label: "Integrations", count: state.settingsIntegrations?.items?.length ?? 0 },
+    { key: "users", label: "Users", count: state.settingsUsersMeta?.role_options?.length ?? 0 },
   ];
 
   return `
@@ -1793,6 +2051,128 @@ const renderSettingsDirectoryCard = ({ label, title, searchPlaceholder, newLabel
   </section>
 `;
 
+const renderCoverageDirectory = () => {
+  const rows = state.settingsCoverage?.items || [];
+  const summary = state.settingsCoverage?.summary || {};
+  const meta = state.settingsCoverageMeta || {};
+  const areaOptions = meta.delivery_area_options || [];
+  const queue = getSettingsRows(rows, (row) =>
+    [
+      row.store_code,
+      row.delivery_area_label,
+      row.delivery_area_code,
+      row.state_code,
+      row.geopolitical_zone_code,
+      row.reference_lga_name,
+      row.mapping_scope,
+      row.resolution_posture,
+    ].join(" "),
+  );
+  return `
+    <section class="settings-directory">
+      <div class="search-card settings-search">
+        <input data-settings-search-input value="${currentSettingsSearch()}" placeholder="Search store, area, state, LGA, or mapping scope" />
+        <button class="dub-button dub-button-outline" data-settings-search-submit>Search</button>
+        <button class="dub-button dub-button-outline" data-coverage-bootstrap-states>Bootstrap states</button>
+        <button class="dub-button dub-button-outline" data-coverage-import-reference>Import geography JSON</button>
+      </div>
+      <section class="dub-card compact-form-card">
+        <div class="dub-card-head">
+          <div>
+            <p class="dub-card-label">Reference geography refresh</p>
+            <h3 class="dub-heading-sm">Paste the exported states/LGAs payload</h3>
+          </div>
+        </div>
+        <p class="muted-copy">Expected shape: <code>{"states":[...],"lgas":[...]}</code>. Use this only for the infrequent geography refresh path, not day-to-day coverage edits.</p>
+        <textarea data-coverage-import-payload rows="6" placeholder='{"states":[{"state_code":"LA","state_name":"Lagos","geopolitical_zone_code":"south_west"}],"lgas":[{"state_code":"LA","lga_code":"eti_osa","lga_name":"Eti-Osa"}]}'></textarea>
+      </section>
+      <section class="dub-card table-card">
+        <div class="dub-card-head">
+          <div>
+            <p class="dub-card-label">Coverage</p>
+            <h3 class="dub-heading-sm">Storefront-visible serviceable locations</h3>
+          </div>
+          <div class="settings-pills">
+            <span class="dub-feature-pill">${summary.delivery_area_count || 0} areas</span>
+            <span class="dub-feature-pill">${summary.coverage_row_count || 0} stored coverage rows</span>
+            <span class="dub-feature-pill">${summary.reference_lga_count || 0} reference LGAs</span>
+          </div>
+        </div>
+        ${
+          !meta.has_reference_geography
+            ? `<div class="empty-copy">Reference geography has not been ingested yet. Cart Titan is currently exposing canonical delivery areas directly, with optional area-level visibility controls.</div>`
+            : ""
+        }
+        ${
+          queue.items.length
+            ? `
+              <div class="dub-table-wrap">
+                <table class="dub-table provider-table">
+                  <thead>
+                    <tr>
+                      <th>Location</th>
+                      <th>Mapping</th>
+                      <th>Fallback</th>
+                      <th>Visible</th>
+                      <th>Serviceable</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${queue.items
+                      .map((row) => {
+                        const scopedAreas = areaOptions.filter((option) => option.store_code === row.store_code);
+                        return `
+                          <tr>
+                            <td><strong>${row.reference_lga_name || row.delivery_area_label || row.reference_lga_code}</strong><span>${row.store_code.toUpperCase()} · ${row.state_code}${row.geopolitical_zone_code ? ` · ${titleCase(row.geopolitical_zone_code)}` : ""}</span></td>
+                            <td>
+                              <strong>${row.delivery_area_label || "Unmapped"}</strong>
+                              <span>${titleCase(row.mapping_scope)}</span>
+                            </td>
+                            <td><span class="status-chip">${titleCase(row.resolution_posture)}</span></td>
+                            <td><span class="status-chip">${row.visible ? "Visible" : "Hidden"}</span></td>
+                            <td><span class="status-chip">${row.serviceable ? "Serviceable" : "Blocked"}</span></td>
+                            <td>
+                              <div class="settings-directory-actions">
+                                ${
+                                  row.reference_lga_code
+                                    ? `
+                                      <select data-coverage-area-select data-coverage-store="${row.store_code}" data-coverage-lga="${row.reference_lga_code}">
+                                        <option value="">Map area</option>
+                                        ${scopedAreas
+                                          .map(
+                                            (option) =>
+                                              `<option value="${option.delivery_area_code}" ${option.delivery_area_code === (row.delivery_area_code || "") ? "selected" : ""}>${option.delivery_area_label}</option>`,
+                                          )
+                                          .join("")}
+                                      </select>
+                                      <button class="dub-button dub-button-outline compact-btn" data-coverage-map-save data-coverage-store="${row.store_code}" data-coverage-lga="${row.reference_lga_code}">Save map</button>
+                                    `
+                                    : ""
+                                }
+                                <button class="dub-button dub-button-outline compact-btn" data-coverage-toggle="visible" data-coverage-store="${row.store_code}" data-coverage-area="${row.delivery_area_code}" data-coverage-lga="${row.reference_lga_code || ""}" data-coverage-next="${row.visible ? "false" : "true"}">${row.visible ? "Hide" : "Show"}</button>
+                                <button class="dub-button dub-button-outline compact-btn" data-coverage-toggle="serviceable" data-coverage-store="${row.store_code}" data-coverage-area="${row.delivery_area_code}" data-coverage-lga="${row.reference_lga_code || ""}" data-coverage-next="${row.serviceable ? "false" : "true"}">${row.serviceable ? "Block" : "Enable"}</button>
+                              </div>
+                            </td>
+                          </tr>
+                        `;
+                      })
+                      .join("")}
+                  </tbody>
+                </table>
+              </div>
+              <div class="settings-table-footer">${renderSettingsPagination(queue, "data-settings-page-dir")}</div>
+            `
+            : `
+              <div class="empty-copy">${currentSettingsSearch() ? "No coverage rows match this search yet." : "No coverage rows exist yet."}</div>
+              <div class="settings-table-footer">${renderSettingsPagination(queue, "data-settings-page-dir")}</div>
+            `
+        }
+      </section>
+    </section>
+  `;
+};
+
 const renderDeliveryRulesDirectory = () => {
   const rows = state.settingsDeliveryRules?.items || [];
   const queue = getSettingsRows(rows, (row) =>
@@ -1833,20 +2213,21 @@ const renderDeliveryRulesDirectory = () => {
 const renderFallbackRulesDirectory = () => {
   const rows = state.settingsFallbackRules?.items || [];
   const queue = getSettingsRows(rows, (row) =>
-    [row.state_code, row.service_level_code, row.fulfillment_method_code, row.customer_charge_amount, row.store_code].join(" "),
+    [row.state_code, row.geopolitical_zone_code, row.scope_type, row.service_level_code, row.fulfillment_method_code, row.customer_charge_amount, row.store_code].join(" "),
   );
   return renderSettingsDirectoryCard({
     label: "Fallback rules",
     title: "Unresolved-area delivery fallback charges",
-    searchPlaceholder: "Search state, service level, store, or charge",
-    showNewButton: false,
+    searchPlaceholder: "Search state, zone, service level, store, or charge",
+    showNewButton: true,
+    newLabel: "New fallback",
     queue,
-    columns: ["State", "Option", "Charge", "Guard", "History"],
+    columns: ["Scope", "Option", "Charge", "Guard", "History"],
     rowsHtml: queue.items
       .map(
         (row) => `
-          <tr class="provider-table-row" data-settings-row-id="${row.id}" tabindex="0" role="button" aria-label="Open ${row.state_code} ${row.service_level_code}">
-            <td><strong>${row.state_code}</strong><span>${row.store_code.toUpperCase()}</span></td>
+          <tr class="provider-table-row" data-settings-row-id="${row.id}" tabindex="0" role="button" aria-label="Open ${(row.state_code || row.geopolitical_zone_code)} ${row.service_level_code}">
+            <td><strong>${row.scope_type === "zone" ? titleCase(row.geopolitical_zone_code) : row.state_code}</strong><span>${row.store_code.toUpperCase()} · ${titleCase(row.scope_type)}</span></td>
             <td>${titleCase(row.service_level_code)}</td>
             <td>${money(row.customer_charge_amount)}</td>
             <td><span class="status-chip">${row.requires_unresolved_area ? "Unresolved only" : "Unsafe"}</span></td>
@@ -1927,6 +2308,55 @@ const renderIntegrationsDirectory = () => {
       .join(""),
     emptyCopy: currentSettingsSearch() ? "No integrations match this search yet." : "No integrations have been added yet.",
   });
+};
+
+const renderSettingsUsersDirectory = () => {
+  const meta = state.settingsUsersMeta || {};
+  const roleOptions = meta.role_options || [];
+  const lastCreated = state.settingsLastCreatedUser;
+  return `
+    <section class="settings-directory">
+      <section class="dub-card compact-form-card">
+        <div class="dub-card-head">
+          <div>
+            <p class="dub-card-label">Users</p>
+            <h3 class="dub-heading-sm">Create internal Cart Titan users</h3>
+          </div>
+          <div class="settings-pills">
+            <span class="dub-feature-pill">${roleOptions.length} role types</span>
+            <span class="dub-feature-pill">Admin only</span>
+          </div>
+        </div>
+        <p class="muted-copy">This section is visible only inside the admin settings workspace. New users inherit access strictly from the roles you assign here.</p>
+        <form class="settings-form" data-settings-user-form>
+          <div class="settings-form-grid">
+            <label>Email<input name="email" type="email" placeholder="felix@buybetter.ng" required /></label>
+            <label>Name<input name="name" placeholder="Felix Aondohemba" required /></label>
+            <label>Password<input name="password" type="password" placeholder="Temporary password" required /></label>
+            <label class="settings-check-option"><input type="checkbox" name="is_active" checked /><span>User is active immediately</span></label>
+            <label class="settings-form-span">Roles${renderCheckboxGroup("role_codes", roleOptions, ["head_ops"], "Choose exactly the operational roles this user should inherit.")}</label>
+          </div>
+          <div class="settings-directory-actions" style="margin-top:16px;">
+            <button class="dub-button dub-button-primary" type="submit">Create user</button>
+          </div>
+        </form>
+      </section>
+      <section class="dub-card compact-form-card">
+        <div class="dub-card-head">
+          <div>
+            <p class="dub-card-label">Last created user</p>
+            <h3 class="dub-heading-sm">${lastCreated?.name || "No user created in this session yet"}</h3>
+          </div>
+        </div>
+        <div class="settings-provider-grid">
+          <div class="settings-provider-field"><span class="settings-provider-label">Email</span>${renderProviderFieldValue(lastCreated?.email, "Create a user to see the result here.")}</div>
+          <div class="settings-provider-field"><span class="settings-provider-label">Roles</span>${renderProviderFieldValue(lastCreated?.role_codes?.map(titleCase).join(" · "), "No roles yet.")}</div>
+          <div class="settings-provider-field"><span class="settings-provider-label">Status</span>${renderProviderFieldValue(lastCreated ? (lastCreated.is_active ? "Active" : "Inactive") : "", "No record yet.")}</div>
+          <div class="settings-provider-field"><span class="settings-provider-label">Created by</span>${renderProviderFieldValue(lastCreated?.created_by, "No creator yet.")}</div>
+        </div>
+      </section>
+    </section>
+  `;
 };
 
 const providerOptionLabel = (options, value, fallback = "Not set") =>
@@ -2268,26 +2698,42 @@ const renderDeliveryRuleDetail = () => {
 
 const renderFallbackRuleDetail = () => {
   const meta = state.settingsFallbackRulesMeta || {};
-  const detail = state.activeSettingsDetail;
+  const detail =
+    state.activeSettingsRecordId === "__new__"
+      ? {
+          store_code: "uby",
+          scope_type: "state",
+          state_code: "LA",
+          geopolitical_zone_code: "",
+          fulfillment_method_code: "delivery",
+          service_level_code: "standard",
+          customer_charge_amount: "",
+          currency_code: "NGN",
+          requires_unresolved_area: true,
+          source_note: "",
+          history_count: 0,
+        }
+      : state.activeSettingsDetail;
   if (!detail) return "";
-  const isEditing = state.activeSettingsMode === "edit";
+  const isEditing = state.activeSettingsMode === "edit" || state.activeSettingsRecordId === "__new__";
   return `
     <aside class="drawer drawer-enter settings-drawer">
       <div class="dub-card-head">
         <div>
-          <p class="dub-card-label">${detail.store_code?.toUpperCase()} · ${detail.state_code}</p>
+          <p class="dub-card-label">${detail.store_code?.toUpperCase()} · ${detail.scope_type === "zone" ? titleCase(detail.geopolitical_zone_code || "zone") : detail.state_code}</p>
           <h3 class="dub-heading-sm">${titleCase(detail.service_level_code)} fallback</h3>
         </div>
         <div class="settings-detail-actions">
           <button class="icon-btn" data-close-settings-drawer>×</button>
           <span class="status-chip">${detail.requires_unresolved_area ? "Unresolved only" : "Unsafe"}</span>
           ${!isEditing ? `<button class="dub-button dub-button-outline compact-btn" data-settings-edit>Edit</button>` : ""}
-          ${isEditing ? `<button class="dub-button dub-button-outline compact-btn" data-settings-cancel-edit>Cancel edit</button>` : ""}
-          ${isEditing ? `<button class="dub-button dub-button-primary compact-btn" type="submit" form="settings-fallback-rule-form">Save changes</button>` : ""}
+          ${isEditing && state.activeSettingsRecordId !== "__new__" ? `<button class="dub-button dub-button-outline compact-btn" data-settings-cancel-edit>Cancel edit</button>` : ""}
+          ${isEditing ? `<button class="dub-button dub-button-primary compact-btn" type="submit" form="settings-fallback-rule-form">${state.activeSettingsRecordId === "__new__" ? "Create fallback" : "Save changes"}</button>` : ""}
         </div>
       </div>
       <div class="settings-pills">
         <span class="dub-feature-pill">${titleCase(detail.service_level_code)}</span>
+        <span class="dub-feature-pill">${titleCase(detail.scope_type)}</span>
         <span class="dub-feature-pill">${detail.history_count} version${Number(detail.history_count) === 1 ? "" : "s"}</span>
       </div>
       <div class="missing-fields-copy">This rule applies only when no canonical delivery area resolves. It must never override a resolved area.</div>
@@ -2296,9 +2742,12 @@ const renderFallbackRuleDetail = () => {
           ? `
             <form class="settings-form" id="settings-fallback-rule-form" data-settings-form>
               <div class="settings-form-grid">
-                <label>State<input value="${detail.state_code || ""}" readonly /></label>
-                <label>Fulfillment type<input value="${titleCase(detail.fulfillment_method_code || "")}" readonly /></label>
-                <label>Option<select name="service_level_code" disabled>${renderSelectOptions(meta.service_level_options, detail.service_level_code || "", "Select option")}</select></label>
+                <label>Store<input name="store_code" value="${detail.store_code || ""}" ${state.activeSettingsRecordId === "__new__" ? "" : "readonly"} /></label>
+                <label>Scope<select name="scope_type">${renderSelectOptions(meta.scope_type_options, detail.scope_type || "state")}</select></label>
+                <label>State<input name="state_code" value="${detail.state_code || ""}" ${state.activeSettingsRecordId === "__new__" ? "" : "readonly"} /></label>
+                <label>Zone code<input name="geopolitical_zone_code" value="${detail.geopolitical_zone_code || ""}" ${state.activeSettingsRecordId === "__new__" ? "" : "readonly"} /></label>
+                <label>Fulfillment type<input name="fulfillment_method_code" value="${detail.fulfillment_method_code || "delivery"}" ${state.activeSettingsRecordId === "__new__" ? "" : "readonly"} /></label>
+                <label>Option<select name="service_level_code" ${state.activeSettingsRecordId === "__new__" ? "" : "disabled"}>${renderSelectOptions(meta.service_level_options, detail.service_level_code || "", "Select option")}</select></label>
                 <label>Customer charge<input name="customer_charge_amount" value="${detail.customer_charge_amount || ""}" required /></label>
                 <label>Currency<select name="currency_code">${renderSelectOptions(meta.currency_options, detail.currency_code || "NGN")}</select></label>
                 <label class="settings-check-option"><input type="checkbox" name="requires_unresolved_area" ${detail.requires_unresolved_area ? "checked" : ""} /><span>Apply only when area is unresolved</span></label>
@@ -2309,7 +2758,9 @@ const renderFallbackRuleDetail = () => {
           : `
             <section class="settings-provider-summary">
               <div class="settings-provider-grid">
+                <div class="settings-provider-field"><span class="settings-provider-label">Scope</span>${renderProviderFieldValue(titleCase(detail.scope_type), "Not set")}</div>
                 <div class="settings-provider-field"><span class="settings-provider-label">State</span>${renderProviderFieldValue(detail.state_code, "Not set")}</div>
+                <div class="settings-provider-field"><span class="settings-provider-label">Zone</span>${renderProviderFieldValue(detail.geopolitical_zone_code ? titleCase(detail.geopolitical_zone_code) : "", "Not set")}</div>
                 <div class="settings-provider-field"><span class="settings-provider-label">Option</span>${renderProviderFieldValue(titleCase(detail.service_level_code), "Not set")}</div>
                 <div class="settings-provider-field"><span class="settings-provider-label">Charge</span>${renderProviderFieldValue(money(detail.customer_charge_amount), "Not set")}</div>
                 <div class="settings-provider-field"><span class="settings-provider-label">Guard</span>${renderProviderFieldValue(detail.requires_unresolved_area ? "Unresolved area only" : "", "Unsafe")}</div>
@@ -2487,12 +2938,16 @@ const renderSettingsPage = () => {
   const sectionContent =
     state.settingsSection === "providers"
       ? renderProviderDirectory()
+      : state.settingsSection === "coverage"
+        ? renderCoverageDirectory()
       : state.settingsSection === "deliveryRules"
         ? renderDeliveryRulesDirectory()
         : state.settingsSection === "fallbackRules"
           ? renderFallbackRulesDirectory()
-          : state.settingsSection === "sameDayPolicies"
-            ? renderSameDayPoliciesDirectory()
+      : state.settingsSection === "sameDayPolicies"
+        ? renderSameDayPoliciesDirectory()
+      : state.settingsSection === "users"
+        ? renderSettingsUsersDirectory()
         : renderIntegrationsDirectory();
 
   return `
@@ -2506,12 +2961,16 @@ const renderSettingsPage = () => {
       copy:
         state.settingsSection === "providers"
           ? "Manage delivery partners from one clean directory, then open a provider drawer only when you need to create, edit, or review the record."
+          : state.settingsSection === "coverage"
+            ? "See exactly what Cart Titan currently exposes to checkout, keep visibility separate from serviceability, and prepare the model for future LGA-level geography ingest."
           : state.settingsSection === "deliveryRules"
             ? "Manage the live delivery truth in one place: whether an option is allowed, what it costs now, and the history behind each change."
             : state.settingsSection === "fallbackRules"
               ? "Manage unresolved-area fallback charges explicitly so operators can change fallback behavior without corrupting canonical area rules."
               : state.settingsSection === "sameDayPolicies"
-                ? "Manage the shared same-day cutoff and active weekdays in one place so availability policy changes do not require many area edits."
+              ? "Manage the shared same-day cutoff and active weekdays in one place so availability policy changes do not require many area edits."
+              : state.settingsSection === "users"
+                ? "Create internal Cart Titan users without leaving the settings workspace. Access stays locked behind the same admin gate that protects the rest of this page."
               : "Review the channel and middleware connections that power delivery pricing, pickup logic, and post-order operations.",
     })}
     <section class="queue-layout settings-layout">
@@ -2552,6 +3011,7 @@ const renderDiagnosticsPagination = () => {
 
 const renderDiagnosticsPage = () => {
   const queue = state.diagnosticsQuoteAudits || { items: [], total: 0, offset: 0, limit: state.diagnosticsLimit };
+  const summary = queue.summary || {};
   return `
     ${renderTopHero({
       chips: [
@@ -2565,6 +3025,12 @@ const renderDiagnosticsPage = () => {
     <section class="queue-layout settings-layout">
       ${renderDiagnosticsSectionRail()}
       <section class="settings-directory">
+        <div class="settings-pills">
+          <span class="dub-feature-pill">Explicit ${summary.explicit_area ?? 0}</span>
+          <span class="dub-feature-pill">State fallback ${summary.state_fallback ?? 0}</span>
+          <span class="dub-feature-pill">Zone fallback ${summary.zone_fallback ?? 0}</span>
+          <span class="dub-feature-pill">Unavailable ${summary.unavailable ?? 0}</span>
+        </div>
         <div class="search-card settings-search">
           <select data-diagnostics-store-filter>
             <option value="">All stores</option>
@@ -2676,7 +3142,11 @@ const renderTable = (queue, mode) => {
                   ${mode === "orders" ? `<td><input type="checkbox" data-select-order="${row.id}" ${state.selectedOrderIds.has(row.id) ? "checked" : ""} /></td>` : ""}
                   <td><strong>${row.external_order_ref}</strong><span>${row.item_count} item(s)</span></td>
                   <td><strong>${row.customer_name}</strong></td>
-                  <td><span class="status-chip">${titleCase(row.current_status)}</span>${row.blocked_reason ? `<small>${row.blocked_reason}</small>` : ""}</td>
+                  <td>
+                    <span class="status-chip">${titleCase(row.current_status)}</span>
+                    ${row.is_overdue ? `<span class="status-chip status-chip-overdue">${row.overdue_label || "Overdue"}</span>` : ""}
+                    ${row.blocked_reason ? `<small>${row.blocked_reason}</small>` : ""}
+                  </td>
                   <td>${titleCase(row.payment_state)}</td>
                   <td>${money(row.order_total_amount)}</td>
                   <td>${row.proof_status}</td>
@@ -2724,13 +3194,6 @@ const needsManualFinancePaymentReview = (detail) => {
 
 const renderFinanceDrawerWorkspace = (detail, caseId) => {
   if (!canFinanceLane()) return "";
-  const latestPayment = detail.payment_snapshots?.[0] || null;
-  const settlementStatus = latestPayment?.settlement_status || "";
-  const verificationStatus = latestPayment?.verification_status || "verified";
-  const paymentStatus = latestPayment?.payment_status || "success";
-  const paymentMethod = latestPayment?.payment_method_code || "card";
-  const currencyCode = detail.currency_code || latestPayment?.currency_code || "NGN";
-  const showManualReview = needsManualFinancePaymentReview(detail);
   return `
     <section class="order-detail-card">
       <div class="order-detail-card-head">
@@ -2743,68 +3206,9 @@ const renderFinanceDrawerWorkspace = (detail, caseId) => {
         <strong>${detail.current_status === "finance_review" ? "Currently in finance review" : "Finance context available"}</strong>
         <span>${financeRefundReadinessCopy(detail)}</span>
       </div>
-      <div class="detail-form-stack order-detail-finance-stack">
-        ${
-          showManualReview
-            ? `
-              <details class="detail-disclosure order-detail-finance-disclosure" data-finance-tools>
-                <summary>Open manual payment review tools</summary>
-                <form class="detail-form-grid" data-finance-payment-form>
-                  <div class="detail-system-copy detail-form-span">
-                    <strong>Provider source</strong>
-                    <span>Manual review is inferred by Cart Titan for this tool. Provider code is not operator-editable here.</span>
-                  </div>
-                  <label>Payment method
-                    <select name="payment_method_code">
-                      ${renderOptions(financePaymentMethodOptions, paymentMethod)}
-                    </select>
-                  </label>
-                  <label>Provider reference<input name="provider_transaction_ref" value="${latestPayment?.provider_transaction_ref || ""}" /></label>
-                  <label class="detail-form-span">Captured amount
-                    <div class="money-input-row">
-                      <select name="currency_code">
-                        ${renderOptions(financeCurrencyOptions.map((value) => ({ value, label: value })), currencyCode)}
-                      </select>
-                      <input name="amount_captured" type="number" inputmode="decimal" min="0" step="0.01" value="${latestPayment?.amount_captured || ""}" placeholder="0.00" />
-                    </div>
-                  </label>
-                  <label>Verification
-                    <select name="verification_status">
-                      <option value="verified" ${selectedAttr(verificationStatus, "verified")}>Verified</option>
-                      <option value="mismatch" ${selectedAttr(verificationStatus, "mismatch")}>Mismatch</option>
-                      <option value="missing_reference" ${selectedAttr(verificationStatus, "missing_reference")}>Missing reference</option>
-                    </select>
-                  </label>
-                  <label>Payment state
-                    <select name="payment_status">
-                      ${renderOptions(financePaymentStatusOptions, paymentStatus)}
-                    </select>
-                  </label>
-                  <label>Settlement state
-                    <select name="settlement_status">
-                      ${renderOptions(financeSettlementStatusOptions, settlementStatus)}
-                    </select>
-                  </label>
-                  <div class="detail-form-actions">
-                    <button class="dub-button dub-button-primary" type="submit">Record payment review</button>
-                  </div>
-                </form>
-              </details>
-            `
-            : `
-              <div class="detail-system-copy">
-                <strong>System-driven by default</strong>
-                <span>Ymir should normally populate transaction reference, verification truth, and settlement posture here. Manual payment review stays hidden unless this order enters a finance exception lane.</span>
-              </div>
-            `
-        }
-        <form class="detail-note-form order-detail-note-form" data-finance-note-form>
-          <label>Finance note<textarea name="note" rows="4" maxlength="500" placeholder="Add a note explaining this finance step..." data-finance-note-input></textarea></label>
-          <div class="detail-note-meta"><span class="detail-note-counter" data-finance-note-counter>0 / 500</span></div>
-          <div class="detail-form-actions">
-            <button class="dub-button dub-button-outline" type="submit">Save finance note</button>
-          </div>
-        </form>
+      <div class="detail-system-copy">
+        <strong>Finance tools now live in the top-right action menu</strong>
+        <span>Use the overflow control beside the close button for finance notes, manual payment review, reprint tools, and exception actions.</span>
       </div>
       ${caseId ? `<p class="muted order-detail-footnote">This order already has a finance-relevant case open. Approval and refund-effect actions stay in the action menu.</p>` : ""}
     </section>
@@ -2868,6 +3272,54 @@ const renderProviderModeBadge = (provider) => {
 };
 
 const renderDeliveryWorkspace = (detail) => {
+  if (isStorePickupDetail(detail)) {
+    const canSendPickupEmail = detail.current_status === "ready" && can("pickup.notification.send");
+    const canMarkCollected = detail.current_status === "ready" && can("pickup.collection.record");
+    return `
+      <section class="order-detail-card">
+        <div class="order-detail-card-head">
+          <div class="order-detail-title-row">
+            <span class="order-detail-icon order-detail-icon-green">↗</span>
+            <h3>Pickup collection</h3>
+          </div>
+        </div>
+        <div class="order-detail-inline-panel order-detail-inline-panel-stack">
+          <div class="order-detail-copy-stack">
+            <strong>${escapeHtml(detail.pickup_location_label || detail.route_name || "Store pickup")}</strong>
+            <span>${detail.current_status === "ready" ? "Ready for customer collection." : "Pickup route active on this order."}</span>
+          </div>
+          <div class="order-detail-chip-row">
+            <span class="status-chip">${titleCase(detail.current_status)}</span>
+            <span class="status-chip">${escapeHtml(detail.fulfillment_method_code || "store_pickup")}</span>
+          </div>
+        </div>
+        ${
+          canSendPickupEmail
+            ? `
+              <form class="detail-form-grid" data-pickup-notification-form>
+                <label>Pickup note
+                  <input name="note" placeholder="Pickup ready for collection at ${escapeHtml(detail.pickup_location_label || detail.route_name || "store")}" />
+                </label>
+                <div class="detail-form-actions detail-form-actions-span">
+                  <button class="dub-button dub-button-outline" type="submit">Send pickup email</button>
+                </div>
+              </form>
+            `
+            : ""
+        }
+        ${
+          canMarkCollected
+            ? `
+              <div class="detail-form-actions">
+                <button class="dub-button dub-button-primary" data-action="mark-collected">Mark collected</button>
+              </div>
+            `
+            : ""
+        }
+      </section>
+    `;
+  }
+
   const latestAssignment = detail.assignments?.[0] || null;
   const assignmentOptions = state.deliveryAssignmentOptions?.items || [];
   const requiredMethod = state.deliveryAssignmentOptions?.required_fulfillment_method_code;
@@ -2956,7 +3408,7 @@ const renderDeliveryWorkspace = (detail) => {
                 <input name="handover_party_ref" value="${escapeHtml(latestAssignment.provider_code || "")}" placeholder="Provider rider or desk ref" />
               </label>
               <label>Handover note
-                <input name="note" placeholder="Bag handed to provider and out for delivery" />
+                <input name="note" placeholder="Bag handed to provider and customer dispatch update queued" />
               </label>
               <div class="detail-form-actions detail-form-actions-span">
                 <button class="dub-button dub-button-outline" type="submit">Start delivery</button>
@@ -2995,6 +3447,7 @@ const renderDeliveryWorkspace = (detail) => {
           ? `<p class="muted order-detail-footnote">Required fulfillment method: ${titleCase(requiredMethod)}</p>`
           : ""
       }
+      <p class="muted order-detail-footnote">Starting delivery automatically queues the delivery-side customer dispatch update for provider-delivery routes.</p>
     </section>
   `;
 };
@@ -3004,7 +3457,6 @@ const renderSlipWorkspace = (detail) => {
   const printCount = detail.print_batch_ids?.length || 0;
   const hasPrintedBefore = printCount > 0;
   const latestPrintEvent = getLatestSlipPrintEvent(state.activeTimeline);
-  const buttonLabel = hasPrintedBefore ? "Reprint slip" : "Print slip";
   return `
     <section class="order-detail-card">
       <div class="order-detail-card-head">
@@ -3016,13 +3468,347 @@ const renderSlipWorkspace = (detail) => {
       <div class="order-detail-card-row order-detail-card-row-space">
         <div class="order-detail-copy-stack">
           <strong>${hasPrintedBefore ? `Printed ${printCount} time${printCount === 1 ? "" : "s"}` : "Not printed yet"}</strong>
-          <span>${latestPrintEvent ? `Last printed on ${formatDateTime(getTimelineOccurredAt(latestPrintEvent))}` : "Generate the first packing slip for this order."}</span>
-        </div>
-        <div class="order-detail-button-row">
-          <button class="dub-button dub-button-outline" data-action="view-slip">View slip</button>
-          <button class="dub-button dub-button-outline" data-action="print-one">${buttonLabel}</button>
+          <span>${latestPrintEvent ? `Last printed on ${formatDateTime(getTimelineOccurredAt(latestPrintEvent))}` : "Generate the first packing slip from the action menu."}</span>
         </div>
       </div>
+    </section>
+  `;
+};
+
+const renderCustomerCommsSection = () => {
+  const comms = state.activeCustomerComms;
+  if (!comms) {
+    return `
+      <section class="order-detail-card">
+        <div class="order-detail-card-head">
+          <div class="order-detail-title-row">
+            <span class="order-detail-icon order-detail-icon-blue">◌</span>
+            <h3>Customer comms</h3>
+          </div>
+        </div>
+        <div class="order-detail-copy-stack">
+          <strong>Loading customer comms</strong>
+          <span>Checking Ymir for live customer-facing email history on this order.</span>
+        </div>
+      </section>
+    `;
+  }
+
+  const summary = comms.summary || emptyCustomerCommsState().summary;
+  const latestItem = comms.items?.[0] || null;
+  const summaryCards = [
+    ["Delivered", summary.sent],
+    ["Needs retry", summary.retryable || summary.failed || 0],
+    ["In flight", (summary.pending || 0) + (summary.processing || 0)],
+    ["Latest status", latestItem ? titleCase(latestItem.status) : "No activity"],
+  ]
+    .map(
+      ([label, value]) => `
+        <article class="order-detail-stat-card">
+          <span class="order-detail-stat-label">${escapeHtml(label)}</span>
+          <strong>${escapeHtml(value)}</strong>
+        </article>
+      `,
+    )
+    .join("");
+
+  const header = `
+    <div class="order-detail-card-head">
+      <div class="order-detail-title-row">
+        <span class="order-detail-icon order-detail-icon-blue">◌</span>
+        <h3>Customer comms</h3>
+      </div>
+      ${state.activeDetail ? `<button class="dub-button dub-button-outline compact-btn" data-open-customer-comms-page="${escapeHtml(state.activeDetail.id)}">Open message page</button>` : ""}
+    </div>
+    <div class="order-detail-stat-grid">${summaryCards}</div>
+  `;
+
+  if (comms.status !== "available") {
+    return `
+      <section class="order-detail-card">
+        ${header}
+        <div class="order-detail-inline-panel order-detail-inline-panel-stack">
+          <strong>Unavailable right now</strong>
+          <span>${escapeHtml(comms.unavailable_reason || "Customer comms are temporarily unavailable from Ymir.")}</span>
+        </div>
+        ${
+          comms.source_ref
+            ? `<div class="detail-system-copy"><strong>Expected Ymir source ref</strong><span class="dub-mono">${escapeHtml(comms.source_ref)}</span></div>`
+            : ""
+        }
+      </section>
+    `;
+  }
+
+  if (!comms.items?.length) {
+    return `
+      <section class="order-detail-card">
+        ${header}
+        ${
+          comms.source_ref
+            ? `<div class="detail-system-copy"><strong>Ymir source ref</strong><span class="dub-mono">${escapeHtml(comms.source_ref)}</span></div>`
+            : ""
+        }
+        <div class="order-detail-inline-panel order-detail-inline-panel-stack">
+          <strong>No emails recorded yet</strong>
+          <span>Ymir has no persisted email notifications for this order at the moment.</span>
+        </div>
+      </section>
+    `;
+  }
+
+  return `
+    <section class="order-detail-card">
+      ${header}
+      ${
+        comms.source_ref
+          ? `<div class="detail-system-copy"><strong>Ymir source ref</strong><span class="dub-mono">${escapeHtml(comms.source_ref)}</span></div>`
+          : ""
+      }
+      <div class="customer-comm-list">
+        ${comms.items
+          .map(
+            (item) => `
+              <article class="customer-comm-card">
+                <div class="customer-comm-head">
+                  <div>
+                    <strong>${escapeHtml(item.event_label || titleCase(item.event_type))}</strong>
+                    <p>${escapeHtml(item.subject || "No subject captured")} · ${escapeHtml(item.recipient_email || comms.customer_email || "No recipient email")}</p>
+                  </div>
+                  <span class="status-chip">${escapeHtml(titleCase(item.status))}</span>
+                </div>
+                <div class="line-row">
+                  <span>Attempts</span>
+                  <strong>${escapeHtml(item.attempt_count)} / ${escapeHtml(item.max_attempts)}</strong>
+                </div>
+                <div class="line-row">
+                  <span>Last attempt</span>
+                  <strong>${escapeHtml(formatDateTime(item.last_attempted_at || item.created_at))}</strong>
+                </div>
+                ${
+                  item.next_attempt_at
+                    ? `
+                      <div class="line-row">
+                        <span>Next automatic retry</span>
+                        <strong>${escapeHtml(formatDateTime(item.next_attempt_at))}</strong>
+                      </div>
+                    `
+                    : ""
+                }
+                ${
+                  item.failure_reason
+                    ? `
+                      <div class="order-detail-inline-panel order-detail-inline-panel-stack customer-comm-failure">
+                        <strong>Last failure</strong>
+                        <span>${escapeHtml(item.failure_reason)}</span>
+                      </div>
+                    `
+                    : ""
+                }
+                ${
+                  item.can_retry
+                    ? `
+                      <div class="detail-form-actions">
+                        <button class="dub-button dub-button-outline" data-retry-customer-comm="${escapeHtml(item.notification_id)}">Retry email</button>
+                      </div>
+                    `
+                    : ""
+                }
+                ${
+                  item.attempts?.length
+                    ? `
+                      <details class="detail-disclosure">
+                        <summary>Attempts history</summary>
+                        <div class="customer-comm-attempts">
+                          ${item.attempts
+                            .map(
+                              (attempt) => `
+                                <div class="line-row">
+                                  <span>#${escapeHtml(attempt.attempt_number)} · ${escapeHtml(titleCase(attempt.status))}${attempt.provider_code ? ` · ${escapeHtml(attempt.provider_code)}` : ""}</span>
+                                  <strong>${escapeHtml(formatDateTime(attempt.completed_at || attempt.started_at))}</strong>
+                                </div>
+                                ${
+                                  attempt.failure_reason
+                                    ? `<p class="customer-comm-attempt-reason">${escapeHtml(attempt.failure_reason)}</p>`
+                                    : ""
+                                }
+                              `,
+                            )
+                            .join("")}
+                        </div>
+                      </details>
+                    `
+                    : ""
+                }
+              </article>
+            `,
+          )
+          .join("")}
+      </div>
+    </section>
+  `;
+};
+
+const renderCustomerCommsPage = () => {
+  const detail = state.customerCommsPageDetail;
+  const comms = state.customerCommsPageData;
+  if (!state.customerCommsPageOrderId) {
+    return renderStaticPage(
+      "Customer messages",
+      "Open an order drawer first, then jump into the full message history for that order.",
+    );
+  }
+  if (!detail || !comms) {
+    return `
+      ${renderTopHero({
+        chips: [
+          { label: "Customer comms", tone: "dub-pill-green" },
+          { label: "Message history", tone: "dub-pill-violet" },
+        ],
+        title: "Customer message history",
+        titleClass: "dub-display-wide",
+        copy: "Loading the latest customer-facing message log for this order.",
+        actions: `<button class="dub-button dub-button-outline" data-page="orders">Back to orders</button>`,
+      })}
+      <section class="dub-card empty-surface">
+        <strong>Loading message history</strong>
+        <p>Fetching the latest customer communication records from Cart Titan.</p>
+      </section>
+    `;
+  }
+
+  const latestItem = comms.items?.[0] || null;
+  const summary = comms.summary || emptyCustomerCommsState().summary;
+  const summaryCards = [
+    ["Delivered", summary.sent],
+    ["Needs retry", summary.retryable || summary.failed || 0],
+    ["In flight", (summary.pending || 0) + (summary.processing || 0)],
+    ["Latest status", latestItem ? titleCase(latestItem.status) : "No activity"],
+  ]
+    .map(
+      ([label, value]) => `
+        <article class="order-detail-stat-card">
+          <span class="order-detail-stat-label">${escapeHtml(label)}</span>
+          <strong>${escapeHtml(value)}</strong>
+        </article>
+      `,
+    )
+    .join("");
+
+  const itemsHtml =
+    comms.items?.length
+      ? comms.items
+          .map(
+            (item) => `
+              <article class="customer-comm-card customer-comm-card-page">
+                <div class="customer-comm-head">
+                  <div>
+                    <strong>${escapeHtml(item.event_label || titleCase(item.event_type))}</strong>
+                    <p>${escapeHtml(item.subject || "No subject captured")} · ${escapeHtml(item.recipient_email || comms.customer_email || "No recipient email")}</p>
+                  </div>
+                  <span class="status-chip">${escapeHtml(titleCase(item.status))}</span>
+                </div>
+                <div class="line-row">
+                  <span>Attempts</span>
+                  <strong>${escapeHtml(item.attempt_count)} / ${escapeHtml(item.max_attempts)}</strong>
+                </div>
+                <div class="line-row">
+                  <span>Last attempt</span>
+                  <strong>${escapeHtml(formatDateTime(item.last_attempted_at || item.created_at))}</strong>
+                </div>
+                ${
+                  item.failure_reason
+                    ? `
+                      <div class="order-detail-inline-panel order-detail-inline-panel-stack customer-comm-failure">
+                        <strong>Last failure</strong>
+                        <span>${escapeHtml(item.failure_reason)}</span>
+                      </div>
+                    `
+                    : ""
+                }
+                ${
+                  item.can_retry
+                    ? `
+                      <div class="detail-form-actions">
+                        <button class="dub-button dub-button-outline" data-retry-customer-comm="${escapeHtml(item.notification_id)}">Retry email</button>
+                      </div>
+                    `
+                    : ""
+                }
+              </article>
+            `,
+          )
+          .join("")
+      : `
+        <div class="order-detail-inline-panel order-detail-inline-panel-stack">
+          <strong>No emails recorded yet</strong>
+          <span>Cart Titan has no customer-facing notification history for this order yet.</span>
+        </div>
+      `;
+
+  return `
+    ${renderTopHero({
+      chips: [
+        { label: "Customer comms", tone: "dub-pill-green" },
+        { label: detail.external_order_ref, tone: "dub-pill-violet" },
+      ],
+      title: `${detail.customer_name_snapshot} message history`,
+      titleClass: "dub-display-wide",
+      copy: "A dedicated page for customer-facing notifications, retries, and message delivery context on this order.",
+      actions: `
+        <button class="dub-button dub-button-outline" data-page="orders">Back to orders</button>
+        <button class="dub-button dub-button-primary" data-open-order="${detail.id}">Open order drawer</button>
+      `,
+    })}
+    <section class="dub-main-grid customer-comms-page-grid">
+      <article class="dub-card">
+        <div class="dub-card-head">
+          <div>
+            <p class="dub-card-label">Order context</p>
+            <h3 class="dub-heading-sm">${detail.external_order_ref}</h3>
+          </div>
+          <span class="status-chip">${titleCase(detail.current_status)}</span>
+        </div>
+        <div class="settings-provider-grid">
+          <div class="settings-provider-field"><span class="settings-provider-label">Customer</span>${renderProviderFieldValue(detail.customer_name_snapshot, "Not set")}</div>
+          <div class="settings-provider-field"><span class="settings-provider-label">Recipient</span>${renderProviderFieldValue(comms.customer_email || detail.customer_ref, "No email captured")}</div>
+          <div class="settings-provider-field"><span class="settings-provider-label">Route</span>${renderProviderFieldValue(detail.route_name || detail.route_code, "Not set")}</div>
+          <div class="settings-provider-field"><span class="settings-provider-label">Cart Titan ID</span>${renderProviderFieldValue(detail.id, "Not set")}</div>
+        </div>
+      </article>
+      <article class="dub-card">
+        <div class="dub-card-head">
+          <div>
+            <p class="dub-card-label">Message summary</p>
+            <h3 class="dub-heading-sm">Delivery history</h3>
+          </div>
+        </div>
+        <div class="order-detail-stat-grid">${summaryCards}</div>
+        ${
+          comms.source_ref
+            ? `<div class="detail-system-copy"><strong>Source ref</strong><span class="dub-mono">${escapeHtml(comms.source_ref)}</span></div>`
+            : ""
+        }
+        ${
+          comms.status !== "available"
+            ? `
+              <div class="order-detail-inline-panel order-detail-inline-panel-stack">
+                <strong>Unavailable right now</strong>
+                <span>${escapeHtml(comms.unavailable_reason || "Customer communications are temporarily unavailable.")}</span>
+              </div>
+            `
+            : ""
+        }
+      </article>
+    </section>
+    <section class="dub-card customer-comms-page-card">
+      <div class="dub-card-head">
+        <div>
+          <p class="dub-card-label">Customer messages</p>
+          <h3 class="dub-heading-sm">Recorded notifications</h3>
+        </div>
+      </div>
+      <div class="customer-comm-list customer-comm-list-page">${itemsHtml}</div>
     </section>
   `;
 };
@@ -3031,27 +3817,126 @@ const renderDetailDrawer = () => {
   const detail = state.activeDetail;
   const caseId = detail.resolutions?.[0]?.id;
   const canFinance = can("payment_verification.review") || can("refund.approve");
+  const latestPayment = detail.payment_snapshots?.[0] || null;
+  const showManualReview = canFinanceLane() && needsManualFinancePaymentReview(detail);
   const workflowActions = [
-    detail.current_status === "ready_to_pack" && can("order.pack.mark") ? `<button class="dub-button dub-button-primary" data-action="mark-picked">Mark picked</button>` : "",
-    detail.current_status === "picked" && can("qc.perform") ? `<button class="dub-button dub-button-primary" data-action="mark-ready">Mark ready</button>` : "",
-    detail.current_status === "picked" && can("qc.perform") ? `<button class="dub-button dub-button-outline" data-action="rework">Return for rework</button>` : "",
+    detail.current_status === "ready_to_pack" && can("order.pack.mark") ? `<button class="dub-button dub-button-primary order-detail-menu-action" data-action="mark-picked">Mark picked</button>` : "",
+    detail.current_status === "picked" && can("qc.perform") ? `<button class="dub-button dub-button-primary order-detail-menu-action" data-action="mark-ready">Mark ready</button>` : "",
+    detail.current_status === "picked" && can("qc.perform") ? `<button class="dub-button dub-button-outline order-detail-menu-action" data-action="rework">Return for rework</button>` : "",
   ].filter(Boolean);
   const secondaryActions = [
     can("resolution.case.create")
-      ? `<button class="dub-button dub-button-outline" data-action="cancel-case">Open cancellation case</button>`
+      ? `<button class="dub-button dub-button-outline order-detail-menu-action" data-action="cancel-case">Open cancellation case</button>`
       : "",
     canFinanceLane() && detail.current_status !== "finance_review"
-      ? `<button class="dub-button dub-button-outline" data-action="send-finance-review">Send to finance review</button>`
+      ? `<button class="dub-button dub-button-outline order-detail-menu-action" data-action="send-finance-review">Send to finance review</button>`
       : "",
     caseId && canFinance
-      ? `<button class="dub-button dub-button-outline" data-action="approve-case" data-case-id="${caseId}">Approve case</button><button class="dub-button dub-button-outline" data-action="refund-effect" data-case-id="${caseId}">Record refund</button>`
+      ? `<button class="dub-button dub-button-outline order-detail-menu-action" data-action="approve-case" data-case-id="${caseId}">Approve case</button><button class="dub-button dub-button-outline order-detail-menu-action" data-action="refund-effect" data-case-id="${caseId}">Record refund</button>`
       : "",
   ]
     .filter(Boolean)
     .join("");
   const createdAt = getOrderCreatedAt(detail, state.activeTimeline);
   const lineSubtotal = (detail.lines || []).reduce((sum, line) => sum + Number(line.line_total_amount || 0), 0);
-  const latestPayment = detail.payment_snapshots?.[0] || null;
+  const orderActionMenu = [
+    workflowActions.length
+      ? `
+        <div class="order-detail-menu-group">
+          <p class="order-detail-menu-label">Workflow actions</p>
+          <div class="order-detail-menu-stack">
+            ${workflowActions.join("")}
+          </div>
+        </div>
+      `
+      : "",
+    secondaryActions
+      ? `
+        <div class="order-detail-menu-group">
+          <p class="order-detail-menu-label">Cases and exceptions</p>
+          <div class="order-detail-menu-stack">
+            ${secondaryActions}
+          </div>
+        </div>
+      `
+      : "",
+    can("print_batch.create")
+      ? `
+        <details class="order-detail-menu-disclosure" data-slip-tools>
+          <summary>Packing slip tools</summary>
+          <div class="order-detail-menu-copy">${detail.print_batch_ids?.length ? "View or reprint the latest packing slip from here." : "Print the first packing slip from here."}</div>
+          <div class="order-detail-menu-stack">
+            <button class="dub-button dub-button-outline order-detail-menu-action" data-action="view-slip">View slip</button>
+            <button class="dub-button ${detail.print_batch_ids?.length ? "dub-button-outline" : "dub-button-primary"} order-detail-menu-action" data-action="print-one">${detail.print_batch_ids?.length ? "Reprint slip" : "Print slip"}</button>
+          </div>
+        </details>
+      `
+      : "",
+    canFinanceLane()
+      ? `
+        <details class="order-detail-menu-disclosure" data-finance-note-panel>
+          <summary>Finance note</summary>
+          <form class="detail-note-form order-detail-note-form order-detail-menu-form" data-finance-note-form>
+            <label>Finance note<textarea name="note" rows="4" maxlength="500" placeholder="Add a note explaining this finance step..." data-finance-note-input></textarea></label>
+            <div class="detail-note-meta"><span class="detail-note-counter" data-finance-note-counter>0 / 500</span></div>
+            <div class="detail-form-actions">
+              <button class="dub-button dub-button-outline" type="submit">Save finance note</button>
+            </div>
+          </form>
+        </details>
+      `
+      : "",
+    showManualReview
+      ? `
+        <details class="order-detail-menu-disclosure" data-finance-tools>
+          <summary>Manual payment review exception</summary>
+          <div class="order-detail-menu-copy">Use this only when Ymir or the payment relay has not yet populated the right payment or settlement truth.</div>
+          <form class="detail-form-grid order-detail-menu-form" data-finance-payment-form>
+            <div class="detail-system-copy detail-form-span">
+              <strong>Provider source</strong>
+              <span>Manual review is inferred by Cart Titan for this tool. Provider code is not operator-editable here.</span>
+            </div>
+            <label>Payment method
+              <select name="payment_method_code">
+                ${renderOptions(financePaymentMethodOptions, latestPayment?.payment_method_code || "card")}
+              </select>
+            </label>
+            <label>Provider reference<input name="provider_transaction_ref" value="${latestPayment?.provider_transaction_ref || ""}" /></label>
+            <label class="detail-form-span">Captured amount
+              <div class="money-input-row">
+                <select name="currency_code">
+                  ${renderOptions(financeCurrencyOptions.map((value) => ({ value, label: value })), detail.currency_code || latestPayment?.currency_code || "NGN")}
+                </select>
+                <input name="amount_captured" type="number" inputmode="decimal" min="0" step="0.01" value="${latestPayment?.amount_captured || ""}" placeholder="0.00" />
+              </div>
+            </label>
+            <label>Verification
+              <select name="verification_status">
+                <option value="verified" ${selectedAttr(latestPayment?.verification_status || "verified", "verified")}>Verified</option>
+                <option value="mismatch" ${selectedAttr(latestPayment?.verification_status, "mismatch")}>Mismatch</option>
+                <option value="missing_reference" ${selectedAttr(latestPayment?.verification_status, "missing_reference")}>Missing reference</option>
+              </select>
+            </label>
+            <label>Payment state
+              <select name="payment_status">
+                ${renderOptions(financePaymentStatusOptions, latestPayment?.payment_status || "success")}
+              </select>
+            </label>
+            <label>Settlement state
+              <select name="settlement_status">
+                ${renderOptions(financeSettlementStatusOptions, latestPayment?.settlement_status || "")}
+              </select>
+            </label>
+            <div class="detail-form-actions">
+              <button class="dub-button dub-button-primary" type="submit">Record payment review</button>
+            </div>
+          </form>
+        </details>
+      `
+      : "",
+  ]
+    .filter(Boolean)
+    .join("");
   return `
     <aside class="drawer drawer-enter">
       <div class="order-detail-topbar">
@@ -3061,12 +3946,12 @@ const renderDetailDrawer = () => {
         </div>
         <div class="order-detail-top-actions">
           ${
-            secondaryActions
+            orderActionMenu
               ? `
-                <details class="order-detail-menu">
+                <details class="order-detail-menu" data-order-action-menu>
                   <summary class="icon-btn" aria-label="More actions">…</summary>
                   <div class="order-detail-menu-panel">
-                    ${secondaryActions}
+                    ${orderActionMenu}
                   </div>
                 </details>
               `
@@ -3098,31 +3983,24 @@ const renderDetailDrawer = () => {
             <h3>Workflow state</h3>
           </div>
           ${
-            workflowActions.length || (canOverrideOrderStatus() && renderOverrideOptions(detail.current_status))
+            canOverrideOrderStatus() && renderOverrideOptions(detail.current_status)
               ? `
                 <details class="order-detail-inline-menu">
                   <summary class="dub-button dub-button-outline">Change state</summary>
                   <div class="order-detail-inline-menu-panel">
-                    ${workflowActions.join("")}
-                    ${
-                      canOverrideOrderStatus() && renderOverrideOptions(detail.current_status)
-                        ? `
-                          <form class="detail-form-grid order-detail-override-form" data-status-override-form>
-                            <label>Move backward
-                              <select name="target_status">
-                                ${renderOverrideOptions(detail.current_status)}
-                              </select>
-                            </label>
-                            <label>Reason
-                              <input name="note" placeholder="Explain why this order is moving backward" />
-                            </label>
-                            <div class="detail-form-actions">
-                              <button class="dub-button dub-button-outline" type="submit">Apply override</button>
-                            </div>
-                          </form>
-                        `
-                        : ""
-                    }
+                    <form class="detail-form-grid order-detail-override-form" data-status-override-form>
+                      <label>Move backward
+                        <select name="target_status">
+                          ${renderOverrideOptions(detail.current_status)}
+                        </select>
+                      </label>
+                      <label>Reason
+                        <input name="note" placeholder="Explain why this order is moving backward" />
+                      </label>
+                      <div class="detail-form-actions">
+                        <button class="dub-button dub-button-outline" type="submit">Apply override</button>
+                      </div>
+                    </form>
                   </div>
                 </details>
               `
@@ -3190,9 +4068,9 @@ const renderDetailDrawer = () => {
             <strong>${latestPayment ? `${titleCase(latestPayment.verification_status || "verified")} payment evidence available` : "No payment evidence captured yet."}</strong>
             <span>${latestPayment ? `${latestPayment.provider_transaction_ref || "No reference"} · ${titleCase(latestPayment.payment_provider_code || "manual review")}` : "Upload a receipt, screenshot, or reference."}</span>
           </div>
-          <button class="dub-button dub-button-outline" data-open-finance-tools>${latestPayment ? "Review payment evidence" : "Add payment evidence"}</button>
         </div>
       </section>
+      ${renderCustomerCommsSection()}
       ${renderFinanceDrawerWorkspace(detail, caseId)}
       <section class="order-detail-card">
         <div class="order-detail-card-head">
@@ -3219,11 +4097,15 @@ const renderPage = () => {
   if (state.page === "overview") return renderOverview();
   if (state.page === "orders") return renderOrders();
   if (state.page === "deliveries") return renderDeliveries();
+  if (state.page === "messages") return renderCustomerCommsPage();
   if (state.page === "reports") {
     return renderFinanceReview();
   }
   if (state.page === "exports") {
-    return renderStaticPage("Exports", "Snapshots, operational exports, and downstream packet outputs will live here.");
+    return renderStaticPage(
+      "Exports",
+      state.exportManifest?.message || "Snapshots, operational exports, and downstream packet outputs will live here.",
+    );
   }
   if (state.page === "settings") return renderSettingsPage();
   if (state.page === "diagnostics") return renderDiagnosticsPage();
@@ -3250,6 +4132,13 @@ const bindEvents = () => {
     if (settingsForm instanceof HTMLFormElement) {
       event.preventDefault();
       await saveSettingsRecord(settingsForm);
+      return;
+    }
+
+    const settingsUserForm = event.target instanceof HTMLFormElement ? event.target.closest("[data-settings-user-form]") : null;
+    if (settingsUserForm instanceof HTMLFormElement) {
+      event.preventDefault();
+      await saveSettingsUser(settingsUserForm);
       return;
     }
 
@@ -3285,6 +4174,13 @@ const bindEvents = () => {
     if (deliveryUpdateForm instanceof HTMLFormElement) {
       event.preventDefault();
       await saveDeliveryUpdate(deliveryUpdateForm, event.submitter?.value || "delivered");
+      return;
+    }
+
+    const pickupNotificationForm = event.target instanceof HTMLFormElement ? event.target.closest("[data-pickup-notification-form]") : null;
+    if (pickupNotificationForm instanceof HTMLFormElement) {
+      event.preventDefault();
+      await savePickupNotification(pickupNotificationForm);
       return;
     }
 
@@ -3340,6 +4236,11 @@ const bindEvents = () => {
       return;
     }
 
+    if (target.matches("[data-open-customer-comms-page]")) {
+      await openCustomerCommsPage(target.dataset.openCustomerCommsPage);
+      return;
+    }
+
     if (target.matches("[data-open-quick-pick]")) {
       state.quickPickOpen = true;
       render();
@@ -3357,6 +4258,65 @@ const bindEvents = () => {
       clearSettingsDrawer();
       resetSettingsPager();
       render();
+      return;
+    }
+
+    if (target.matches("[data-coverage-toggle]")) {
+      await safeRun(async () => {
+        await api("/settings/coverage", {
+          method: "PATCH",
+          body: JSON.stringify({
+            store_code: target.dataset.coverageStore,
+            delivery_area_code: target.dataset.coverageArea,
+            reference_lga_code: target.dataset.coverageLga || null,
+            [target.dataset.coverageToggle]: target.dataset.coverageNext === "true",
+          }),
+        });
+        state.settingsCoverage = await api("/settings/coverage");
+      });
+      return;
+    }
+
+    if (target.matches("[data-coverage-bootstrap-states]")) {
+      await safeRun(async () => {
+        await api("/settings/coverage/reference-states/bootstrap", { method: "POST" });
+        state.settingsCoverage = await api("/settings/coverage");
+        state.settingsCoverageMeta = await api("/settings/coverage/meta");
+      });
+      return;
+    }
+
+    if (target.matches("[data-coverage-import-reference]")) {
+      const payloadField = app.querySelector("[data-coverage-import-payload]");
+      await safeRun(async () => {
+        const parsed = JSON.parse(payloadField?.value || "{}");
+        await api("/settings/coverage/reference-geography/import", {
+          method: "POST",
+          body: JSON.stringify(parsed),
+        });
+        state.settingsCoverage = await api("/settings/coverage");
+        state.settingsCoverageMeta = await api("/settings/coverage/meta");
+      });
+      return;
+    }
+
+    if (target.matches("[data-coverage-map-save]")) {
+      const select = app.querySelector(
+        `[data-coverage-area-select][data-coverage-store="${target.dataset.coverageStore}"][data-coverage-lga="${target.dataset.coverageLga}"]`,
+      );
+      await safeRun(async () => {
+        await api("/settings/coverage", {
+          method: "PATCH",
+          body: JSON.stringify({
+            store_code: target.dataset.coverageStore,
+            reference_lga_code: target.dataset.coverageLga,
+            delivery_area_code: select?.value || "",
+            visible: true,
+            serviceable: true,
+          }),
+        });
+        state.settingsCoverage = await api("/settings/coverage");
+      });
       return;
     }
 
@@ -3600,6 +4560,7 @@ const bindEvents = () => {
       state.activeOrderId = null;
       state.activeDetail = null;
       state.activeTimeline = [];
+      state.activeCustomerComms = null;
       state.deliveryAssignmentOptions = null;
       render();
       return;
@@ -3609,6 +4570,7 @@ const bindEvents = () => {
       state.activeOrderId = null;
       state.activeDetail = null;
       state.activeTimeline = [];
+      state.activeCustomerComms = null;
       state.activeProviderCode = null;
       state.activeProviderDetail = null;
       state.activeProviderMode = null;
@@ -3651,6 +4613,11 @@ const bindEvents = () => {
 
     if (target.matches("[data-action]")) {
       await handleAction(target.dataset.action, target.dataset.caseId);
+      return;
+    }
+
+    if (target.matches("[data-retry-customer-comm]")) {
+      await retryCustomerComm(target.dataset.retryCustomerComm);
       return;
     }
 
@@ -3804,6 +4771,10 @@ window.addEventListener("popstate", async () => {
   state.activeOrderId = null;
   state.activeDetail = null;
   state.activeTimeline = [];
+  state.activeCustomerComms = null;
+  state.customerCommsPageOrderId = nextPage === "messages" ? new URL(window.location.href).searchParams.get("order") || null : null;
+  state.customerCommsPageDetail = null;
+  state.customerCommsPageData = null;
   state.deliveryAssignmentOptions = null;
   state.activeDiagnosticAuditId = null;
   state.activeDiagnosticAuditDetail = null;
@@ -3865,6 +4836,7 @@ const handleAction = async (action, caseId) => {
   if (action === "mark-picked") return postAction(`/orders/${id}/mark-picked`, { note: "Packed by picker and sent for QC" });
   if (action === "mark-ready") return postAction(`/orders/${id}/mark-ready`, { qc_note: "QC passed" });
   if (action === "rework") return postAction(`/orders/${id}/return-for-rework`, { qc_note: "Returned for packing correction" });
+  if (action === "mark-collected") return postAction(`/deliveries/${id}/collect`, { note: "Collected by customer." });
   if (action === "assign-provider") return postAction(`/deliveries/${id}/assign-provider`, { provider_code: "fez", provider_mode: "sheet_update", note: "Assigned from Cart Titan" });
   if (action === "handover") return postAction(`/deliveries/${id}/handover`, { handover_mode: "provider_dispatch", handover_party_type: "provider", handover_party_ref: "FEZ", note: "Handed over for delivery" });
   if (action === "delivered" && latestAssignment) {
@@ -3936,7 +4908,9 @@ const renderAuthenticatedContent = () => {
   }
   if (!state.activeDetail && state.page === "settings" && state.activeSettingsRecordId) {
     drawerSlot.innerHTML =
-      state.settingsSection === "deliveryRules"
+      state.settingsSection === "coverage"
+        ? ""
+        : state.settingsSection === "deliveryRules"
         ? renderDeliveryRuleDetail()
         : state.settingsSection === "fallbackRules"
           ? renderFallbackRuleDetail()
@@ -3998,6 +4972,10 @@ const render = () => {
   app.innerHTML = renderLogin();
 };
 
-bindEvents();
-syncPageFromLocation();
-refresh();
+if (workspaceSurface) {
+  mountSpecialSurface({ app, surface: workspaceSurface });
+} else {
+  bindEvents();
+  syncPageFromLocation();
+  refresh();
+}
