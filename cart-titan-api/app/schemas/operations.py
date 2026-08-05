@@ -14,13 +14,28 @@ class QueueBucketSummary(BaseModel):
     is_visible: bool
 
 
+class FulfillmentFilterSummary(BaseModel):
+    key: str
+    label: str
+    count: int
+
+
 class OrderQueueItem(BaseModel):
     id: UUID
     external_order_ref: str
     customer_name: str
     channel_code: str
     route_code: str
+    fulfillment_method_code: str | None = None
+    fulfillment_group_code: str | None = None
+    fulfillment_label: str | None = None
+    fulfillment_option_label: str | None = None
     service_level_code: str | None = None
+    coverage_code: str | None = None
+    delivery_area_code: str | None = None
+    delivery_area_label: str | None = None
+    state_code: str | None = None
+    pickup_location_label: str | None = None
     current_status: str
     payment_state: str
     verification_status: str | None = None
@@ -35,11 +50,16 @@ class OrderQueueItem(BaseModel):
     is_actionable: bool
     bucket: str
     blocked_reason: str | None = None
+    is_overdue: bool = False
+    overdue_reason_code: str | None = None
+    overdue_label: str | None = None
+    sla_target_at: datetime | None = None
 
 
 class OrderQueueResponse(BaseModel):
     buckets: list[QueueBucketSummary]
     active_bucket: str
+    fulfillment_filters: list[FulfillmentFilterSummary]
     items: list[OrderQueueItem]
     total: int
     limit: int
@@ -125,7 +145,19 @@ class OrderDetailResponse(BaseModel):
     storefront_code: str
     channel_code: str
     route_code: str
+    route_name: str | None = None
+    fulfillment_method_code: str | None = None
     service_level_code: str | None = None
+    coverage_code: str | None = None
+    delivery_area_code: str | None = None
+    delivery_area_label: str | None = None
+    state_code: str | None = None
+    pickup_location_code: str | None = None
+    pickup_location_label: str | None = None
+    fulfillment_label: str | None = None
+    fulfillment_option_label: str | None = None
+    destination_label: str | None = None
+    same_day_policy_version_used: UUID | None = None
     current_status: str
     payment_state: str
     customer_name_snapshot: str
@@ -142,6 +174,66 @@ class OrderDetailResponse(BaseModel):
     resolutions: list[ResolutionCaseResponse]
     payment_snapshots: list[PaymentSnapshotResponse]
     print_batch_ids: list[UUID]
+
+
+class CustomerCommAttemptResponse(BaseModel):
+    attempt_number: int
+    status: str
+    started_at: datetime
+    completed_at: datetime | None = None
+    provider_code: str | None = None
+    failure_reason: str | None = None
+
+
+class CustomerCommItemResponse(BaseModel):
+    notification_id: UUID
+    event_type: str
+    event_label: str
+    status: str
+    subject: str | None = None
+    recipient_email: str | None = None
+    attempt_count: int
+    max_attempts: int
+    created_at: datetime
+    last_attempted_at: datetime | None = None
+    next_attempt_at: datetime | None = None
+    failure_reason: str | None = None
+    can_retry: bool = False
+    attempts: list[CustomerCommAttemptResponse] = []
+
+
+class CustomerCommsSummaryResponse(BaseModel):
+    total_notifications: int
+    sent: int
+    pending: int
+    processing: int
+    failed: int
+    suppressed: int
+    retryable: int
+
+
+class CustomerCommsResponse(BaseModel):
+    status: str
+    source_ref: str | None = None
+    customer_name: str | None = None
+    customer_email: str | None = None
+    unavailable_reason: str | None = None
+    summary: CustomerCommsSummaryResponse
+    items: list[CustomerCommItemResponse]
+
+
+class OrderCustomerCommsSummaryResponse(CustomerCommsSummaryResponse):
+    pass
+
+
+class OrderCustomerCommsResponse(CustomerCommsResponse):
+    summary: OrderCustomerCommsSummaryResponse
+
+
+class CustomerCommRetryResponse(BaseModel):
+    status: str
+    notification_id: UUID
+    queued_at: datetime | None = None
 
 
 class PrintBatchRequest(BaseModel):
@@ -246,7 +338,39 @@ class DeliveryAssignmentOptionsResponse(BaseModel):
     order_operation_id: UUID
     route_code: str
     required_fulfillment_method_code: str | None = None
+    required_service_code: str | None = None
+    required_coverage_code: str | None = None
     items: list[DeliveryAssignmentOptionResponse]
+
+
+class ProviderWorkspaceOrderResponse(BaseModel):
+    id: UUID
+    external_order_ref: str
+    customer_name: str
+    destination_label: str
+    current_status: str
+    latest_provider_code: str | None
+    provider_assignment_id: UUID
+    actual_delivery_cost_amount: Decimal | None = None
+
+
+class ProviderWorkspaceOrdersResponse(BaseModel):
+    items: list[ProviderWorkspaceOrderResponse]
+
+
+class ProviderWorkspaceStatusUpdateRequest(BaseModel):
+    provider_status_code: str
+    delivery_fee_amount: Decimal | None = None
+    note: str | None = None
+
+
+class PickupWorkspaceLookupResponse(BaseModel):
+    id: UUID
+    external_order_ref: str
+    customer_name: str
+    pickup_location_label: str
+    item_count: int
+    current_status: str
 
 
 class YmirOrderLinePayload(BaseModel):

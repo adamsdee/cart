@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.domain.workflow import DELIVERY_ATTENTION_STATUSES, DELIVERY_QUEUE_BUCKETS, ORDER_QUEUE_BUCKETS, TERMINAL_ORDER_STATUSES
 from app.models.operations import (
+    DeliveryArea,
     FulfillmentEvent,
     FulfillmentRoute,
     HandoverRecord,
@@ -57,10 +58,14 @@ from app.schemas.operations import (
     CustomerCommsSummaryResponse,
     DeliveryAssignmentOptionResponse,
     DeliveryAssignmentOptionsResponse,
+    FulfillmentFilterSummary,
     OrderDetailResponse,
     OrderLineResponse,
     OrderQueueItem,
     PaymentSnapshotResponse,
+    PickupWorkspaceLookupResponse,
+    ProviderWorkspaceOrderResponse,
+    ProviderWorkspaceOrdersResponse,
     QueueBucketSummary,
     ResolutionCaseResponse,
     TimelineEntry,
@@ -150,6 +155,19 @@ FINANCE_QUEUE_BUCKETS = [
     "refund_ready",
 ]
 
+FULFILLMENT_FILTER_DEFINITIONS = (
+    ("all", "All fulfillment"),
+    ("locker", "Locker"),
+    ("delivery", "Delivery"),
+    ("pickup", "Pickup"),
+)
+
+FULFILLMENT_GROUP_LABELS = {
+    "delivery": "Delivery",
+    "pickup": "Pickup",
+    "locker": "Locker",
+}
+
 
 @dataclass(frozen=True)
 class ClassifiedOperation:
@@ -164,28 +182,44 @@ class OverdueState:
     target_at: datetime
 
 
+@dataclass(frozen=True)
+class FulfillmentDisplayContext:
+    method_code: str | None
+    group_code: str
+    group_label: str
+    option_label: str | None
+    delivery_area_label: str | None
+    pickup_location_label: str | None
+    destination_label: str | None
+
+
 def list_orders_queue(
     db: Session,
     *,
     auth: AuthContext,
     bucket: str,
     search: str | None = None,
+    fulfillment: str | None = None,
     limit: int = 100,
     offset: int = 0,
-) -> tuple[list[QueueBucketSummary], list[OrderQueueItem], int]:
+) -> tuple[list[QueueBucketSummary], list[OrderQueueItem], int, list[FulfillmentFilterSummary]]:
     if bucket in FINANCE_QUEUE_BUCKETS:
-        return list_finance_orders_queue(db, auth=auth, bucket=bucket, search=search, limit=limit, offset=offset)
+        return list_finance_orders_queue(db, auth=auth, bucket=bucket, search=search, fulfillment=fulfillment, limit=limit, offset=offset)
     if bucket not in ORDER_QUEUE_BUCKETS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown queue bucket")
     if not can_access_orders_workspace(auth):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     operations = list_order_operations(db, search=search)
     contexts = list_contexts_for_operations(db, operations)
+    normalized_fulfillment = _normalize_fulfillment_filter(fulfillment)
 
     visible_buckets = _visible_order_buckets(auth)
     counts = {key: 0 for key in visible_buckets}
+    fulfillment_counts = {key: 0 for key, _ in FULFILLMENT_FILTER_DEFINITIONS}
     items: list[OrderQueueItem] = []
     total = 0
+    route_cache: dict[str, FulfillmentRoute | None] = {}
+    area_cache: dict[tuple[str, str], DeliveryArea | None] = {}
     for operation in operations:
         context = contexts[operation.id]
         classified = classify_order_bucket(context)
@@ -195,16 +229,26 @@ def list_orders_queue(
             continue
         if bucket not in visible_buckets:
             continue
+        fulfillment_display = _build_fulfillment_display_context(
+            db,
+            context.operation,
+            route_cache=route_cache,
+            area_cache=area_cache,
+        )
+        fulfillment_counts["all"] += 1
+        fulfillment_counts[fulfillment_display.group_code] = fulfillment_counts.get(fulfillment_display.group_code, 0) + 1
+        if not _matches_fulfillment_filter(fulfillment_display.group_code, normalized_fulfillment):
+            continue
         total += 1
         if total <= offset or len(items) >= limit:
             continue
-        items.append(_build_queue_item(db, context, classified))
+        items.append(_build_queue_item(db, context, classified, fulfillment_display=fulfillment_display))
 
     summaries = [
         QueueBucketSummary(key=key, label=QUEUE_LABELS[key], count=counts.get(key, 0), is_visible=True)
         for key in visible_buckets
     ]
-    return summaries, items, total
+    return summaries, items, total, _build_fulfillment_filter_summaries(fulfillment_counts)
 
 
 def list_finance_orders_queue(
@@ -213,9 +257,10 @@ def list_finance_orders_queue(
     auth: AuthContext,
     bucket: str,
     search: str | None = None,
+    fulfillment: str | None = None,
     limit: int = 100,
     offset: int = 0,
-) -> tuple[list[QueueBucketSummary], list[OrderQueueItem], int]:
+) -> tuple[list[QueueBucketSummary], list[OrderQueueItem], int, list[FulfillmentFilterSummary]]:
     if bucket not in FINANCE_QUEUE_BUCKETS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown queue bucket")
     if not _can_view_finance_lane(auth):
@@ -223,12 +268,16 @@ def list_finance_orders_queue(
 
     operations = list_order_operations(db, search=search)
     contexts = list_contexts_for_operations(db, operations)
+    normalized_fulfillment = _normalize_fulfillment_filter(fulfillment)
 
     counts = {"finance_all": 0, "finance_review": 0}
     for key in FINANCE_QUEUE_BUCKETS[2:]:
         counts[key] = 0
+    fulfillment_counts = {key: 0 for key, _ in FULFILLMENT_FILTER_DEFINITIONS}
     items: list[OrderQueueItem] = []
     total = 0
+    route_cache: dict[str, FulfillmentRoute | None] = {}
+    area_cache: dict[tuple[str, str], DeliveryArea | None] = {}
     for operation in operations:
         context = contexts[operation.id]
         classified = classify_order_bucket(context)
@@ -240,16 +289,26 @@ def list_finance_orders_queue(
                 counts[finance_bucket] += 1
         if not _include_in_finance_bucket(context, classified, bucket):
             continue
+        fulfillment_display = _build_fulfillment_display_context(
+            db,
+            context.operation,
+            route_cache=route_cache,
+            area_cache=area_cache,
+        )
+        fulfillment_counts["all"] += 1
+        fulfillment_counts[fulfillment_display.group_code] = fulfillment_counts.get(fulfillment_display.group_code, 0) + 1
+        if not _matches_fulfillment_filter(fulfillment_display.group_code, normalized_fulfillment):
+            continue
         total += 1
         if total <= offset or len(items) >= limit:
             continue
-        items.append(_build_queue_item(db, context, classified))
+        items.append(_build_queue_item(db, context, classified, fulfillment_display=fulfillment_display))
 
     summaries = [
         QueueBucketSummary(key=key, label=QUEUE_LABELS[key], count=counts[key], is_visible=True)
         for key in FINANCE_QUEUE_BUCKETS
     ]
-    return summaries, items, total
+    return summaries, items, total, _build_fulfillment_filter_summaries(fulfillment_counts)
 
 
 def list_deliveries_queue(
@@ -258,34 +317,148 @@ def list_deliveries_queue(
     auth: AuthContext,
     bucket: str,
     search: str | None = None,
+    fulfillment: str | None = None,
     limit: int = 100,
     offset: int = 0,
-) -> tuple[list[QueueBucketSummary], list[OrderQueueItem], int]:
+) -> tuple[list[QueueBucketSummary], list[OrderQueueItem], int, list[FulfillmentFilterSummary]]:
     if bucket not in DELIVERY_QUEUE_BUCKETS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown delivery bucket")
     if not can_access_logistics_workspace(auth):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     operations = list_order_operations(db, search=search)
     contexts = list_contexts_for_operations(db, operations)
+    normalized_fulfillment = _normalize_fulfillment_filter(fulfillment)
     counts = {key: 0 for key in DELIVERY_QUEUE_BUCKETS}
+    fulfillment_counts = {key: 0 for key, _ in FULFILLMENT_FILTER_DEFINITIONS}
     items: list[OrderQueueItem] = []
     total = 0
+    route_cache: dict[str, FulfillmentRoute | None] = {}
+    area_cache: dict[tuple[str, str], DeliveryArea | None] = {}
     for operation in operations:
         context = contexts[operation.id]
         classified = classify_delivery_bucket(context)
         if classified is None:
             continue
         counts[classified.bucket] += 1
-        if classified.bucket == bucket:
-            total += 1
-            if total <= offset or len(items) >= limit:
-                continue
-            items.append(_build_queue_item(db, context, classified))
+        if classified.bucket != bucket:
+            continue
+        fulfillment_display = _build_fulfillment_display_context(
+            db,
+            context.operation,
+            route_cache=route_cache,
+            area_cache=area_cache,
+        )
+        fulfillment_counts["all"] += 1
+        fulfillment_counts[fulfillment_display.group_code] = fulfillment_counts.get(fulfillment_display.group_code, 0) + 1
+        if not _matches_fulfillment_filter(fulfillment_display.group_code, normalized_fulfillment):
+            continue
+        total += 1
+        if total <= offset or len(items) >= limit:
+            continue
+        items.append(_build_queue_item(db, context, classified, fulfillment_display=fulfillment_display))
     summaries = [
         QueueBucketSummary(key=key, label=QUEUE_LABELS[key], count=counts[key], is_visible=True)
         for key in DELIVERY_QUEUE_BUCKETS
     ]
-    return summaries, items, total
+    return summaries, items, total, _build_fulfillment_filter_summaries(fulfillment_counts)
+
+
+def list_provider_workspace_orders(db: Session, *, auth: AuthContext) -> ProviderWorkspaceOrdersResponse:
+    if not auth.provider_code:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="provider account is not linked")
+
+    operations = list_order_operations(db)
+    contexts = list_contexts_for_operations(db, operations)
+    items: list[ProviderWorkspaceOrderResponse] = []
+    for operation in operations:
+        context = contexts[operation.id]
+        if not context.assignments or not context.handovers:
+            continue
+        latest_assignment = context.assignments[0]
+        if latest_assignment.provider_code != auth.provider_code:
+            continue
+        classified = classify_delivery_bucket(context)
+        if classified is None or classified.bucket not in {"in_progress", "needs_attention"}:
+            continue
+        destination_bits = [context.operation.delivery_area_code, context.operation.state_code]
+        destination_label = " · ".join(bit for bit in destination_bits if bit) or context.operation.route_code
+        items.append(
+            ProviderWorkspaceOrderResponse(
+                id=context.operation.id,
+                external_order_ref=context.operation.external_order_ref,
+                customer_name=context.operation.customer_name_snapshot,
+                destination_label=destination_label,
+                current_status=context.operation.current_status,
+                latest_provider_code=latest_assignment.provider_code,
+                provider_assignment_id=latest_assignment.id,
+                actual_delivery_cost_amount=latest_assignment.actual_delivery_cost_amount,
+            )
+        )
+    return ProviderWorkspaceOrdersResponse(items=items)
+
+
+def submit_provider_workspace_update(
+    db: Session,
+    *,
+    auth: AuthContext,
+    order_operation_id: UUID,
+    provider_status_code: str,
+    delivery_fee_amount: Decimal | None,
+    note: str | None,
+) -> UUID:
+    context = _require_operation_context(db, order_operation_id)
+    if not auth.provider_code:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="provider account is not linked")
+    assignment = next((candidate for candidate in context.assignments if candidate.provider_code == auth.provider_code), None)
+    if assignment is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="order is not assigned to this provider")
+    if not context.handovers:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="handover must be recorded before provider updates")
+
+    normalized_status = provider_status_code.strip().lower()
+    status_map = {
+        "delivered": "delivered",
+        "customer_unavailable": "delivery_exception",
+        "returned": "delivery_exception",
+    }
+    mapped_internal_status = status_map.get(normalized_status)
+    if mapped_internal_status is None:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="unsupported provider status")
+
+    return add_provider_status_update(
+        db,
+        auth=auth,
+        order_operation_id=order_operation_id,
+        provider_code=auth.provider_code,
+        provider_assignment_id=assignment.id,
+        update_source_type="provider_workspace",
+        provider_status_code=normalized_status,
+        mapped_internal_status=mapped_internal_status,
+        submitted_by_ref=auth.email,
+        submitted_by_display=auth.name,
+        status_note=note,
+        actual_delivery_cost_amount=delivery_fee_amount,
+    )
+
+
+def lookup_pickup_workspace_order(db: Session, *, order_reference: str) -> PickupWorkspaceLookupResponse:
+    normalized = order_reference.strip()
+    if not normalized:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="order reference is required")
+    operation = db.query(OrderOperation).filter(OrderOperation.external_order_ref == normalized).first()
+    if operation is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="pickup order not found")
+    context = _require_operation_context(db, operation.id)
+    _require_store_pickup_ready(context.operation, db)
+    route = db.get(FulfillmentRoute, context.operation.route_code)
+    return PickupWorkspaceLookupResponse(
+        id=context.operation.id,
+        external_order_ref=context.operation.external_order_ref,
+        customer_name=context.operation.customer_name_snapshot,
+        pickup_location_label=route.route_name if route is not None else context.operation.route_code,
+        item_count=sum(line.quantity_ordered for line in context.lines),
+        current_status=context.operation.current_status,
+    )
 
 
 def get_overdue_summary(db: Session, *, auth: AuthContext) -> dict:
@@ -326,6 +499,18 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="order operation not found")
     operation = context.operation
     route = db.get(FulfillmentRoute, operation.route_code)
+    area = _get_delivery_area_cached(
+        db,
+        operation.storefront_code,
+        operation.delivery_area_code,
+        area_cache={},
+    )
+    fulfillment_display = _build_fulfillment_display_context(
+        db,
+        operation,
+        route_cache={operation.route_code: route},
+        area_cache={(operation.storefront_code, operation.delivery_area_code): area} if operation.delivery_area_code else {},
+    )
     fulfillment_method_code = _resolve_required_fulfillment_method_code(route)
     return OrderDetailResponse(
         id=operation.id,
@@ -338,9 +523,13 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
         service_level_code=operation.service_level_code,
         coverage_code=operation.coverage_code,
         delivery_area_code=operation.delivery_area_code,
+        delivery_area_label=fulfillment_display.delivery_area_label,
         state_code=operation.state_code,
         pickup_location_code=operation.route_code if fulfillment_method_code == "store_pickup" else None,
-        pickup_location_label=route.route_name if fulfillment_method_code == "store_pickup" and route else None,
+        pickup_location_label=fulfillment_display.pickup_location_label,
+        fulfillment_label=fulfillment_display.group_label,
+        fulfillment_option_label=fulfillment_display.option_label,
+        destination_label=fulfillment_display.destination_label,
         same_day_policy_version_used=operation.same_day_policy_version_used,
         current_status=operation.current_status,
         payment_state=operation.payment_state,
@@ -1048,7 +1237,15 @@ def add_provider_status_update(
         ),
     )
     if mapped_internal_status in {"in_progress", "delivered", "delivery_exception", "returned"}:
-        _transition_operation(db, context.operation, mapped_internal_status, "provider_status_updated", auth.email, status_note)
+        _transition_operation(
+            db,
+            context.operation,
+            mapped_internal_status,
+            "provider_status_updated",
+            auth.email,
+            status_note,
+            actor_type="provider" if update_source_type != "internal_manual" else "user",
+        )
     else:
         create_fulfillment_event(
             db,
@@ -1164,21 +1361,39 @@ def classify_delivery_bucket(context: OrderOperationContext) -> ClassifiedOperat
     return None
 
 
-def _build_queue_item(db: Session, context: OrderOperationContext, classified: ClassifiedOperation) -> OrderQueueItem:
+def _build_queue_item(
+    db: Session,
+    context: OrderOperationContext,
+    classified: ClassifiedOperation,
+    *,
+    fulfillment_display: FulfillmentDisplayContext | None = None,
+) -> OrderQueueItem:
     latest_assignment = context.assignments[0] if context.assignments else None
     latest_payment_snapshot = context.payment_snapshots[0] if context.payment_snapshots else None
     proof_status = "Proof Missing" if context.operation.current_status in {"ready", "in_progress"} and not context.handovers else "Complete"
     overdue = _compute_overdue_state(db, context)
+    display = fulfillment_display or _build_fulfillment_display_context(
+        db,
+        context.operation,
+        route_cache={},
+        area_cache={},
+    )
     return OrderQueueItem(
         id=context.operation.id,
         external_order_ref=context.operation.external_order_ref,
         customer_name=context.operation.customer_name_snapshot,
         channel_code=context.operation.channel_code,
         route_code=context.operation.route_code,
+        fulfillment_method_code=display.method_code,
+        fulfillment_group_code=display.group_code,
+        fulfillment_label=display.group_label,
+        fulfillment_option_label=display.option_label,
         service_level_code=context.operation.service_level_code,
         coverage_code=context.operation.coverage_code,
         delivery_area_code=context.operation.delivery_area_code,
+        delivery_area_label=display.delivery_area_label,
         state_code=context.operation.state_code,
+        pickup_location_label=display.pickup_location_label,
         current_status=context.operation.current_status,
         payment_state=context.operation.payment_state,
         verification_status=latest_payment_snapshot.verification_status if latest_payment_snapshot else None,
@@ -1198,6 +1413,117 @@ def _build_queue_item(db: Session, context: OrderOperationContext, classified: C
         overdue_label=overdue.label if overdue else None,
         sla_target_at=overdue.target_at if overdue else None,
     )
+
+
+def _build_fulfillment_display_context(
+    db: Session,
+    operation: OrderOperation,
+    *,
+    route_cache: dict[str, FulfillmentRoute | None],
+    area_cache: dict[tuple[str, str], DeliveryArea | None],
+) -> FulfillmentDisplayContext:
+    route = _get_route_cached(db, operation.route_code, route_cache)
+    area = _get_delivery_area_cached(db, operation.storefront_code, operation.delivery_area_code, area_cache)
+    method_code = _resolve_required_fulfillment_method_code(route)
+    group_code = _fulfillment_group_code(method_code)
+    group_label = _fulfillment_group_label(group_code)
+    delivery_area_label = area.city_label if area is not None else None
+    pickup_location_label = route.route_name if route is not None and group_code in {"pickup", "locker"} else None
+
+    if group_code == "delivery":
+        option_label = _service_level_label(operation.service_level_code) if operation.service_level_code else group_label
+        destination_bits = [delivery_area_label or operation.delivery_area_code, operation.state_code]
+        destination_label = " · ".join(bit for bit in destination_bits if bit) or route.route_name or operation.route_code
+    else:
+        option_label = pickup_location_label or route.route_name or operation.route_code
+        destination_label = pickup_location_label or route.route_name or operation.route_code
+
+    return FulfillmentDisplayContext(
+        method_code=method_code,
+        group_code=group_code,
+        group_label=group_label,
+        option_label=option_label,
+        delivery_area_label=delivery_area_label,
+        pickup_location_label=pickup_location_label,
+        destination_label=destination_label,
+    )
+
+
+def _build_fulfillment_filter_summaries(counts: dict[str, int]) -> list[FulfillmentFilterSummary]:
+    return [FulfillmentFilterSummary(key=key, label=label, count=counts.get(key, 0)) for key, label in FULFILLMENT_FILTER_DEFINITIONS]
+
+
+def _normalize_fulfillment_filter(value: str | None) -> str:
+    normalized = str(value or "all").strip().lower() or "all"
+    allowed = {key for key, _ in FULFILLMENT_FILTER_DEFINITIONS}
+    return normalized if normalized in allowed else "all"
+
+
+def _matches_fulfillment_filter(group_code: str, requested: str) -> bool:
+    return requested == "all" or group_code == requested
+
+
+def _fulfillment_group_code(method_code: str | None) -> str:
+    normalized = str(method_code or "").strip().lower()
+    if normalized == "locker_pickup":
+        return "locker"
+    if normalized in {"store_pickup", "provider_pickup"}:
+        return "pickup"
+    return "delivery"
+
+
+def _fulfillment_group_label(group_code: str) -> str:
+    return FULFILLMENT_GROUP_LABELS.get(group_code, _title_case(group_code))
+
+
+def _service_level_label(value: str | None) -> str:
+    if not value:
+        return "Delivery"
+    normalized = str(value).strip().lower()
+    labels = {
+        "same_day": "Same-day",
+        "standard": "Standard",
+        "extended": "Extended",
+        "pickup": "Pickup",
+        "locker": "Locker",
+    }
+    return labels.get(normalized, _title_case(normalized))
+
+
+def _get_route_cached(db: Session, route_code: str | None, route_cache: dict[str, FulfillmentRoute | None]) -> FulfillmentRoute | None:
+    normalized = str(route_code or "").strip()
+    if not normalized:
+        return None
+    if normalized not in route_cache:
+        route_cache[normalized] = db.get(FulfillmentRoute, normalized)
+    return route_cache[normalized]
+
+
+def _get_delivery_area_cached(
+    db: Session,
+    storefront_code: str,
+    delivery_area_code: str | None,
+    area_cache: dict[tuple[str, str], DeliveryArea | None],
+) -> DeliveryArea | None:
+    normalized = str(delivery_area_code or "").strip()
+    if not normalized:
+        return None
+    key = (storefront_code, normalized)
+    if key not in area_cache:
+        area = (
+            db.query(DeliveryArea)
+            .filter(DeliveryArea.store_code == storefront_code)
+            .filter(DeliveryArea.delivery_area_code == normalized)
+            .first()
+        )
+        if area is None:
+            area = db.query(DeliveryArea).filter(DeliveryArea.delivery_area_code == normalized).first()
+        area_cache[key] = area
+    return area_cache[key]
+
+
+def _title_case(value: str) -> str:
+    return value.replace("_", " ").replace("-", " ").title()
 
 
 def _visible_order_buckets(auth: AuthContext) -> list[str]:
@@ -1880,6 +2206,8 @@ def _transition_operation(
     event_type: str,
     actor_ref: str,
     note: str | None,
+    *,
+    actor_type: str = "user",
 ) -> None:
     previous_status = operation.current_status
     operation.current_status = to_status
@@ -1891,7 +2219,7 @@ def _transition_operation(
             event_type=event_type,
             from_status=previous_status,
             to_status=to_status,
-            actor_type="user",
+            actor_type=actor_type,
             actor_ref=actor_ref,
             note=note,
         ),

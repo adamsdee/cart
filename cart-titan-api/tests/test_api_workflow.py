@@ -12,7 +12,19 @@ from app.api.dependencies import get_db
 from app.config import RuntimeSettings
 from app.db.session import build_engine, build_session_factory
 from app.main import app
-from app.models import AuthRole, AuthUser, Base, DeliveryArea, FulfillmentRoute, HandoverRecord, OrderOperation, OrderOperationLine, Provider
+from app.models import (
+    AuthRole,
+    AuthUser,
+    Base,
+    DeliveryArea,
+    FulfillmentEvent,
+    FulfillmentRoute,
+    HandoverRecord,
+    OrderOperation,
+    OrderOperationLine,
+    Provider,
+    ProviderAssignment,
+)
 from app.repositories.operations import create_handover_record as repo_create_handover_record
 from app.services.auth_bootstrap import bootstrap_auth
 from app.services.passwords import hash_password
@@ -922,6 +934,130 @@ def test_delivery_customer_comms_history_is_exposed_after_handover() -> None:
         assert body["items"][0]["can_retry"] is True
 
 
+def test_provider_workspace_status_updates_are_logged_with_provider_actor_type() -> None:
+    with _build_session() as session:
+        bootstrap_auth(
+            session,
+            settings=RuntimeSettings(
+                bootstrap_users_json="""
+                [
+                  {"email":"dispatch@buybetter.ng","name":"Dispatch","password":"secret","role_codes":["logistics_coordinator"]},
+                  {"email":"provider@buybetter.ng","name":"Freightliner Ops","password":"secret","role_codes":["provider_user"],"provider_code":"freightliner"}
+                ]
+                """
+            ),
+        )
+        route = FulfillmentRoute(
+            route_code="standard_delivery",
+            route_name="Standard Delivery",
+            handover_mode="provider_dispatch",
+            provider_fulfillment_method_code="provider_delivery",
+            requires_provider_assignment=True,
+        )
+        area = DeliveryArea(
+            store_code="woocommerce",
+            delivery_area_code="lekki",
+            state_code="LA",
+            city_label="Lekki",
+            zone_group_code="lagos_island",
+        )
+        provider = Provider(
+            provider_code="freightliner",
+            provider_name="Freightliner Logistics",
+            provider_mode="sheet_update",
+            requires_manual_update=True,
+            service_codes=["standard"],
+            coverage_codes=["lagos_island"],
+            fulfillment_method_codes=["provider_delivery"],
+            approval_status="approved",
+        )
+        operation = OrderOperation(
+            external_order_ref="WOO-PROVIDER-1",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="standard_delivery",
+            service_level_code="standard",
+            coverage_code="lagos_island",
+            delivery_area_code="lekki",
+            state_code="LA",
+            current_status="in_progress",
+            payment_state="cleared",
+            is_actionable=True,
+            customer_name_snapshot="Provider Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("12000.00"),
+            placed_at=datetime.now(UTC) - timedelta(hours=3),
+            latest_operational_event_at=datetime.now(UTC) - timedelta(minutes=30),
+        )
+        session.add_all([route, area, provider, operation])
+        session.flush()
+        session.add(
+            OrderOperationLine(
+                order_operation_id=operation.id,
+                external_line_ref="provider-line-1",
+                product_ref="sku:PROVIDER-001",
+                sku="PROVIDER-001",
+                product_name_snapshot="Provider Test Item",
+                variant_name_snapshot=None,
+                quantity_ordered=1,
+                unit_price_amount=Decimal("12000.00"),
+                line_total_amount=Decimal("12000.00"),
+            )
+        )
+        session.flush()
+        session.add(
+            ProviderAssignment(
+                order_operation_id=operation.id,
+                provider_code="freightliner",
+                provider_mode="sheet_update",
+                assignment_status="assigned",
+                assigned_by="dispatch@buybetter.ng",
+                assigned_at=datetime.now(UTC) - timedelta(minutes=20),
+            )
+        )
+        session.add(
+            HandoverRecord(
+                order_operation_id=operation.id,
+                handover_mode="provider_dispatch",
+                handover_party_type="provider",
+                handover_party_ref="Freightliner",
+                handover_status="completed",
+                handed_over_by="dispatch@buybetter.ng",
+                handed_over_at=datetime.now(UTC) - timedelta(minutes=15),
+                note="Ready for provider dispatch.",
+            )
+        )
+        session.commit()
+
+        provider_client = _client_with_seed(session)
+        _login(provider_client, "provider@buybetter.ng")
+
+        status_update = provider_client.post(
+            f"/provider-workspace/orders/{operation.id}/status-update",
+            json={
+                "provider_status_code": "customer_unavailable",
+                "note": "Could not reach customer on first attempt.",
+            },
+        )
+        assert status_update.status_code == 200
+
+        session.refresh(operation)
+        assert operation.current_status == "delivery_exception"
+
+        latest_event = (
+            session.query(FulfillmentEvent)
+            .filter(
+                FulfillmentEvent.order_operation_id == operation.id,
+                FulfillmentEvent.event_type == "provider_status_updated",
+            )
+            .order_by(FulfillmentEvent.occurred_at.desc())
+            .first()
+        )
+        assert latest_event is not None
+        assert latest_event.actor_type == "provider"
+        assert latest_event.actor_ref == "provider@buybetter.ng"
+
+
 def test_pickup_ready_notification_posts_to_ymir_when_pickup_order_is_marked_ready(monkeypatch) -> None:
     captured: dict[str, object] = {}
 
@@ -1270,6 +1406,8 @@ def test_store_pickup_ready_flow_is_permission_gated_and_completes_without_provi
         detail = dispatch.get(f"/orders/{operation.id}")
         assert detail.status_code == 200
         assert detail.json()["fulfillment_method_code"] == "store_pickup"
+        assert detail.json()["fulfillment_label"] == "Pickup"
+        assert detail.json()["fulfillment_option_label"] == "Lekki Store Pickup"
         assert detail.json()["pickup_location_label"] == "Lekki Store Pickup"
 
         options = dispatch.get(f"/deliveries/{operation.id}/assignment-options")
@@ -1296,6 +1434,73 @@ def test_store_pickup_ready_flow_is_permission_gated_and_completes_without_provi
         timeline = dispatch.get(f"/orders/{operation.id}/timeline")
         assert timeline.status_code == 200
         assert [row["event_type"] for row in timeline.json()[:2]] == ["pickup_collected", "pickup_ready_email_requested"]
+
+
+def test_orders_queue_exposes_fulfillment_labels_and_filters() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        pickup_route = FulfillmentRoute(
+            route_code="pickup_surulere_store",
+            route_name="Surulere Store Pickup",
+            handover_mode="pickup",
+            provider_fulfillment_method_code="store_pickup",
+            requires_provider_assignment=False,
+        )
+        pickup_operation = OrderOperation(
+            external_order_ref="WOO-PICKUP-QUEUE-1",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="pickup_surulere_store",
+            service_level_code="pickup",
+            current_status="needs_printing",
+            payment_state="cleared",
+            is_actionable=True,
+            customer_name_snapshot="Pickup Queue Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("19000.00"),
+            latest_operational_event_at=datetime.now(UTC) - timedelta(minutes=5),
+        )
+        session.add_all([pickup_route, pickup_operation])
+        session.flush()
+        session.add(
+            OrderOperationLine(
+                order_operation_id=pickup_operation.id,
+                external_line_ref="pickup-line-1",
+                product_ref="sku:PICKUP-001",
+                sku="PICKUP-001",
+                product_name_snapshot="Pickup Product",
+                variant_name_snapshot=None,
+                quantity_ordered=1,
+                unit_price_amount=Decimal("19000.00"),
+                line_total_amount=Decimal("19000.00"),
+            )
+        )
+        session.commit()
+
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        queue = processor.get("/orders?bucket=needs_printing")
+        assert queue.status_code == 200
+        body = queue.json()
+        assert body["fulfillment_filters"] == [
+            {"key": "all", "label": "All fulfillment", "count": 2},
+            {"key": "locker", "label": "Locker", "count": 0},
+            {"key": "delivery", "label": "Delivery", "count": 1},
+            {"key": "pickup", "label": "Pickup", "count": 1},
+        ]
+        pickup_row = next(row for row in body["items"] if row["external_order_ref"] == "WOO-PICKUP-QUEUE-1")
+        delivery_row = next(row for row in body["items"] if row["external_order_ref"] == operation.external_order_ref)
+        assert pickup_row["fulfillment_method_code"] == "store_pickup"
+        assert pickup_row["fulfillment_group_code"] == "pickup"
+        assert pickup_row["fulfillment_label"] == "Pickup"
+        assert pickup_row["fulfillment_option_label"] == "Surulere Store Pickup"
+        assert delivery_row["fulfillment_group_code"] == "delivery"
+        assert delivery_row["fulfillment_option_label"] == "Standard"
+
+        pickup_only = processor.get("/orders?bucket=needs_printing&fulfillment=pickup")
+        assert pickup_only.status_code == 200
+        assert [row["external_order_ref"] for row in pickup_only.json()["items"]] == ["WOO-PICKUP-QUEUE-1"]
 
 
 def test_store_pickup_customer_comms_can_be_retried_by_dispatch_role() -> None:

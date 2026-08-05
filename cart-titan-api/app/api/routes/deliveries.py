@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_db, require_permission
@@ -13,15 +13,19 @@ from app.schemas.operations import (
     OrderQueueResponse,
     ProviderAssignmentRequest,
     ProviderStatusUpdateRequest,
+    StatusNoteRequest,
     WorkflowMutationResponse,
 )
 from app.services.operations import (
     add_provider_status_update,
     assign_provider,
+    can_access_logistics_workspace,
     list_delivery_assignment_options,
     list_deliveries_queue,
+    mark_collected,
     record_actual_delivery_cost,
     record_handover,
+    send_pickup_ready_notification,
 )
 from app.services.token_auth import AuthContext
 
@@ -32,21 +36,40 @@ router = APIRouter(prefix="/deliveries", tags=["deliveries"])
 def list_deliveries(
     bucket: str = Query(default="ready"),
     search: str | None = Query(default=None),
+    fulfillment: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=250),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    _: AuthContext = Depends(require_permission("queue.read")),
+    auth: AuthContext = Depends(require_permission("queue.read")),
 ) -> OrderQueueResponse:
-    buckets, items, total = list_deliveries_queue(db, bucket=bucket, search=search, limit=limit, offset=offset)
-    return OrderQueueResponse(buckets=buckets, active_bucket=bucket, items=items, total=total, limit=limit, offset=offset)
+    buckets, items, total, fulfillment_filters = list_deliveries_queue(
+        db,
+        auth=auth,
+        bucket=bucket,
+        search=search,
+        fulfillment=fulfillment,
+        limit=limit,
+        offset=offset,
+    )
+    return OrderQueueResponse(
+        buckets=buckets,
+        active_bucket=bucket,
+        fulfillment_filters=fulfillment_filters,
+        items=items,
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get("/{order_operation_id}/assignment-options", response_model=DeliveryAssignmentOptionsResponse)
 def delivery_assignment_options(
     order_operation_id: UUID,
     db: Session = Depends(get_db),
-    _: AuthContext = Depends(require_permission("queue.read")),
+    auth: AuthContext = Depends(require_permission("queue.read")),
 ) -> DeliveryAssignmentOptionsResponse:
+    if not can_access_logistics_workspace(auth):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     return list_delivery_assignment_options(db, order_operation_id=order_operation_id)
 
 
@@ -128,3 +151,25 @@ def delivery_cost(
         note=payload.note,
     )
     return WorkflowMutationResponse(status="delivery_cost_recorded", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/pickup-notification", response_model=WorkflowMutationResponse)
+def pickup_notification(
+    order_operation_id: UUID,
+    payload: StatusNoteRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("pickup.notification.send")),
+) -> WorkflowMutationResponse:
+    send_pickup_ready_notification(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
+    return WorkflowMutationResponse(status="pickup_ready_email_requested", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/collect", response_model=WorkflowMutationResponse)
+def pickup_collect(
+    order_operation_id: UUID,
+    payload: StatusNoteRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("pickup.collection.record")),
+) -> WorkflowMutationResponse:
+    mark_collected(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
+    return WorkflowMutationResponse(status="pickup_collected", order_operation_id=order_operation_id)

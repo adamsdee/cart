@@ -22,10 +22,12 @@ const state = {
   orderBucket: "needs_printing",
   deliveryBucket: "ready",
   financeBucket: "finance_all",
-  orderLimit: 25,
-  deliveryLimit: 25,
-  financeLimit: 25,
-  diagnosticsLimit: 25,
+  orderFulfillmentFilter: "all",
+  deliveryFulfillmentFilter: "all",
+  orderLimit: 50,
+  deliveryLimit: 50,
+  financeLimit: 50,
+  diagnosticsLimit: 50,
   orderOffset: 0,
   deliveryOffset: 0,
   financeOffset: 0,
@@ -36,7 +38,7 @@ const state = {
     statusCode: "",
     mismatchOnly: false,
   },
-  settingsLimit: 8,
+  settingsLimit: 50,
   settingsSectionSearch: {
     providers: "",
     coverage: "",
@@ -82,8 +84,20 @@ const state = {
   settingsSameDayPoliciesMeta: null,
   settingsIntegrations: null,
   settingsIntegrationsMeta: null,
+  settingsUsers: null,
   settingsUsersMeta: null,
   settingsLastCreatedUser: null,
+  settingsUserModalOpen: false,
+  settingsUserForm: {
+    first_name: "",
+    last_name: "",
+    email: "",
+    role_codes: [],
+    send_welcome_email: true,
+    is_active: true,
+  },
+  settingsUserDraftToken: "",
+  settingsUserGeneratedPassword: "",
   diagnosticsQuoteAudits: null,
   activeProviderCode: null,
   activeProviderDetail: null,
@@ -289,6 +303,53 @@ const escapeHtml = (value) =>
     .replaceAll("'", "&#39;");
 
 const titleCase = (value) => String(value || "").replaceAll("_", " ").replace(/\b\w/g, (char) => char.toUpperCase());
+const fulfillmentMethodGroup = (value) => {
+  const normalized = String(value || "").trim().toLowerCase();
+  if (normalized === "locker_pickup") return "locker";
+  if (normalized === "store_pickup" || normalized === "provider_pickup") return "pickup";
+  return "delivery";
+};
+const fulfillmentGroupLabel = (value) => {
+  const normalized = String(value || "").trim().toLowerCase();
+  if (normalized === "locker") return "Locker";
+  if (normalized === "pickup") return "Pickup";
+  return "Delivery";
+};
+const serviceLevelLabel = (value) => {
+  const normalized = String(value || "").trim().toLowerCase();
+  if (normalized === "same_day") return "Same-day";
+  if (normalized === "standard") return "Standard";
+  if (normalized === "extended") return "Extended";
+  if (normalized === "pickup") return "Pickup";
+  if (normalized === "locker") return "Locker";
+  return normalized ? titleCase(normalized) : "";
+};
+const fulfillmentLabel = (row) => row?.fulfillment_label || fulfillmentGroupLabel(row?.fulfillment_group_code || fulfillmentMethodGroup(row?.fulfillment_method_code));
+const fulfillmentOptionLabel = (row) =>
+  row?.fulfillment_option_label ||
+  row?.pickup_location_label ||
+  serviceLevelLabel(row?.service_level_code) ||
+  "";
+const fulfillmentDestinationLabel = (detail) =>
+  detail?.destination_label ||
+  [detail?.delivery_area_label || detail?.delivery_area_code, detail?.state_code].filter(Boolean).join(" · ") ||
+  detail?.pickup_location_label ||
+  detail?.route_name ||
+  detail?.route_code ||
+  "";
+const activeFulfillmentFilter = (mode) => (mode === "deliveries" ? state.deliveryFulfillmentFilter : state.orderFulfillmentFilter);
+const buildQueueQuery = ({ path, bucket, search, limit, offset, fulfillment }) => {
+  const params = new URLSearchParams({
+    bucket,
+    search,
+    limit: String(limit),
+    offset: String(offset),
+  });
+  if (fulfillment && fulfillment !== "all") {
+    params.set("fulfillment", fulfillment);
+  }
+  return `${path}?${params.toString()}`;
+};
 const selectedAttr = (value, expected) => (String(value || "") === String(expected) ? "selected" : "");
 const workflowStatusOrder = ["needs_printing", "ready_to_pack", "picked", "ready"];
 const workflowStatusDescriptions = {
@@ -480,7 +541,7 @@ const currentSettingsList = () =>
       fallbackRules: state.settingsFallbackRules,
       sameDayPolicies: state.settingsSameDayPolicies,
       integrations: state.settingsIntegrations,
-      users: { items: [] },
+      users: state.settingsUsers,
     }[state.settingsSection] || { items: [] }
   ).items || [];
 const currentSettingsMeta = () =>
@@ -515,6 +576,19 @@ const resetProviderContractUpload = () => {
 };
 
 resetProviderContractUpload();
+
+const resetSettingsUserForm = () => {
+  state.settingsUserForm = {
+    first_name: "",
+    last_name: "",
+    email: "",
+    role_codes: [],
+    send_welcome_email: true,
+    is_active: true,
+  };
+  state.settingsUserDraftToken = "";
+  state.settingsUserGeneratedPassword = "";
+};
 
 const safeRun = async (task, options = {}) => {
   const { showBusy = true } = options;
@@ -582,16 +656,41 @@ const loadCurrentPageData = async () => {
 
   if (state.page === "deliveries") {
     state.deliveryQueue = await api(
-      `/deliveries?bucket=${state.deliveryBucket}&search=${encodeURIComponent(state.search)}&limit=${state.deliveryLimit}&offset=${state.deliveryOffset}`,
+      buildQueueQuery({
+        path: "/deliveries",
+        bucket: state.deliveryBucket,
+        search: state.search,
+        limit: state.deliveryLimit,
+        offset: state.deliveryOffset,
+        fulfillment: state.deliveryFulfillmentFilter,
+      }),
     );
     return;
   }
 
   if (state.page === "orders") {
-    state.orderQueue = await api(`/orders?bucket=${state.orderBucket}&search=${encodeURIComponent(state.search)}&limit=${state.orderLimit}&offset=${state.orderOffset}`);
+    state.orderQueue = await api(
+      buildQueueQuery({
+        path: "/orders",
+        bucket: state.orderBucket,
+        search: state.search,
+        limit: state.orderLimit,
+        offset: state.orderOffset,
+        fulfillment: state.orderFulfillmentFilter,
+      }),
+    );
     if (!(state.orderQueue?.buckets || []).some((bucket) => bucket.key === state.orderBucket) && state.orderQueue?.buckets?.length) {
       state.orderBucket = state.orderQueue.buckets[0].key;
-      state.orderQueue = await api(`/orders?bucket=${state.orderBucket}&search=${encodeURIComponent(state.search)}&limit=${state.orderLimit}&offset=${state.orderOffset}`);
+      state.orderQueue = await api(
+        buildQueueQuery({
+          path: "/orders",
+          bucket: state.orderBucket,
+          search: state.search,
+          limit: state.orderLimit,
+          offset: state.orderOffset,
+          fulfillment: state.orderFulfillmentFilter,
+        }),
+      );
     }
     return;
   }
@@ -621,7 +720,7 @@ const loadCurrentPageData = async () => {
   }
 
   if (state.page === "settings") {
-    const [providers, providerMeta, coverage, coverageMeta, deliveryRules, deliveryRulesMeta, fallbackRules, fallbackRulesMeta, sameDayPolicies, sameDayPoliciesMeta, integrations, integrationsMeta, usersMeta] = await Promise.all([
+    const [providers, providerMeta, coverage, coverageMeta, deliveryRules, deliveryRulesMeta, fallbackRules, fallbackRulesMeta, sameDayPolicies, sameDayPoliciesMeta, integrations, integrationsMeta, users, usersMeta] = await Promise.all([
       api("/settings/providers"),
       api("/settings/providers/meta"),
       api("/settings/coverage"),
@@ -634,6 +733,7 @@ const loadCurrentPageData = async () => {
       api("/settings/same-day-policies/meta"),
       api("/settings/integrations"),
       api("/settings/integrations/meta"),
+      api("/settings/users"),
       api("/settings/users/meta"),
     ]);
     state.settingsProviders = providers;
@@ -648,6 +748,7 @@ const loadCurrentPageData = async () => {
     state.settingsSameDayPoliciesMeta = sameDayPoliciesMeta;
     state.settingsIntegrations = integrations;
     state.settingsIntegrationsMeta = integrationsMeta;
+    state.settingsUsers = users;
     state.settingsUsersMeta = usersMeta;
     if (state.settingsSection === "providers" && state.activeProviderCode && state.activeProviderCode !== "__new__") {
       state.activeProviderDetail = await api(`/settings/providers/${state.activeProviderCode}`);
@@ -936,13 +1037,42 @@ const integrationFormPayload = (form) => ({
   notes: form.querySelector('[name="notes"]')?.value || "",
 });
 
-const userFormPayload = (form) => ({
-  email: form.querySelector('[name="email"]')?.value || "",
-  name: form.querySelector('[name="name"]')?.value || "",
-  password: form.querySelector('[name="password"]')?.value || "",
-  role_codes: Array.from(form.querySelectorAll('[name="role_codes"]:checked')).map((input) => input.value),
-  is_active: Boolean(form.querySelector('[name="is_active"]')?.checked),
+const userFormPayload = () => ({
+  first_name: state.settingsUserForm.first_name,
+  last_name: state.settingsUserForm.last_name,
+  email: state.settingsUserForm.email,
+  role_codes: state.settingsUserForm.role_codes,
+  send_welcome_email: state.settingsUserForm.send_welcome_email,
+  is_active: state.settingsUserForm.is_active,
+  password_draft_token: state.settingsUserDraftToken,
 });
+
+const invalidateUserPasswordDraft = () => {
+  state.settingsUserDraftToken = "";
+  state.settingsUserGeneratedPassword = "";
+};
+
+const userRoleLabel = (roleCode) =>
+  state.settingsUsersMeta?.role_options?.find((option) => option.value === roleCode)?.label || titleCase(roleCode || "");
+
+const userInitials = (row) => {
+  const parts = [row.first_name, row.last_name].filter(Boolean);
+  if (!parts.length) return (row.full_name || row.name || row.email || "U").slice(0, 2).toUpperCase();
+  return parts.map((part) => part.slice(0, 1).toUpperCase()).join("").slice(0, 2);
+};
+
+const userRelativeTime = (value) => {
+  if (!value) return "Never";
+  const when = new Date(value);
+  if (Number.isNaN(when.getTime())) return "Never";
+  const diffMs = Date.now() - when.getTime();
+  const diffHours = Math.round(diffMs / (1000 * 60 * 60));
+  if (diffHours < 1) return "Just now";
+  if (diffHours < 24) return `${diffHours} hour${diffHours === 1 ? "" : "s"} ago`;
+  const diffDays = Math.round(diffHours / 24);
+  if (diffDays < 30) return `${diffDays} day${diffDays === 1 ? "" : "s"} ago`;
+  return when.toLocaleDateString("en-NG", { day: "2-digit", month: "short", year: "numeric" });
+};
 
 const financePaymentFormPayload = (form) => {
   const settlementStatus = form.querySelector('[name="settlement_status"]')?.value || "";
@@ -1032,16 +1162,43 @@ const saveSettingsRecord = async (form) => {
   });
 };
 
-const saveSettingsUser = async (form) => {
+const generateSettingsUserPassword = async () => {
   await safeRun(async () => {
+    if (
+      !state.settingsUserForm.first_name.trim() ||
+      !state.settingsUserForm.last_name.trim() ||
+      !state.settingsUserForm.email.trim() ||
+      !state.settingsUserForm.role_codes.length
+    ) {
+      throw new Error("Complete first name, last name, email, and at least one role before generating a password.");
+    }
+    const detail = await api("/settings/users/password-draft", {
+      method: "POST",
+      body: JSON.stringify({
+        first_name: state.settingsUserForm.first_name,
+        last_name: state.settingsUserForm.last_name,
+        email: state.settingsUserForm.email,
+        role_codes: state.settingsUserForm.role_codes,
+      }),
+    });
+    state.settingsUserDraftToken = detail.draft_token;
+    state.settingsUserGeneratedPassword = detail.temporary_password;
+  });
+};
+
+const saveSettingsUser = async () => {
+  await safeRun(async () => {
+    if (!state.settingsUserDraftToken) {
+      throw new Error("Generate a password before creating the user.");
+    }
     const detail = await api("/settings/users", {
       method: "POST",
-      body: JSON.stringify(userFormPayload(form)),
+      body: JSON.stringify(userFormPayload()),
     });
     state.settingsLastCreatedUser = detail;
-    form.reset();
-    const activeCheckbox = form.querySelector('[name="is_active"]');
-    if (activeCheckbox) activeCheckbox.checked = true;
+    state.settingsUsers = await api("/settings/users");
+    state.settingsUserModalOpen = false;
+    resetSettingsUserForm();
   });
 };
 
@@ -1392,7 +1549,7 @@ const renderTopHero = ({ chips = [], title, copy, actions = "", titleClass = "" 
         ${chips.map((chip) => `<span class="dub-feature-pill ${chip.tone || ""}">${chip.label}</span>`).join("")}
       </div>
       <h2 class="dub-display ${titleClass}">${title}</h2>
-      <p class="dub-lead">${copy}</p>
+      ${copy ? `<p class="dub-lead">${copy}</p>` : ""}
     </div>
     <div class="dub-actions">${actions}</div>
   </header>
@@ -1607,6 +1764,26 @@ const renderSearch = (placeholder) => `
   </div>
 `;
 
+const renderFulfillmentFilters = (queue, mode) => {
+  const filters = queue?.fulfillment_filters || [];
+  if (!filters.length) return "";
+  const active = activeFulfillmentFilter(mode);
+  const attr = mode === "deliveries" ? "data-delivery-fulfillment" : "data-order-fulfillment";
+  return `
+    <div class="fulfillment-filter-row">
+      ${filters
+        .map(
+          (filter) => `
+            <button class="fulfillment-filter-pill ${active === filter.key ? "active" : ""}" ${attr}="${filter.key}">
+              ${filter.label}
+            </button>
+          `,
+        )
+        .join("")}
+    </div>
+  `;
+};
+
 const renderPagination = (queue, mode) => {
   const total = queue?.total ?? 0;
   const limit = queue?.limit ?? (mode === "orders" ? state.orderLimit : mode === "reports" ? state.financeLimit : state.deliveryLimit);
@@ -1645,10 +1822,10 @@ const renderOrders = () => {
       ],
       title: "Order work, grouped into clear queues.",
       titleClass: "dub-display-wide",
-      copy: "Operators should never work from one giant order dump. These lanes keep only active work visible and move resolved orders out of the way.",
       actions: heroActions.join(""),
     })}
     ${renderSearch("Search order, customer, channel, or route")}
+    ${renderFulfillmentFilters(queue, "orders")}
     <section class="queue-layout">
       ${renderQueueRail(queue, state.orderBucket, "data-order-bucket")}
       ${renderTable(queue, "orders")}
@@ -1823,6 +2000,7 @@ const renderDeliveries = () => {
       copy: "Track dispatch-ready work, assign providers, and record delivery movement without mixing it into packing or QC work.",
     })}
     ${renderSearch("Search delivery, customer, route, or channel")}
+    ${renderFulfillmentFilters(queue, "deliveries")}
     <section class="queue-layout">
       ${renderQueueRail(queue, state.deliveryBucket, "data-delivery-bucket")}
       ${renderTable(queue, "deliveries")}
@@ -1859,7 +2037,7 @@ const renderSettingsSectionRail = () => {
     { key: "fallbackRules", label: "Fallback rules", count: state.settingsFallbackRules?.items?.length ?? 0 },
     { key: "sameDayPolicies", label: "Same-day policy", count: state.settingsSameDayPolicies?.items?.length ?? 0 },
     { key: "integrations", label: "Integrations", count: state.settingsIntegrations?.items?.length ?? 0 },
-    { key: "users", label: "Users", count: state.settingsUsersMeta?.role_options?.length ?? 0 },
+    { key: "users", label: "Users", count: state.settingsUsers?.total ?? state.settingsUsers?.items?.length ?? 0 },
   ];
 
   return `
@@ -2313,48 +2491,192 @@ const renderIntegrationsDirectory = () => {
 const renderSettingsUsersDirectory = () => {
   const meta = state.settingsUsersMeta || {};
   const roleOptions = meta.role_options || [];
-  const lastCreated = state.settingsLastCreatedUser;
+  const rows = getSettingsRows(state.settingsUsers?.items || [], (row) =>
+    [row.full_name, row.email, ...(row.role_codes || [])].join(" "),
+  );
+  const emailFailure = state.settingsLastCreatedUser?.welcome_email?.status === "failed";
+  const renderedRows = rows.items
+    .map((row) => {
+      const roleLabel = (row.role_codes || []).map(userRoleLabel).join(" · ");
+      const statusClass =
+        row.status === "active" ? "ct-users-pill-active" : row.status === "invited" ? "ct-users-pill-invited" : "ct-users-pill-inactive";
+      const statusLabel = row.status === "invited" ? "Invited" : titleCase(row.status);
+      return `
+        <tr>
+          <td>
+            <div class="ct-users-name-cell">
+              <div class="ct-users-avatar">${escapeHtml(userInitials(row))}</div>
+              <div class="ct-users-meta">
+                <div class="ct-users-full">${escapeHtml(row.full_name || row.email)}</div>
+              </div>
+            </div>
+          </td>
+          <td class="ct-users-email-cell">${escapeHtml(row.email || "")}</td>
+          <td>${escapeHtml(roleLabel || "No role")}</td>
+          <td><span class="ct-users-pill ${statusClass}">${statusLabel}</span></td>
+          <td>${escapeHtml(userRelativeTime(row.last_login_at))}</td>
+          <td class="ct-users-actions-cell">
+            ${
+              row.is_protected_admin
+                ? `<div class="ct-users-protected-note">At least one active admin must remain</div>`
+                : `
+                  <details class="ct-users-actions-menu">
+                    <summary class="ct-users-menu-trigger" aria-label="Open row actions">:</summary>
+                    <div class="ct-users-menu-panel">
+                      <button class="ct-users-menu-item" type="button" disabled>View</button>
+                      <button class="ct-users-menu-item" type="button" disabled>${row.status === "inactive" ? "Reactivate" : "Resend invite"}</button>
+                    </div>
+                  </details>
+                `
+            }
+          </td>
+        </tr>
+      `;
+    })
+    .join("");
+
   return `
-    <section class="settings-directory">
-      <section class="dub-card compact-form-card">
-        <div class="dub-card-head">
-          <div>
-            <p class="dub-card-label">Users</p>
-            <h3 class="dub-heading-sm">Create internal Cart Titan users</h3>
-          </div>
-          <div class="settings-pills">
-            <span class="dub-feature-pill">${roleOptions.length} role types</span>
-            <span class="dub-feature-pill">Admin only</span>
-          </div>
+    <section class="settings-directory ct-users-shell">
+      ${
+        emailFailure
+          ? `<div class="surface-banner surface-banner-error">User created, but the welcome email could not be sent. Copy the password from the last-created card and resend manually later.</div>`
+          : ""
+      }
+      <div class="ct-users-page-head">
+        <div>
+          <div class="ct-users-breadcrumb">Settings</div>
+          <h2 class="ct-users-title">Users</h2>
+          <p class="ct-users-subtitle">Create and manage internal Cart Titan access.</p>
         </div>
-        <p class="muted-copy">This section is visible only inside the admin settings workspace. New users inherit access strictly from the roles you assign here.</p>
-        <form class="settings-form" data-settings-user-form>
-          <div class="settings-form-grid">
-            <label>Email<input name="email" type="email" placeholder="felix@buybetter.ng" required /></label>
-            <label>Name<input name="name" placeholder="Felix Aondohemba" required /></label>
-            <label>Password<input name="password" type="password" placeholder="Temporary password" required /></label>
-            <label class="settings-check-option"><input type="checkbox" name="is_active" checked /><span>User is active immediately</span></label>
-            <label class="settings-form-span">Roles${renderCheckboxGroup("role_codes", roleOptions, ["head_ops"], "Choose exactly the operational roles this user should inherit.")}</label>
-          </div>
-          <div class="settings-directory-actions" style="margin-top:16px;">
-            <button class="dub-button dub-button-primary" type="submit">Create user</button>
-          </div>
-        </form>
-      </section>
-      <section class="dub-card compact-form-card">
-        <div class="dub-card-head">
-          <div>
-            <p class="dub-card-label">Last created user</p>
-            <h3 class="dub-heading-sm">${lastCreated?.name || "No user created in this session yet"}</h3>
-          </div>
-        </div>
-        <div class="settings-provider-grid">
-          <div class="settings-provider-field"><span class="settings-provider-label">Email</span>${renderProviderFieldValue(lastCreated?.email, "Create a user to see the result here.")}</div>
-          <div class="settings-provider-field"><span class="settings-provider-label">Roles</span>${renderProviderFieldValue(lastCreated?.role_codes?.map(titleCase).join(" · "), "No roles yet.")}</div>
-          <div class="settings-provider-field"><span class="settings-provider-label">Status</span>${renderProviderFieldValue(lastCreated ? (lastCreated.is_active ? "Active" : "Inactive") : "", "No record yet.")}</div>
-          <div class="settings-provider-field"><span class="settings-provider-label">Created by</span>${renderProviderFieldValue(lastCreated?.created_by, "No creator yet.")}</div>
-        </div>
-      </section>
+        <button class="ct-users-primary-btn" type="button" data-users-open-modal>Create user</button>
+      </div>
+      ${
+        rows.items.length
+          ? `
+            <div class="ct-users-toolbar">
+              <div class="ct-users-search">
+                <input type="text" data-settings-search-input placeholder="Search by name or email" value="${escapeHtml(currentSettingsSearch())}" />
+              </div>
+              <button class="dub-button dub-button-outline" data-settings-search-submit>Search</button>
+            </div>
+            <section class="ct-users-card">
+              <div class="ct-users-table-wrap">
+                <table class="ct-users-table">
+                  <thead>
+                    <tr>
+                      <th class="ct-users-name-head">Full name</th>
+                      <th class="ct-users-email-head">Email</th>
+                      <th>Role</th>
+                      <th>Status</th>
+                      <th>Last login</th>
+                      <th class="ct-users-actions-head">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${renderedRows}
+                  </tbody>
+                </table>
+              </div>
+              <div class="settings-table-footer">${renderSettingsPagination(rows, "data-settings-page-dir")}</div>
+            </section>
+          `
+          : `
+            <section class="ct-users-empty-card">
+              <div class="ct-users-empty-icon">U</div>
+              <h3>No users yet</h3>
+              <p>${currentSettingsSearch() ? "No users match the current search." : "Create your first Cart Titan user to give someone access to operations."}</p>
+              <button class="ct-users-primary-btn" type="button" data-users-open-modal>Create user</button>
+              <p class="ct-users-empty-note">Only admins can create and manage internal users.</p>
+            </section>
+          `
+      }
+      ${
+        state.settingsLastCreatedUser
+          ? `
+            <section class="dub-card compact-form-card">
+              <div class="dub-card-head">
+                <div>
+                  <p class="dub-card-label">Last created user</p>
+                  <h3 class="dub-heading-sm">${escapeHtml(state.settingsLastCreatedUser.full_name || state.settingsLastCreatedUser.name || "Recently created user")}</h3>
+                </div>
+              </div>
+              <div class="settings-provider-grid">
+                <div class="settings-provider-field"><span class="settings-provider-label">Email</span>${renderProviderFieldValue(state.settingsLastCreatedUser.email, "No record yet.")}</div>
+                <div class="settings-provider-field"><span class="settings-provider-label">Roles</span>${renderProviderFieldValue((state.settingsLastCreatedUser.role_codes || []).map(userRoleLabel).join(" · "), "No roles yet.")}</div>
+                <div class="settings-provider-field"><span class="settings-provider-label">Status</span>${renderProviderFieldValue(titleCase(state.settingsLastCreatedUser.status || ""), "No record yet.")}</div>
+                <div class="settings-provider-field"><span class="settings-provider-label">Temporary password</span>${renderProviderFieldValue(state.settingsLastCreatedUser.temporary_password, "No password available.")}</div>
+              </div>
+            </section>
+          `
+          : ""
+      }
+      ${
+        state.settingsUserModalOpen
+          ? `
+            <div class="ct-users-modal-overlay">
+              <div class="ct-users-modal">
+                <div class="ct-users-modal-head">
+                  <h3>Create internal user</h3>
+                  <p>Create a Cart Titan login for an internal operator. A temporary password will be generated and emailed to them.</p>
+                </div>
+                <form data-settings-user-form>
+                  <div class="ct-users-field-row">
+                    <label class="ct-users-field">First name
+                      <input name="first_name" value="${escapeHtml(state.settingsUserForm.first_name)}" placeholder="Felix" />
+                    </label>
+                    <label class="ct-users-field">Last name
+                      <input name="last_name" value="${escapeHtml(state.settingsUserForm.last_name)}" placeholder="Aondohemba" />
+                    </label>
+                  </div>
+                  <label class="ct-users-field">Email
+                    <input name="email" type="email" value="${escapeHtml(state.settingsUserForm.email)}" placeholder="felix@buybetter.ng" />
+                  </label>
+                  <div class="ct-users-field">
+                    <span class="ct-users-field-label">Roles</span>
+                    <div class="ct-users-role-grid">
+                      ${roleOptions
+                        .map(
+                          (option) => `
+                            <label class="ct-users-role-option">
+                              <input type="checkbox" name="role_codes" value="${option.value}" ${(state.settingsUserForm.role_codes || []).includes(option.value) ? "checked" : ""} />
+                              <span>${escapeHtml(option.label)}</span>
+                            </label>
+                          `,
+                        )
+                        .join("")}
+                    </div>
+                  </div>
+                  <label class="ct-users-toggle-row">
+                    <span>Send welcome email</span>
+                    <input type="checkbox" name="send_welcome_email" ${state.settingsUserForm.send_welcome_email ? "checked" : ""} />
+                  </label>
+                  <label class="ct-users-toggle-row">
+                    <span>User can sign in immediately</span>
+                    <input type="checkbox" name="is_active" ${state.settingsUserForm.is_active ? "checked" : ""} />
+                  </label>
+                  ${
+                    state.settingsUserGeneratedPassword
+                      ? `
+                        <div class="ct-users-password-box">
+                          <div class="ct-users-password-row">
+                            <code>${escapeHtml(state.settingsUserGeneratedPassword)}</code>
+                          </div>
+                          <p>This password is shown once. Copy it now if you need to share it manually.</p>
+                        </div>
+                      `
+                      : ""
+                  }
+                  <div class="ct-users-modal-actions">
+                    <button class="dub-button dub-button-outline" type="button" data-users-close-modal>Cancel</button>
+                    <button class="dub-button dub-button-outline" type="button" data-users-generate-password>Generate password</button>
+                    <button class="dub-button dub-button-primary" type="submit" ${state.settingsUserDraftToken ? "" : "disabled"}>Create user and send invite</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          `
+          : ""
+      }
     </section>
   `;
 };
@@ -3128,9 +3450,9 @@ const renderTable = (queue, mode) => {
             <th>Order</th>
             <th>Customer</th>
             <th>Status</th>
+            <th>Fulfillment</th>
             <th>Payment</th>
             <th>Total</th>
-            <th>Proof</th>
             <th></th>
           </tr>
         </thead>
@@ -3143,13 +3465,29 @@ const renderTable = (queue, mode) => {
                   <td><strong>${row.external_order_ref}</strong><span>${row.item_count} item(s)</span></td>
                   <td><strong>${row.customer_name}</strong></td>
                   <td>
-                    <span class="status-chip">${titleCase(row.current_status)}</span>
-                    ${row.is_overdue ? `<span class="status-chip status-chip-overdue">${row.overdue_label || "Overdue"}</span>` : ""}
-                    ${row.blocked_reason ? `<small>${row.blocked_reason}</small>` : ""}
+                    <div class="table-cell-stack">
+                      <span class="status-chip">${titleCase(row.current_status)}</span>
+                      ${row.is_overdue ? `<span class="status-chip status-chip-overdue">${row.overdue_label || "Overdue"}</span>` : ""}
+                    </div>
+                    ${row.blocked_reason ? `<small class="table-cell-copy">${row.blocked_reason}</small>` : ""}
                   </td>
-                  <td>${titleCase(row.payment_state)}</td>
+                  <td>
+                    <div class="table-cell-stack">
+                      <span class="status-chip fulfillment-chip fulfillment-chip-${row.fulfillment_group_code || fulfillmentMethodGroup(row.fulfillment_method_code)}">${escapeHtml(fulfillmentLabel(row))}</span>
+                      ${fulfillmentOptionLabel(row) ? `<small class="table-cell-copy">${escapeHtml(fulfillmentOptionLabel(row))}</small>` : ""}
+                    </div>
+                  </td>
+                  <td>
+                    <div class="table-cell-stack">
+                      <span>${titleCase(row.payment_state)}</span>
+                      ${
+                        row.verification_status || row.settlement_status
+                          ? `<small class="table-cell-copy">${[row.verification_status ? titleCase(row.verification_status) : "", row.settlement_status ? titleCase(row.settlement_status) : ""].filter(Boolean).join(" · ")}</small>`
+                          : ""
+                      }
+                    </div>
+                  </td>
                   <td>${money(row.order_total_amount)}</td>
-                  <td>${row.proof_status}</td>
                   <td><button class="dub-button dub-button-outline compact-btn" data-open-order="${row.id}">Open</button></td>
                 </tr>
               `,
@@ -3157,6 +3495,44 @@ const renderTable = (queue, mode) => {
             .join("")}
         </tbody>
       </table>
+      </div>
+    </section>
+  `;
+};
+
+const renderFulfillmentDrawerCard = (detail) => {
+  const label = fulfillmentLabel(detail);
+  const option = fulfillmentOptionLabel(detail);
+  const destination = fulfillmentDestinationLabel(detail);
+  return `
+    <section class="order-detail-card">
+      <div class="order-detail-card-head">
+        <div class="order-detail-title-row">
+          <span class="order-detail-icon order-detail-icon-green">◎</span>
+          <h3>Fulfillment choice</h3>
+        </div>
+      </div>
+      <div class="order-detail-inline-panel order-detail-inline-panel-stack">
+        <div class="order-detail-copy-stack">
+          <strong>${escapeHtml(label)}</strong>
+          <span>${escapeHtml(option || "No option captured yet.")}</span>
+        </div>
+        <div class="order-detail-chip-row">
+          <span class="status-chip fulfillment-chip fulfillment-chip-${detail.fulfillment_group_code || fulfillmentMethodGroup(detail.fulfillment_method_code)}">${escapeHtml(label)}</span>
+          ${option && option !== label ? `<span class="status-chip">${escapeHtml(option)}</span>` : ""}
+        </div>
+      </div>
+      <div class="detail-meta-grid">
+        ${
+          detail.delivery_area_label || detail.delivery_area_code
+            ? `<div class="detail-system-copy"><strong>Delivery area</strong><span>${escapeHtml(detail.delivery_area_label || detail.delivery_area_code)}</span></div>`
+            : ""
+        }
+        ${
+          destination
+            ? `<div class="detail-system-copy"><strong>${fulfillmentMethodGroup(detail.fulfillment_method_code) === "delivery" ? "Destination" : "Pickup point"}</strong><span>${escapeHtml(destination)}</span></div>`
+            : ""
+        }
       </div>
     </section>
   `;
@@ -4012,6 +4388,7 @@ const renderDetailDrawer = () => {
           <span>${workflowStatusDescriptions[detail.current_status] || "Operational status currently active on this order."}</span>
         </div>
       </section>
+      ${renderFulfillmentDrawerCard(detail)}
       ${renderDeliveryWorkspace(detail)}
       ${renderSlipWorkspace(detail)}
       <section class="order-detail-card">
@@ -4138,7 +4515,7 @@ const bindEvents = () => {
     const settingsUserForm = event.target instanceof HTMLFormElement ? event.target.closest("[data-settings-user-form]") : null;
     if (settingsUserForm instanceof HTMLFormElement) {
       event.preventDefault();
-      await saveSettingsUser(settingsUserForm);
+      await saveSettingsUser();
       return;
     }
 
@@ -4200,6 +4577,48 @@ const bindEvents = () => {
 
   });
 
+  app.addEventListener("input", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (!target.closest("[data-settings-user-form]")) return;
+
+    if (target.name === "first_name" || target.name === "last_name" || target.name === "email") {
+      state.settingsUserForm = {
+        ...state.settingsUserForm,
+        [target.name]: target.value,
+      };
+      invalidateUserPasswordDraft();
+      return;
+    }
+  });
+
+  app.addEventListener("change", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (!target.closest("[data-settings-user-form]")) return;
+
+    if (target.name === "role_codes") {
+      const next = new Set(state.settingsUserForm.role_codes || []);
+      if (target.checked) next.add(target.value);
+      else next.delete(target.value);
+      state.settingsUserForm = {
+        ...state.settingsUserForm,
+        role_codes: [...next],
+      };
+      invalidateUserPasswordDraft();
+      render();
+      return;
+    }
+
+    if (target.name === "send_welcome_email" || target.name === "is_active") {
+      state.settingsUserForm = {
+        ...state.settingsUserForm,
+        [target.name]: target.checked,
+      };
+      render();
+    }
+  });
+
   app.addEventListener("click", async (event) => {
     const target = event.target.closest("button");
     if (!target) return;
@@ -4258,6 +4677,25 @@ const bindEvents = () => {
       clearSettingsDrawer();
       resetSettingsPager();
       render();
+      return;
+    }
+
+    if (target.matches("[data-users-open-modal]")) {
+      state.settingsUserModalOpen = true;
+      resetSettingsUserForm();
+      render();
+      return;
+    }
+
+    if (target.matches("[data-users-close-modal]")) {
+      state.settingsUserModalOpen = false;
+      resetSettingsUserForm();
+      render();
+      return;
+    }
+
+    if (target.matches("[data-users-generate-password]")) {
+      await generateSettingsUserPassword();
       return;
     }
 
@@ -4433,8 +4871,23 @@ const bindEvents = () => {
       return;
     }
 
+    if (target.matches("[data-order-fulfillment]")) {
+      state.orderFulfillmentFilter = target.dataset.orderFulfillment;
+      state.selectedOrderIds.clear();
+      resetOrderPager();
+      await loadQueue();
+      return;
+    }
+
     if (target.matches("[data-delivery-bucket]")) {
       state.deliveryBucket = target.dataset.deliveryBucket;
+      resetDeliveryPager();
+      await loadQueue();
+      return;
+    }
+
+    if (target.matches("[data-delivery-fulfillment]")) {
+      state.deliveryFulfillmentFilter = target.dataset.deliveryFulfillment;
       resetDeliveryPager();
       await loadQueue();
       return;

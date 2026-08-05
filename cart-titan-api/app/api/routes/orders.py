@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import get_auth_context, get_db, require_permission
 from app.config import get_settings
 from app.schemas.operations import (
+    CustomerCommsResponse,
     OrderDetailResponse,
     OrderQueueResponse,
     PackingSlipPdfRequest,
@@ -25,6 +26,7 @@ from app.schemas.operations import (
 from app.services.operations import (
     add_finance_note,
     create_print_batch_for_orders,
+    get_customer_comms,
     get_order_detail,
     get_timeline,
     list_orders_queue,
@@ -33,6 +35,7 @@ from app.services.operations import (
     open_resolution_case,
     override_order_status,
     record_payment_snapshot,
+    retry_customer_comm,
     return_for_rework,
     send_to_finance_review,
 )
@@ -47,13 +50,30 @@ logger = logging.getLogger(__name__)
 def list_orders(
     bucket: str = Query(default="needs_printing"),
     search: str | None = Query(default=None),
+    fulfillment: str | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=250),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("queue.read")),
 ) -> OrderQueueResponse:
-    buckets, items, total = list_orders_queue(db, auth=auth, bucket=bucket, search=search, limit=limit, offset=offset)
-    return OrderQueueResponse(buckets=buckets, active_bucket=bucket, items=items, total=total, limit=limit, offset=offset)
+    buckets, items, total, fulfillment_filters = list_orders_queue(
+        db,
+        auth=auth,
+        bucket=bucket,
+        search=search,
+        fulfillment=fulfillment,
+        limit=limit,
+        offset=offset,
+    )
+    return OrderQueueResponse(
+        buckets=buckets,
+        active_bucket=bucket,
+        fulfillment_filters=fulfillment_filters,
+        items=items,
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.post("/packing-slips/pdf")
@@ -130,6 +150,26 @@ def order_timeline(
     _: AuthContext = Depends(require_permission("order.read")),
 ) -> list[TimelineEntry]:
     return get_timeline(db, order_operation_id)
+
+
+@router.get("/{order_operation_id}/customer-comms", response_model=CustomerCommsResponse)
+def order_customer_comms(
+    order_operation_id: UUID,
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("order.read")),
+) -> CustomerCommsResponse:
+    return get_customer_comms(db, order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/customer-comms/{notification_id}/retry", response_model=WorkflowMutationResponse)
+def order_retry_customer_comm(
+    order_operation_id: UUID,
+    notification_id: UUID,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(get_auth_context),
+) -> WorkflowMutationResponse:
+    retry_customer_comm(db, auth=auth, order_operation_id=order_operation_id, notification_id=notification_id)
+    return WorkflowMutationResponse(status="customer_comm_retried", order_operation_id=order_operation_id)
 
 
 @router.post("/print-batches", response_model=WorkflowMutationResponse)
