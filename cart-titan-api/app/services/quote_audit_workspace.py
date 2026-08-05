@@ -31,6 +31,25 @@ def list_quote_audits(
         filters.append(DeliveryQuoteAudit.channel_code == channel_code)
 
     total = db.scalar(select(func.count()).select_from(DeliveryQuoteAudit).where(*filters)) or 0
+    summary_rows = db.execute(
+        select(DeliveryQuoteAudit.normalized_matched_source, func.count())
+        .where(*filters)
+        .group_by(DeliveryQuoteAudit.normalized_matched_source)
+    ).all()
+    summary = {
+        "explicit_area": 0,
+        "state_fallback": 0,
+        "zone_fallback": 0,
+        "unavailable": 0,
+        "other": 0,
+    }
+    for matched_source, count in summary_rows:
+        if matched_source in summary:
+            summary[matched_source] = int(count)
+        elif matched_source is None:
+            summary["unavailable"] += int(count)
+        else:
+            summary["other"] += int(count)
     rows = db.scalars(
         select(DeliveryQuoteAudit)
         .where(*filters)
@@ -43,6 +62,7 @@ def list_quote_audits(
         "total": total,
         "limit": limit,
         "offset": offset,
+        "summary": summary,
     }
 
 

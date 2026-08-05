@@ -145,7 +145,7 @@ def test_provider_draft_generates_code_when_ui_does_not_supply_one() -> None:
             json={
                 "provider_name": "Fresh Fleet",
                 "provider_mode": "manual_update",
-                "service_codes": ["lagos_standard"],
+                "service_codes": ["standard"],
                 "coverage_codes": ["lagos_mainland"],
                 "fulfillment_method_codes": ["provider_delivery"],
             },

@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.config import RuntimeSettings
 from app.db.session import build_engine, build_session_factory
-from app.models.auth import AuthRole, AuthUser, Base
+from app.models.auth import AuthPermission, AuthRole, AuthUser, Base
 from app.services.auth_bootstrap import bootstrap_auth, permission_check
 from app.services.passwords import verify_password
 
@@ -143,3 +143,33 @@ def test_bootstrap_hashes_password_for_new_user() -> None:
         user = session.query(AuthUser).filter(AuthUser.email == "headops@buybetter.ng").one()
         assert user.password_hash != "VerySecretPassword1!"
         assert verify_password("VerySecretPassword1!", user.password_hash) is True
+
+
+def test_bootstrap_auth_restores_missing_permission_and_role_mapping() -> None:
+    settings = RuntimeSettings(
+        bootstrap_users_json="""
+        [
+          {
+            "email": "headops@buybetter.ng",
+            "name": "Head Ops",
+            "password": "VerySecretPassword1!",
+            "role_codes": ["head_ops"]
+          }
+        ]
+        """
+    )
+    with _build_session() as session:
+        bootstrap_auth(session, settings=settings)
+        session.commit()
+
+        diagnostics_permission = session.query(AuthPermission).filter(AuthPermission.key == "view_cart_titan_diagnostics").one()
+        head_ops = session.query(AuthRole).filter(AuthRole.code == "head_ops").one()
+        head_ops.permissions = [permission for permission in head_ops.permissions if permission.key != "view_cart_titan_diagnostics"]
+        session.delete(diagnostics_permission)
+        session.commit()
+
+        bootstrap_auth(session, settings=settings)
+        session.commit()
+
+        head_ops = session.query(AuthRole).filter(AuthRole.code == "head_ops").one()
+        assert "view_cart_titan_diagnostics" in sorted(permission.key for permission in head_ops.permissions)

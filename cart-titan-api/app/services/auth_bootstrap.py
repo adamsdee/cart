@@ -17,6 +17,7 @@ class BootstrapUser:
     name: str
     password: str
     role_codes: tuple[str, ...]
+    provider_code: str | None = None
     is_active: bool = True
 
 
@@ -88,6 +89,10 @@ def _sync_role_permissions(db: Session, role: AuthRole, permission_keys: tuple[s
             raise RuntimeError(f"Permission {permission_key} is missing during role bootstrap")
         if permission_key not in current_keys:
             role.permissions.append(wanted[permission_key])
+    wanted_keys = set(permission_keys)
+    stale_permissions = [permission for permission in role.permissions if permission.key not in wanted_keys]
+    for permission in stale_permissions:
+        role.permissions.remove(permission)
 
 
 def _ensure_users(db: Session, raw_payload: list[dict]) -> tuple[list[str], list[str]]:
@@ -99,18 +104,32 @@ def _ensure_users(db: Session, raw_payload: list[dict]) -> tuple[list[str], list
     for item in bootstrap_users:
         user = get_user_by_email(db, item.email)
         if user is None:
+            first_name, last_name = _split_name(item.name)
             user = AuthUser(
                 email=item.email,
+                first_name=first_name,
+                last_name=last_name,
                 name=item.name,
                 password_hash=hash_password(item.password),
+                provider_code=item.provider_code,
                 is_active=item.is_active,
+                created_by="bootstrap",
+                invite_status="invited" if item.is_active else "inactive",
             )
             db.add(user)
             db.flush()
             created_emails.append(item.email)
         else:
+            first_name, last_name = _split_name(item.name)
+            user.first_name = first_name
+            user.last_name = last_name
             user.name = item.name
+            user.provider_code = item.provider_code
             user.is_active = item.is_active
+            if not user.created_by:
+                user.created_by = "bootstrap"
+            if not user.invite_status:
+                user.invite_status = "invited" if item.is_active else "inactive"
             updated_emails.append(item.email)
         current_role_codes = {role.code for role in user.roles}
         for role_code in item.role_codes:
@@ -138,10 +157,22 @@ def _parse_bootstrap_user(raw_item: dict) -> BootstrapUser:
     if not role_codes:
         raise ValueError("bootstrap user must include at least one valid role code")
     is_active = bool(raw_item.get("is_active", True))
+    provider_code_raw = raw_item.get("provider_code")
+    provider_code = str(provider_code_raw).strip() if provider_code_raw is not None else None
     return BootstrapUser(
         email=email,
         name=name,
         password=password,
         role_codes=role_codes,
+        provider_code=provider_code or None,
         is_active=is_active,
     )
+
+
+def _split_name(name: str) -> tuple[str, str | None]:
+    parts = [part for part in str(name).strip().split(" ") if part]
+    if not parts:
+        return "", None
+    if len(parts) == 1:
+        return parts[0], None
+    return parts[0], " ".join(parts[1:])

@@ -7,6 +7,8 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.build_meta import DEFAULT_API_CONTRACT_VERSION
+
 
 class RuntimeSettings(BaseSettings):
     model_config = SettingsConfigDict(
@@ -24,7 +26,7 @@ class RuntimeSettings(BaseSettings):
     auth_cookie_secure: bool = False
     auth_cookie_samesite: str = "lax"
     auth_cookie_domain: str | None = None
-    cors_allowed_origins: str = "http://localhost:3000,http://localhost:5173,https://orders.buybetter.ng,https://orders-staging.buybetter.ng"
+    cors_allowed_origins: str = "http://localhost:3000,http://localhost:5173,https://orders.buybetter.ng,https://orders-staging.buybetter.ng,https://provider.orders.buybetter.ng,https://pickup.orders.buybetter.ng"
     ymir_ingest_secret: str | None = None
     ymir_admin_base_url: str | None = None
     ymir_api_token: str | None = None
@@ -38,6 +40,14 @@ class RuntimeSettings(BaseSettings):
     auth_seed_admin_password: str | None = None
     bootstrap_users_json: str | None = None
     bootstrap_users_file: str | None = None
+    mail_smtp_host: str | None = None
+    mail_smtp_port: int = 587
+    mail_smtp_username: str | None = None
+    mail_smtp_password: str | None = None
+    mail_smtp_use_tls: bool = True
+    mail_from_email: str | None = None
+    mail_from_name: str = "BuyBetter Cart Titan"
+    app_base_url: str = "https://orders.buybetter.ng"
     object_storage_endpoint: str | None = Field(default=None, validation_alias="OBJECT_STORAGE_ENDPOINT")
     object_storage_bucket: str | None = Field(default=None, validation_alias="OBJECT_STORAGE_BUCKET")
     object_storage_prefix: str = Field(default="cart-titan", validation_alias="OBJECT_STORAGE_PREFIX")
@@ -47,6 +57,9 @@ class RuntimeSettings(BaseSettings):
     object_storage_public_base_url: str | None = Field(default=None, validation_alias="OBJECT_STORAGE_PUBLIC_BASE_URL")
     object_storage_use_path_style: bool = Field(default=False, validation_alias="OBJECT_STORAGE_USE_PATH_STYLE")
     delivery_rules_workbook_path: str | None = None
+    build_git_sha: str = "unknown"
+    build_timestamp_utc: str = "unknown"
+    api_contract_version: str = DEFAULT_API_CONTRACT_VERSION
 
     def bootstrap_users_payload(self) -> list[dict]:
         if self.bootstrap_users_json:

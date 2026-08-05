@@ -56,7 +56,7 @@ It does not merge Cart Titan into:
 - repo path:
   - `/srv/cart-titan`
 - deploy files:
-  - `/srv/cart-titan/docs/cart-titan/deploy/hetzner`
+  - `/srv/cart-titan/deploy/hetzner`
 - API env must also include object storage settings for provider contract uploads:
   - endpoint
   - bucket
@@ -74,18 +74,44 @@ It does not merge Cart Titan into:
 ```bash
 cd /srv/cart-titan
 docker compose \
-  --env-file docs/cart-titan/deploy/hetzner/stack.env \
-  -f docs/cart-titan/deploy/hetzner/docker-compose.cart-titan.yml \
+  --env-file deploy/hetzner/stack.env \
+  -f deploy/hetzner/docker-compose.cart-titan.yml \
   up -d --build
 ```
+
+## GHCR runtime deploy
+
+The live `GitHub Actions` lane should not build on the Cart Titan host.
+It should:
+
+- build `cart-titan-api` and `cart-titan-web` on `ubuntu-latest`
+- push both images to `GHCR`
+- use the `ymir-internal-tools` self-hosted runner to SSH into the live Cart Titan host
+- pull the pinned images and restart the runtime there
+
+The runtime compose file for that lane is:
+
+- `deploy/hetzner/docker-compose.cart-titan.runtime.yml`
+
+The remote scripts for that lane are:
+
+- `deploy/hetzner/scripts/remote_deploy.sh`
+- `deploy/hetzner/scripts/remote_healthcheck.sh`
+
+The production workflow should use the `cart-titan-production` GitHub environment and the secret:
+
+- `CART_TITAN_DEPLOY_SSH_KEY`
+
+It should not depend on the broad `ymir_internal` runner key.
+For package pulls, the workflow should use its own short-lived `GITHUB_TOKEN` with `packages: read`.
 
 ## Migration
 
 ```bash
 cd /srv/cart-titan
 docker compose \
-  --env-file docs/cart-titan/deploy/hetzner/stack.env \
-  -f docs/cart-titan/deploy/hetzner/docker-compose.cart-titan.yml \
+  --env-file deploy/hetzner/stack.env \
+  -f deploy/hetzner/docker-compose.cart-titan.yml \
   run --rm cart-titan-api sh -lc "cd /app && cart-titan-migrate"
 ```
 
@@ -94,10 +120,31 @@ docker compose \
 ```bash
 cd /srv/cart-titan
 docker compose \
-  --env-file docs/cart-titan/deploy/hetzner/stack.env \
-  -f docs/cart-titan/deploy/hetzner/docker-compose.cart-titan.yml \
+  --env-file deploy/hetzner/stack.env \
+  -f deploy/hetzner/docker-compose.cart-titan.yml \
   run --rm cart-titan-api sh -lc "cd /app && cart-titan-bootstrap-auth"
 ```
+
+## RBAC sync
+
+Run this after migrations on every deploy so live role and permission rows cannot drift from the code contract.
+
+```bash
+cd /srv/cart-titan
+docker compose \
+  --env-file deploy/hetzner/stack.env \
+  -f deploy/hetzner/docker-compose.cart-titan.yml \
+  run --rm cart-titan-api sh -lc "cd /app && cart-titan-sync-rbac"
+```
+
+Important:
+
+- `cart-titan-sync-rbac` is authoritative for:
+  - `auth_permission`
+  - `auth_role`
+  - `auth_role_permission`
+- it restores missing permissions and missing role-permission mappings
+- the production deploy script now runs it automatically immediately after migrations
 
 Current seeded admin:
 
@@ -113,10 +160,93 @@ Current seeded admin:
 ```bash
 cd /srv/cart-titan
 docker compose \
-  --env-file docs/cart-titan/deploy/hetzner/stack.env \
-  -f docs/cart-titan/deploy/hetzner/docker-compose.cart-titan.yml \
+  --env-file deploy/hetzner/stack.env \
+  -f deploy/hetzner/docker-compose.cart-titan.yml \
   logs -f cart-titan-api cart-titan-web cart-titan-postgres cart-titan-redis
 ```
+
+## Build metadata endpoint
+
+The API now exposes a deploy fingerprint at:
+
+- `GET /api/build-info`
+
+Response shape:
+
+- `service`
+- `package_version`
+- `git_sha`
+- `build_timestamp_utc`
+- `api_contract_version`
+
+The deploy env now carries:
+
+- `CART_TITAN_BUILD_GIT_SHA`
+- `CART_TITAN_BUILD_TIMESTAMP_UTC`
+- `CART_TITAN_API_CONTRACT_VERSION`
+
+That gives live proof of exactly which API build is serving the frontend.
+
+## Guardrailed host smoke
+
+`deploy/hetzner/scripts/remote_healthcheck.sh` now checks:
+
+- local API health
+- local web reachability
+- public `/api/build-info`
+- optional exact `git_sha`
+- optional exact `api_contract_version`
+- authenticated settings contracts:
+  - `/api/settings/users/meta`
+  - `/api/settings/users`
+  - `/api/settings/coverage/meta`
+  - `/api/settings/coverage`
+
+Example:
+
+```bash
+cd /srv/cart-titan/deploy/hetzner
+EXPECTED_GIT_SHA=<commit-sha> \
+EXPECTED_API_CONTRACT_VERSION=cart-titan-2026-08-04.1 \
+PUBLIC_API_BASE_URL=https://orders.buybetter.ng/api \
+./scripts/remote_healthcheck.sh /srv/cart-titan/deploy/hetzner
+```
+
+## Full API-only deploy
+
+Use this when changing backend files on the live Cart Titan host without risking a
+partial file copy.
+
+Script:
+
+- `deploy/hetzner/scripts/deploy_api_full.sh`
+
+What it does:
+
+- refuses partial-file deploy mode
+- refuses dirty `cart-titan-api` or `deploy/hetzner` trees unless explicitly overridden
+- syncs the full `cart-titan-api/` tree
+- syncs the live deploy files under `deploy/hetzner/`
+- ensures `cart-titan-postgres` and `cart-titan-redis` are up
+- rebuilds only `cart-titan-api`
+- runs `cart-titan-migrate`
+- runs `cart-titan-sync-rbac`
+- starts the refreshed `cart-titan-api` only after schema/RBAC are current
+- runs the host smoke with build-info and settings-contract assertions
+
+Example:
+
+```bash
+cd /Users/kamsi/Downloads/odoo1/cart-titan
+deploy/hetzner/scripts/deploy_api_full.sh \
+  root@orders-host \
+  /srv/cart-titan \
+  https://orders.buybetter.ng/api
+```
+
+Override only if you intentionally understand the risk:
+
+- `ALLOW_DIRTY_WORKTREE=true`
 
 ## Live proof snapshot
 

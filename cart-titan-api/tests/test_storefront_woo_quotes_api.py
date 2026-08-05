@@ -11,8 +11,16 @@ from app.config import RuntimeSettings
 from app.db.session import build_engine, build_session_factory
 from app.main import app
 from app.models import Base
-from app.models.operations import DeliveryArea, DeliveryPriceRule, DeliveryRouteEligibility, SameDayEligibilityPolicy
-from app.repositories.delivery_rules import create_delivery_area, create_delivery_price_rule, create_delivery_route_eligibility, create_same_day_eligibility_policy
+from app.models.operations import DeliveryArea, DeliveryAreaCoverage, DeliveryPriceRule, DeliveryRouteEligibility, ReferenceLga, ReferenceState, SameDayEligibilityPolicy
+from app.repositories.delivery_rules import (
+    create_delivery_area,
+    create_delivery_area_coverage,
+    create_delivery_price_rule,
+    create_delivery_route_eligibility,
+    create_reference_lga,
+    create_reference_state,
+    create_same_day_eligibility_policy,
+)
 from app.services.settings_workspace import ensure_seeded_settings_workspace
 
 
@@ -235,7 +243,7 @@ def test_storefront_woo_quotes_falls_back_when_area_is_unresolved() -> None:
 
         assert response.status_code == 200
         body = response.json()
-        fallback = [option for option in body["options"] if option["mode"] == "delivery" and option["metadata"]["resolution_source"] == "lagos_fallback"]
+        fallback = [option for option in body["options"] if option["mode"] == "delivery" and option["metadata"]["resolution_source"] == "state_fallback"]
         assert fallback
         assert fallback[0]["checkout_delivery_charge_amount"] == 3500
         assert fallback[0]["metadata"]["decision_status"] == "priced"
@@ -328,3 +336,252 @@ def test_storefront_quotes_scope_rules_by_store_code_not_channel_code() -> None:
         body = response.json()
         standard = next(option for option in body["options"] if option["option_code"] == "delivery.standard.agungi")
         assert standard["checkout_delivery_charge_amount"] == 2800
+
+
+def test_storefront_areas_returns_delivery_area_defaults_when_no_reference_geography_exists() -> None:
+    with _build_session() as session:
+        _seed_quote_foundation(session)
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.get("/api/v1/storefront/areas?store_code=trr&channel_code=woocommerce&state_code=LA")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["store_code"] == "trr"
+        assert body["items"] == [
+            {
+                "option_code": "agungi",
+                "delivery_area_code": "agungi",
+                "city_name": "Agungi",
+                "state_code": "LA",
+                "state_name": None,
+                "alias_texts": [],
+                "visible": True,
+                "serviceable": True,
+                "resolution_posture": "explicit_area",
+                "source": "delivery_area_default",
+                "reference_lga_code": None,
+            }
+        ]
+
+
+def test_storefront_areas_returns_reference_lga_rows_when_coverage_mapping_exists() -> None:
+    with _build_session() as session:
+        _seed_quote_foundation(session)
+        create_reference_state(
+            session,
+            ReferenceState(
+                country_code="NG",
+                state_code="LA",
+                state_name="Lagos",
+                geopolitical_zone_code="south_west",
+                is_active=True,
+            ),
+        )
+        create_reference_lga(
+            session,
+            ReferenceLga(
+                country_code="NG",
+                state_code="LA",
+                lga_code="eti_osa",
+                lga_name="Eti-Osa",
+                is_active=True,
+            ),
+        )
+        create_delivery_area_coverage(
+            session,
+            DeliveryAreaCoverage(
+                store_code="trr",
+                delivery_area_code="agungi",
+                reference_lga_code="eti_osa",
+                visible=True,
+                serviceable=True,
+            ),
+        )
+        session.commit()
+
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.get("/api/v1/storefront/areas?store_code=trr&channel_code=woocommerce&state_code=LA")
+
+        assert response.status_code == 200
+        item = response.json()["items"][0]
+        assert item["city_name"] == "Eti-Osa"
+        assert item["delivery_area_code"] == "agungi"
+        assert item["reference_lga_code"] == "eti_osa"
+        assert item["resolution_posture"] == "explicit_area"
+        assert item["source"] == "coverage_mapping"
+
+
+def test_storefront_areas_excludes_visible_rows_that_do_not_resolve_to_any_rate() -> None:
+    with _build_session() as session:
+        ensure_seeded_settings_workspace(session)
+        create_delivery_area(
+            session,
+            DeliveryArea(
+                delivery_area_code="orphan_area",
+                store_code="trr",
+                state_code="LA",
+                city_label="Orphan Area",
+                zone_group_code="standard_only",
+                is_active=True,
+            ),
+        )
+        create_delivery_area_coverage(
+            session,
+            DeliveryAreaCoverage(
+                store_code="trr",
+                delivery_area_code="orphan_area",
+                reference_lga_code=None,
+                visible=True,
+                serviceable=True,
+            ),
+        )
+        session.commit()
+
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.get("/api/v1/storefront/areas?store_code=trr&channel_code=woocommerce&state_code=LA")
+
+        assert response.status_code == 200
+        assert response.json()["items"] == []
+
+
+def test_storefront_woo_quotes_normalizes_punctuation_variants_to_explicit_area() -> None:
+    with _build_session() as session:
+        ensure_seeded_settings_workspace(session)
+        create_delivery_area(
+            session,
+            DeliveryArea(
+                delivery_area_code="oshodi_isolo",
+                store_code="uby",
+                state_code="LA",
+                city_label="oshodi isolo",
+                zone_group_code="standard_only",
+                is_active=True,
+            ),
+        )
+        create_delivery_route_eligibility(
+            session,
+            DeliveryRouteEligibility(
+                store_code="uby",
+                delivery_area_code="oshodi_isolo",
+                fulfillment_method_code="delivery",
+                service_level_code="standard",
+                is_allowed=True,
+                source_note="seed",
+            ),
+        )
+        create_delivery_price_rule(
+            session,
+            DeliveryPriceRule(
+                store_code="uby",
+                delivery_area_code="oshodi_isolo",
+                fulfillment_method_code="delivery",
+                service_level_code="standard",
+                customer_charge_amount=Decimal("4500.00"),
+                currency_code="NGN",
+                priority=20,
+                source_note="seed",
+            ),
+        )
+        session.commit()
+
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.post(
+            "/api/v1/storefront/woo/quotes",
+            json={
+                "channel": "woocommerce",
+                "store_code": "uby",
+                "currency": "NGN",
+                "requested_at": "2026-08-05T14:00:00+01:00",
+                "cart": {"subtotal_amount": 11850, "lines": []},
+                "customer_context": {
+                    "country_code": "NG",
+                    "state_code": "LA",
+                    "city_name": "Oshodi-Isolo",
+                    "delivery_area_code": None,
+                },
+                "fulfillment_intent": {"mode": "delivery"},
+            },
+        )
+
+        assert response.status_code == 200
+        standard = next(option for option in response.json()["options"] if option["mode"] == "delivery")
+        assert standard["option_code"] == "delivery.standard.oshodi_isolo"
+        assert standard["checkout_delivery_charge_amount"] == 4500
+        assert standard["metadata"]["resolution_source"] == "explicit_area"
+        assert standard["metadata"]["area_code"] == "oshodi_isolo"
+
+
+def test_storefront_woo_quotes_accepts_delivery_area_code_like_city_text() -> None:
+    with _build_session() as session:
+        ensure_seeded_settings_workspace(session)
+        create_delivery_area(
+            session,
+            DeliveryArea(
+                delivery_area_code="oworonshoki",
+                store_code="uby",
+                state_code="LA",
+                city_label="oworonshoki",
+                zone_group_code="standard_only",
+                is_active=True,
+            ),
+        )
+        create_delivery_route_eligibility(
+            session,
+            DeliveryRouteEligibility(
+                store_code="uby",
+                delivery_area_code="oworonshoki",
+                fulfillment_method_code="delivery",
+                service_level_code="standard",
+                is_allowed=True,
+                source_note="seed",
+            ),
+        )
+        create_delivery_price_rule(
+            session,
+            DeliveryPriceRule(
+                store_code="uby",
+                delivery_area_code="oworonshoki",
+                fulfillment_method_code="delivery",
+                service_level_code="standard",
+                customer_charge_amount=Decimal("3500.00"),
+                currency_code="NGN",
+                priority=20,
+                source_note="seed",
+            ),
+        )
+        session.commit()
+
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.post(
+            "/api/v1/storefront/woo/quotes",
+            json={
+                "channel": "woocommerce",
+                "store_code": "uby",
+                "currency": "NGN",
+                "requested_at": "2026-08-05T14:00:00+01:00",
+                "cart": {"subtotal_amount": 11850, "lines": []},
+                "customer_context": {
+                    "country_code": "NG",
+                    "state_code": "LA",
+                    "city_name": "Oworonshoki",
+                    "delivery_area_code": "oworonshoki",
+                },
+                "fulfillment_intent": {"mode": "delivery"},
+            },
+        )
+
+        assert response.status_code == 200
+        standard = next(option for option in response.json()["options"] if option["mode"] == "delivery")
+        assert standard["option_code"] == "delivery.standard.oworonshoki"
+        assert standard["checkout_delivery_charge_amount"] == 3500
+        assert standard["metadata"]["resolution_source"] == "explicit_area"

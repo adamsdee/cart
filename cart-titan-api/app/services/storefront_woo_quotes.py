@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+import re
 from uuid import uuid4
 
 from fastapi import HTTPException, status
@@ -32,7 +33,7 @@ def build_woo_quote(db: Session, payload: WooQuoteRequest) -> dict:
     ensure_seeded_settings_workspace(db)
     ensure_seeded_fallback_rules_workspace(db)
     ensure_seeded_same_day_policy_workspace(db)
-    snapshot = get_storefront_config_snapshot(db, store_code=payload.store_code)
+    snapshot = get_storefront_config_snapshot(db, store_code=payload.store_code, channel_code=payload.channel)
     quote_id = f"qt_{uuid4().hex[:18]}"
     expires_at = datetime.now(UTC) + timedelta(minutes=15)
     area = _resolve_area(snapshot, payload.customer_context.delivery_area_code, payload.customer_context.city_name)
@@ -91,7 +92,9 @@ def _build_delivery_options(
         )
         if outcome.status != "priced" or outcome.customer_charge_amount is None:
             continue
-        resolved_area_code = area.delivery_area_code or "lagos_fallback"
+        resolved_area_code = area.delivery_area_code or (
+            "zone_fallback" if outcome.matched_source == "zone_fallback" else "state_fallback"
+        )
         option_code = f"delivery.{service_level_code}.{resolved_area_code}"
         price_rule = _find_price_rule(price_rules, payload.store_code, area.delivery_area_code, "delivery", service_level_code)
         eligibility_rule = _find_eligibility_rule(
@@ -117,11 +120,11 @@ def _build_delivery_options(
                     "area_label": area.delivery_area_label,
                     "decision_status": outcome.status,
                     "reason_code": outcome.reason_code,
-                    "resolution_source": "lagos_fallback" if outcome.matched_source == "fallback" else area.resolution_source,
+                    "resolution_source": outcome.matched_source or area.resolution_source,
                     "rule_refs": {
                         "price_rule_id": str(price_rule.id) if price_rule else None,
                         "eligibility_rule_id": str(eligibility_rule.id) if eligibility_rule else None,
-                        "fallback_rule_id": str(fallback_rule.id) if outcome.matched_source == "fallback" and fallback_rule else None,
+                        "fallback_rule_id": str(fallback_rule.id) if outcome.matched_source in {"state_fallback", "zone_fallback"} and fallback_rule else None,
                         "same_day_policy_id": str(same_day_policy.id) if same_day_policy else None,
                     },
                 },
@@ -199,10 +202,15 @@ def _resolve_area(snapshot, delivery_area_code: str | None, city_name: str | Non
     if delivery_area_code and delivery_area_code in by_code:
         area = by_code[delivery_area_code]
         return ResolvedArea(delivery_area_code=area.delivery_area_code, delivery_area_label=area.city_label, resolution_source="explicit_area")
+    normalized_area_code = _normalize(delivery_area_code)
+    if normalized_area_code:
+        for area in areas:
+            if _normalize(area.delivery_area_code) == normalized_area_code:
+                return ResolvedArea(delivery_area_code=area.delivery_area_code, delivery_area_label=area.city_label, resolution_source="explicit_area")
     normalized_city = _normalize(city_name)
     if normalized_city:
         for area in areas:
-            if _normalize(area.city_label) == normalized_city:
+            if _normalize(area.city_label) == normalized_city or _normalize(area.delivery_area_code) == normalized_city:
                 return ResolvedArea(delivery_area_code=area.delivery_area_code, delivery_area_label=area.city_label, resolution_source="explicit_area")
         for alias in aliases:
             if _normalize(alias.alias_text) == normalized_city and alias.delivery_area_code in by_code:
@@ -212,7 +220,9 @@ def _resolve_area(snapshot, delivery_area_code: str | None, city_name: str | Non
 
 
 def _normalize(value: str | None) -> str:
-    return " ".join(str(value or "").strip().lower().split())
+    lowered = str(value or "").strip().lower()
+    lowered = re.sub(r"[^a-z0-9]+", " ", lowered)
+    return " ".join(lowered.split())
 
 
 def _requested_at(raw_value: str | None) -> datetime:
@@ -279,11 +289,15 @@ def _find_fallback_rule(rules, store_code: str, state_code: str | None, fulfillm
             for rule in rules
             if (
                 rule.store_code == store_code
-                and rule.state_code == state_code
                 and rule.fulfillment_method_code == fulfillment_method_code
                 and canonical_service_level_code(rule.service_level_code) in matching_codes
+                and (
+                    (rule.state_code is not None and rule.state_code == state_code)
+                    or (rule.state_code is None and rule.geopolitical_zone_code is not None)
+                )
             )
         ],
+        tie_breaker=lambda rule: 0 if rule.state_code is not None else 1,
     )
 
 

@@ -202,7 +202,7 @@ def test_provider_supports_capabilities_approval_and_contract_metadata() -> None
             provider_code="fez",
             provider_name="Fez Logistics",
             provider_mode="sheet_update",
-            service_codes=["lagos_standard"],
+            service_codes=["standard"],
             coverage_codes=["lagos_mainland"],
             fulfillment_method_codes=["provider_delivery", "provider_pickup"],
             approval_status="draft",

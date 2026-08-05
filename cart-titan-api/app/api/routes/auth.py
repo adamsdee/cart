@@ -9,6 +9,7 @@ from app.api.dependencies import get_auth_context, get_db
 from app.config import get_settings
 from app.repositories.auth import get_user_by_email
 from app.schemas.auth import AuthUserResponse, LoginRequest
+from app.services.auth_admin import record_login
 from app.services.passwords import verify_password
 from app.services.token_auth import AuthContext, issue_token
 
@@ -21,6 +22,7 @@ def login(payload: LoginRequest, response: Response, db: Session = Depends(get_d
     if user is None or not user.is_active or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid email or password")
 
+    record_login(db, user)
     settings = get_settings()
     token = issue_token(user, settings)
     csrf_token = secrets.token_urlsafe(32)
@@ -48,6 +50,7 @@ def login(payload: LoginRequest, response: Response, db: Session = Depends(get_d
         id=user.id,
         email=user.email,
         name=user.name,
+        provider_code=user.provider_code,
         role_codes=sorted(role.code for role in user.roles),
         permissions=sorted(permission.key for role in user.roles for permission in role.permissions),
     )
@@ -89,6 +92,7 @@ def me(auth: AuthContext = Depends(get_auth_context)) -> AuthUserResponse:
         id=auth.user_id,
         email=auth.email,
         name=auth.name,
+        provider_code=auth.provider_code,
         role_codes=list(auth.role_codes),
         permissions=sorted(auth.permissions),
     )

@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from app.api.dependencies import get_db
 from app.db.session import build_engine, build_session_factory
 from app.main import app
-from app.models import Base, OrderOperation
+from app.models import Base, DeliveryArea, FulfillmentRoute, OrderOperation
 
 
 def test_ymir_normalized_order_ingest_is_idempotent_and_creates_queue_row() -> None:
@@ -28,6 +28,9 @@ def test_ymir_normalized_order_ingest_is_idempotent_and_creates_queue_row() -> N
             "external_order_id": "433736",
             "occurred_at": "2026-07-09T10:30:00",
             "service_level_code": "extended",
+            "coverage_code": "lagos_mainland",
+            "delivery_area_code": "yaba",
+            "state_code": "LA",
             "checkout_delivery_charge_amount": 2500.0,
             "customer": {"name": "Jane Doe", "email": "jane@example.com", "phone": "08000000000"},
             "line_items": [{"sku": "SKU123", "quantity": 2.0, "unit_price": 4500.0, "name": "CeraVe Cream 200ml"}],
@@ -44,5 +47,187 @@ def test_ymir_normalized_order_ingest_is_idempotent_and_creates_queue_row() -> N
     assert second.json()["order_operation_id"] == first.json()["order_operation_id"]
     operation = session.query(OrderOperation).one()
     assert operation.service_level_code == "extended"
+    assert operation.coverage_code == "lagos_mainland"
+    assert operation.delivery_area_code == "yaba"
+    assert operation.state_code == "LA"
+    assert operation.same_day_policy_version_used is None
+
+    app.dependency_overrides.clear()
+
+
+def test_ymir_ingest_resolves_state_and_coverage_from_delivery_area() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+    session.add(
+        DeliveryArea(
+            store_code="woocommerce",
+            delivery_area_code="lekki",
+            state_code="LA",
+            city_label="Lekki",
+            zone_group_code="lagos_island",
+        )
+    )
+    session.commit()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "433737",
+        "canonical_ref": "woo_order:433737",
+        "occurred_at": "2026-07-09T10:30:00",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "433737",
+            "occurred_at": "2026-07-09T10:30:00",
+            "service_level_code": "standard",
+            "delivery_area_code": "lekki",
+            "checkout_delivery_charge_amount": 2500.0,
+            "customer": {"name": "Jane Doe", "email": "jane@example.com", "phone": "08000000000"},
+            "line_items": [{"sku": "SKU123", "quantity": 1.0, "unit_price": 4500.0, "name": "CeraVe Cream 200ml"}],
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=payload)
+
+    assert response.status_code == 202
+    operation = session.query(OrderOperation).one()
+    assert operation.delivery_area_code == "lekki"
+    assert operation.state_code == "LA"
+    assert operation.coverage_code == "lagos_island"
+
+    app.dependency_overrides.clear()
+
+
+def test_ymir_ingest_can_create_store_pickup_route_from_payload() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "433738",
+        "canonical_ref": "woo_order:433738",
+        "occurred_at": "2026-07-09T10:30:00",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "433738",
+            "occurred_at": "2026-07-09T10:30:00",
+            "route_code": "pickup_lekki_store",
+            "route_name": "Lekki Store Pickup",
+            "fulfillment_method_code": "store_pickup",
+            "service_level_code": "pickup",
+            "customer": {"name": "Jane Doe", "email": "jane@example.com", "phone": "08000000000"},
+            "line_items": [{"sku": "SKU123", "quantity": 1.0, "unit_price": 4500.0, "name": "CeraVe Cream 200ml"}],
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=payload)
+
+    assert response.status_code == 202
+    operation = session.query(OrderOperation).one()
+    assert operation.route_code == "pickup_lekki_store"
+    assert operation.service_level_code == "pickup"
+    assert operation.delivery_area_code is None
+    assert operation.state_code is None
+    assert operation.coverage_code is None
+    route = session.query(FulfillmentRoute).filter(FulfillmentRoute.route_code == "pickup_lekki_store").one()
+    assert route.route_name == "Lekki Store Pickup"
+    assert route.handover_mode == "pickup"
+    assert route.provider_fulfillment_method_code == "store_pickup"
+
+    app.dependency_overrides.clear()
+
+
+def test_ymir_ingest_does_not_infer_coverage_from_state_without_area_mapping() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "433738",
+        "canonical_ref": "woo_order:433738",
+        "occurred_at": "2026-07-09T10:30:00",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "433738",
+            "occurred_at": "2026-07-09T10:30:00",
+            "service_level_code": "standard",
+            "delivery_area_code": "unknown_area",
+            "state_code": "ABJ",
+            "checkout_delivery_charge_amount": 2500.0,
+            "customer": {"name": "Jane Doe", "email": "jane@example.com", "phone": "08000000000"},
+            "line_items": [{"sku": "SKU123", "quantity": 1.0, "unit_price": 4500.0, "name": "CeraVe Cream 200ml"}],
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=payload)
+
+    assert response.status_code == 202
+    operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "433738").one()
+    assert operation.delivery_area_code == "unknown_area"
+    assert operation.state_code == "ABJ"
+    assert operation.coverage_code is None
+
+    app.dependency_overrides.clear()
+
+
+def test_ymir_ingest_updates_existing_order_with_odoo_refs() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    initial_payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "433739",
+        "canonical_ref": "woo_order:433739",
+        "occurred_at": "2026-07-09T10:30:00",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "433739",
+            "occurred_at": "2026-07-09T10:30:00",
+            "service_level_code": "standard",
+            "customer": {"name": "Jane Doe", "email": "jane@example.com"},
+            "line_items": [{"sku": "SKU123", "quantity": 1.0, "unit_price": 4500.0, "name": "CeraVe Cream 200ml"}],
+        },
+    }
+    linked_payload = {
+        **initial_payload,
+        "payload": {
+            **initial_payload["payload"],
+            "odoo_sale_order_ref": "S05008",
+            "odoo_delivery_ref": "WH/OUT/0008",
+        },
+    }
+
+    first = client.post("/ingest/ymir/orders", json=initial_payload)
+    second = client.post("/ingest/ymir/orders", json=linked_payload)
+
+    assert first.status_code == 202
+    assert second.status_code == 202
+    assert second.json()["status"] == "existing"
+    operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "433739").one()
+    assert operation.odoo_sale_order_ref == "S05008"
+    assert operation.odoo_delivery_ref == "WH/OUT/0008"
 
     app.dependency_overrides.clear()

@@ -19,6 +19,7 @@ class AuthContext:
     user_id: int
     email: str
     name: str
+    provider_code: str | None
     role_codes: tuple[str, ...]
     permissions: frozenset[str]
 
@@ -57,6 +58,7 @@ def build_auth_context(user: AuthUser) -> AuthContext:
         user_id=user.id,
         email=user.email,
         name=user.name,
+        provider_code=user.provider_code,
         role_codes=role_codes,
         permissions=frozenset(permission_keys_for_user(user)),
     )

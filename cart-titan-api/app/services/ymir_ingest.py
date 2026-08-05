@@ -6,7 +6,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.models.operations import FulfillmentRoute, OrderOperation, OrderOperationLine
+from app.models.operations import DeliveryArea, FulfillmentRoute, OrderOperation, OrderOperationLine
 from app.repositories.operations import get_order_operation_by_source
 from app.services.service_levels import canonical_service_level_code
 
@@ -17,23 +17,50 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     storefront_code = str(envelope.get("source_system") or "ymir")
     existing = get_order_operation_by_source(db, storefront_code=storefront_code, external_order_ref=external_order_id)
     if existing is not None:
+        updated = False
+        odoo_sale_order_ref = _text_or_none(payload.get("odoo_sale_order_ref"))
+        odoo_delivery_ref = _text_or_none(payload.get("odoo_delivery_ref"))
+        if odoo_sale_order_ref and existing.odoo_sale_order_ref != odoo_sale_order_ref:
+            existing.odoo_sale_order_ref = odoo_sale_order_ref
+            updated = True
+        if odoo_delivery_ref and existing.odoo_delivery_ref != odoo_delivery_ref:
+            existing.odoo_delivery_ref = odoo_delivery_ref
+            updated = True
+        if updated:
+            db.commit()
         return existing.id, False
 
-    _ensure_standard_route(db)
+    route_code = _text_or_none(payload.get("route_code")) or "standard_delivery"
+    route_name = _text_or_none(payload.get("route_name"))
+    fulfillment_method_code = _text_or_none(payload.get("fulfillment_method_code"))
+    _ensure_route(db, route_code=route_code, route_name=route_name, fulfillment_method_code=fulfillment_method_code)
     customer = payload.get("customer") or {}
     line_items = payload.get("line_items") or []
+    store_code = _text_or_none(payload.get("store_code")) or _text_or_none(envelope.get("store_code")) or storefront_code
     checkout_delivery_charge = _decimal_or_none(payload.get("checkout_delivery_charge_amount"))
     service_level_code = canonical_service_level_code(payload.get("service_level_code"))
+    delivery_area_code = _text_or_none(payload.get("delivery_area_code"))
+    state_code = _text_or_none(payload.get("state_code"))
+    explicit_coverage_code = _text_or_none(payload.get("coverage_code"))
+    same_day_policy_version_used = _uuid_or_none(payload.get("same_day_policy_version_used"))
     line_total = sum((_decimal_or_zero(row.get("unit_price")) * _decimal_or_zero(row.get("quantity"))) for row in line_items)
     order_total = line_total + (checkout_delivery_charge or Decimal("0"))
     occurred_at = _parse_datetime(payload.get("occurred_at") or envelope.get("occurred_at"))
+    area = _resolve_delivery_area(db, store_code=store_code, delivery_area_code=delivery_area_code)
+    if state_code is None and area is not None:
+        state_code = area.state_code
+    coverage_code = explicit_coverage_code or _infer_coverage_code(area)
 
     operation = OrderOperation(
         external_order_ref=external_order_id,
         storefront_code=storefront_code,
         channel_code=str(envelope["channel_code"]),
-        route_code="standard_delivery",
+        route_code=route_code,
         service_level_code=service_level_code,
+        coverage_code=coverage_code,
+        delivery_area_code=delivery_area_code,
+        state_code=state_code,
+        same_day_policy_version_used=same_day_policy_version_used,
         current_status="needs_printing",
         payment_state=str(payload.get("payment_state") or "cleared"),
         is_actionable=payload.get("is_actionable", True),
@@ -42,6 +69,8 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         currency_code=str(payload.get("currency_code") or "NGN"),
         order_total_amount=order_total,
         checkout_delivery_charge_amount=checkout_delivery_charge,
+        odoo_sale_order_ref=_text_or_none(payload.get("odoo_sale_order_ref")),
+        odoo_delivery_ref=_text_or_none(payload.get("odoo_delivery_ref")),
         placed_at=occurred_at,
         payment_cleared_at=occurred_at,
         active_attempt_key=f"{storefront_code}:{external_order_id}:1",
@@ -69,17 +98,38 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     return operation.id, True
 
 
-def _ensure_standard_route(db: Session) -> None:
-    if db.get(FulfillmentRoute, "standard_delivery") is None:
+def _ensure_route(
+    db: Session,
+    *,
+    route_code: str,
+    route_name: str | None,
+    fulfillment_method_code: str | None,
+) -> None:
+    if db.get(FulfillmentRoute, route_code) is not None:
+        return
+
+    normalized_method = (fulfillment_method_code or "").strip().lower()
+    if normalized_method == "store_pickup":
         db.add(
             FulfillmentRoute(
-                route_code="standard_delivery",
-                route_name="Standard delivery",
+                route_code=route_code,
+                route_name=route_name or "Store pickup",
+                handover_mode="pickup",
+                provider_fulfillment_method_code="store_pickup",
+                requires_provider_assignment=False,
+            )
+        )
+    else:
+        db.add(
+            FulfillmentRoute(
+                route_code=route_code,
+                route_name=route_name or "Standard delivery",
                 handover_mode="provider_dispatch",
+                provider_fulfillment_method_code=normalized_method or "provider_delivery",
                 requires_provider_assignment=True,
             )
         )
-        db.flush()
+    db.flush()
 
 
 def _decimal_or_none(value: object) -> Decimal | None:
@@ -99,3 +149,34 @@ def _parse_datetime(value: object) -> datetime | None:
         return value
     parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _text_or_none(value: object) -> str | None:
+    if value is None:
+        return None
+    normalized = str(value).strip()
+    return normalized or None
+
+
+def _uuid_or_none(value: object) -> UUID | None:
+    normalized = _text_or_none(value)
+    if normalized is None:
+        return None
+    return UUID(normalized)
+
+
+def _resolve_delivery_area(db: Session, *, store_code: str, delivery_area_code: str | None) -> DeliveryArea | None:
+    if not delivery_area_code:
+        return None
+    return (
+        db.query(DeliveryArea)
+        .filter(DeliveryArea.store_code == store_code)
+        .filter(DeliveryArea.delivery_area_code == delivery_area_code)
+        .first()
+    )
+
+
+def _infer_coverage_code(area: DeliveryArea | None) -> str | None:
+    if area and area.zone_group_code in {"lagos_mainland", "lagos_island", "interstate", "international"}:
+        return area.zone_group_code
+    return None

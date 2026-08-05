@@ -14,6 +14,7 @@ from app.repositories.delivery_rules import (
     list_delivery_fallback_rules,
     retire_delivery_fallback_rule_with_successor,
 )
+from app.services.reference_geography import ensure_seeded_reference_states
 from app.services.storefront_config_cache import invalidate_storefront_config_cache
 from app.services.storefront_scope import UBY_STORE_CODE
 from app.services.token_auth import AuthContext
@@ -29,6 +30,7 @@ SEEDED_FALLBACK_RULES: tuple[dict[str, object], ...] = (
     {
         "store_code": UBY_STORE_CODE,
         "state_code": "LA",
+        "geopolitical_zone_code": None,
         "fulfillment_method_code": "delivery",
         "service_level_code": "same_day",
         "customer_charge_amount": Decimal("3500.00"),
@@ -39,6 +41,7 @@ SEEDED_FALLBACK_RULES: tuple[dict[str, object], ...] = (
     {
         "store_code": UBY_STORE_CODE,
         "state_code": "LA",
+        "geopolitical_zone_code": None,
         "fulfillment_method_code": "delivery",
         "service_level_code": "standard",
         "customer_charge_amount": Decimal("3000.00"),
@@ -49,6 +52,7 @@ SEEDED_FALLBACK_RULES: tuple[dict[str, object], ...] = (
     {
         "store_code": UBY_STORE_CODE,
         "state_code": "LA",
+        "geopolitical_zone_code": None,
         "fulfillment_method_code": "delivery",
         "service_level_code": "extended",
         "customer_charge_amount": Decimal("4500.00"),
@@ -56,10 +60,44 @@ SEEDED_FALLBACK_RULES: tuple[dict[str, object], ...] = (
         "requires_unresolved_area": True,
         "source_note": "Seeded from legacy Lagos unresolved-area fallback.",
     },
+    {
+        "store_code": UBY_STORE_CODE,
+        "state_code": None,
+        "geopolitical_zone_code": "south_west",
+        "fulfillment_method_code": "delivery",
+        "service_level_code": "same_day",
+        "customer_charge_amount": Decimal("3500.00"),
+        "currency_code": "NGN",
+        "requires_unresolved_area": True,
+        "source_note": "Seeded South-West regional fallback.",
+    },
+    {
+        "store_code": UBY_STORE_CODE,
+        "state_code": None,
+        "geopolitical_zone_code": "south_west",
+        "fulfillment_method_code": "delivery",
+        "service_level_code": "standard",
+        "customer_charge_amount": Decimal("3000.00"),
+        "currency_code": "NGN",
+        "requires_unresolved_area": True,
+        "source_note": "Seeded South-West regional fallback.",
+    },
+    {
+        "store_code": UBY_STORE_CODE,
+        "state_code": None,
+        "geopolitical_zone_code": "south_west",
+        "fulfillment_method_code": "delivery",
+        "service_level_code": "extended",
+        "customer_charge_amount": Decimal("4500.00"),
+        "currency_code": "NGN",
+        "requires_unresolved_area": True,
+        "source_note": "Seeded South-West regional fallback.",
+    },
 )
 
 
 def ensure_seeded_fallback_rules_workspace(db: Session) -> int:
+    ensure_seeded_reference_states(db)
     if list_delivery_fallback_rules(db):
         return 0
     for spec in SEEDED_FALLBACK_RULES:
@@ -72,6 +110,10 @@ def get_fallback_rule_meta() -> dict:
     return {
         "service_level_options": list(SERVICE_LEVEL_OPTIONS),
         "currency_options": list(CURRENCY_OPTIONS),
+        "scope_type_options": [
+            {"value": "state", "label": "State fallback"},
+            {"value": "zone", "label": "Regional zone fallback"},
+        ],
     }
 
 
@@ -87,7 +129,7 @@ def list_fallback_rule_directory(db: Session) -> list[dict]:
         )
         for rule in active_rules
     ]
-    return sorted(items, key=lambda item: (item["state_code"], item["service_level_code"], item["store_code"]))
+    return sorted(items, key=lambda item: (item["scope_type"], item["state_code"] or "", item["geopolitical_zone_code"] or "", item["service_level_code"], item["store_code"]))
 
 
 def get_fallback_rule_detail(db: Session, rule_id: str) -> dict:
@@ -132,6 +174,7 @@ def update_fallback_rule(db: Session, *, auth: AuthContext, rule_id: str, payloa
             store_code=rule.store_code,
             channel_code=rule.channel_code,
             state_code=rule.state_code,
+            geopolitical_zone_code=rule.geopolitical_zone_code,
             fulfillment_method_code=rule.fulfillment_method_code,
             service_level_code=rule.service_level_code,
             customer_charge_amount=updated_amount,
@@ -144,6 +187,44 @@ def update_fallback_rule(db: Session, *, auth: AuthContext, rule_id: str, payloa
     db.commit()
     invalidate_storefront_config_cache(store_code=previous_store_code, channel_code=previous_channel_code)
     return get_fallback_rule_detail(db, str(successor.id))
+
+
+def create_fallback_rule(db: Session, *, auth: AuthContext, payload: dict) -> dict:
+    store_code = _clean_required_text(payload.get("store_code"), field_name="store_code")
+    scope_type = _clean_required_text(payload.get("scope_type"), field_name="scope_type")
+    fulfillment_method_code = _clean_required_text(payload.get("fulfillment_method_code"), field_name="fulfillment_method_code")
+    service_level_code = _clean_required_text(payload.get("service_level_code"), field_name="service_level_code")
+    customer_charge_amount = _clean_decimal(payload.get("customer_charge_amount"), fallback=Decimal("0.00"))
+    currency_code = _clean_required_text(payload.get("currency_code"), field_name="currency_code")
+    source_note = _clean_text(payload.get("source_note"), fallback=None)
+    state_code = None
+    geopolitical_zone_code = None
+    if scope_type == "state":
+        state_code = _clean_required_text(payload.get("state_code"), field_name="state_code")
+    elif scope_type == "zone":
+        geopolitical_zone_code = _clean_required_text(payload.get("geopolitical_zone_code"), field_name="geopolitical_zone_code")
+    else:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="scope_type must be state or zone")
+
+    created = create_delivery_fallback_rule(
+        db,
+        DeliveryFallbackRule(
+            store_code=store_code,
+            channel_code=None,
+            state_code=state_code,
+            geopolitical_zone_code=geopolitical_zone_code,
+            fulfillment_method_code=fulfillment_method_code,
+            service_level_code=service_level_code,
+            customer_charge_amount=customer_charge_amount,
+            currency_code=currency_code,
+            requires_unresolved_area=True,
+            source_note=source_note or f"created by {auth.email}",
+            is_active=True,
+        ),
+    )
+    db.commit()
+    invalidate_storefront_config_cache(store_code=store_code, channel_code=None)
+    return get_fallback_rule_detail(db, str(created.id))
 
 
 def _require_fallback_rule(db: Session, rule_id: str) -> DeliveryFallbackRule:
@@ -184,6 +265,8 @@ def _serialize_fallback_rule(rule: DeliveryFallbackRule, *, history_count: int) 
         "id": str(rule.id),
         "store_code": rule.store_code,
         "state_code": rule.state_code,
+        "geopolitical_zone_code": rule.geopolitical_zone_code,
+        "scope_type": "state" if rule.state_code else "zone",
         "fulfillment_method_code": rule.fulfillment_method_code,
         "service_level_code": rule.service_level_code,
         "customer_charge_amount": f"{rule.customer_charge_amount:.2f}",
@@ -197,6 +280,8 @@ def _serialize_fallback_rule(rule: DeliveryFallbackRule, *, history_count: int) 
 def _serialize_history_row(rule: DeliveryFallbackRule) -> dict:
     return {
         "id": str(rule.id),
+        "state_code": rule.state_code,
+        "geopolitical_zone_code": rule.geopolitical_zone_code,
         "customer_charge_amount": f"{rule.customer_charge_amount:.2f}",
         "currency_code": rule.currency_code,
         "requires_unresolved_area": rule.requires_unresolved_area,
@@ -225,3 +310,10 @@ def _clean_text(value, *, fallback: str | None) -> str | None:
         return fallback
     text = str(value).strip()
     return text or None
+
+
+def _clean_required_text(value, *, field_name: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"{field_name} is required")
+    return text

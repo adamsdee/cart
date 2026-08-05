@@ -1,0 +1,240 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DEPLOY_ROOT="${1:-}"
+if [ -z "$DEPLOY_ROOT" ]; then
+  echo "usage: remote_healthcheck.sh <deploy_root>" >&2
+  exit 2
+fi
+
+STACK_ENV="${DEPLOY_ROOT}/stack.env"
+COMPOSE_FILE="${DEPLOY_ROOT}/docker-compose.cart-titan.runtime.yml"
+
+if [ ! -f "$STACK_ENV" ] || [ ! -f "$COMPOSE_FILE" ]; then
+  echo "missing stack env or runtime compose file under ${DEPLOY_ROOT}" >&2
+  exit 2
+fi
+
+set -a
+. "$STACK_ENV"
+set +a
+
+PUBLIC_API_BASE_URL="${PUBLIC_API_BASE_URL:-${VITE_CART_TITAN_API_URL:-https://orders.buybetter.ng/api}}"
+SMOKE_ADMIN_EMAIL="${SMOKE_ADMIN_EMAIL:-admin@buybetter.ng}"
+EXPECTED_GIT_SHA="${EXPECTED_GIT_SHA:-}"
+EXPECTED_API_CONTRACT_VERSION="${EXPECTED_API_CONTRACT_VERSION:-}"
+
+compose() {
+  (
+    cd "$DEPLOY_ROOT"
+    docker compose --env-file stack.env -f "$(basename "$COMPOSE_FILE")" "$@"
+  )
+}
+
+failures=0
+RETRY_ATTEMPTS="${RETRY_ATTEMPTS:-6}"
+RETRY_DELAY_SECONDS="${RETRY_DELAY_SECONDS:-5}"
+
+check_compose_service_running() {
+  local service="$1"
+  local output=""
+
+  for _ in $(seq 1 "$RETRY_ATTEMPTS"); do
+    output="$(compose ps --services --status running)"
+    if grep -qx "$service" <<<"$output"; then
+      echo "ok: compose service $service running"
+      return 0
+    fi
+    sleep "$RETRY_DELAY_SECONDS"
+  done
+
+  echo "fail: compose service $service not running"
+  failures=$((failures + 1))
+}
+
+check_http_contains() {
+  local url="$1"
+  local label="$2"
+  local expected="${3:-}"
+  local response=""
+
+  for _ in $(seq 1 "$RETRY_ATTEMPTS"); do
+    response="$(curl -fsS "$url" 2>/dev/null || true)"
+    if [ -n "$expected" ]; then
+      if grep -q "$expected" <<<"$response"; then
+        echo "ok: $label"
+        return 0
+      fi
+    elif [ -n "$response" ]; then
+      echo "ok: $label"
+      return 0
+    fi
+    sleep "$RETRY_DELAY_SECONDS"
+  done
+
+  echo "fail: $label"
+  failures=$((failures + 1))
+}
+
+check_http_head() {
+  local url="$1"
+  local label="$2"
+
+  for _ in $(seq 1 "$RETRY_ATTEMPTS"); do
+    if curl -fsSI "$url" >/dev/null 2>&1; then
+      echo "ok: $label"
+      return 0
+    fi
+    sleep "$RETRY_DELAY_SECONDS"
+  done
+
+  echo "fail: $label"
+  failures=$((failures + 1))
+}
+
+fetch_json() {
+  local url="$1"
+  local auth_header="${2:-}"
+  local response=""
+
+  for _ in $(seq 1 "$RETRY_ATTEMPTS"); do
+    if [ -n "$auth_header" ]; then
+      response="$(curl -fsS -H "$auth_header" "$url" 2>/dev/null || true)"
+    else
+      response="$(curl -fsS "$url" 2>/dev/null || true)"
+    fi
+    if [ -n "$response" ]; then
+      printf '%s' "$response"
+      return 0
+    fi
+    sleep "$RETRY_DELAY_SECONDS"
+  done
+
+  return 1
+}
+
+mint_admin_token() {
+  local email="$1"
+  docker exec -i -w /app cart-titan-api python - "$email" <<'PY'
+import sys
+
+from app.config import RuntimeSettings
+from app.db.session import SessionLocal
+from app.repositories.auth import get_user_by_email
+from app.services.token_auth import issue_token
+
+email = sys.argv[1]
+settings = RuntimeSettings()
+with SessionLocal() as db:
+    user = get_user_by_email(db, email)
+    if user is None or not user.is_active:
+        raise SystemExit(3)
+    print(issue_token(user, settings))
+PY
+}
+
+json_field() {
+  local key_path="$1"
+  local payload="$2"
+  JSON_FIELD_PAYLOAD="$payload" python3 - "$key_path" <<'PY'
+import json
+import os
+import sys
+
+path = sys.argv[1].split(".")
+value = json.loads(os.environ["JSON_FIELD_PAYLOAD"])
+for segment in path:
+    if isinstance(value, dict) and segment in value:
+        value = value[segment]
+    else:
+        raise SystemExit(2)
+if isinstance(value, (dict, list)):
+    print(json.dumps(value))
+else:
+    print(value)
+PY
+}
+
+check_json_field_equals() {
+  local url="$1"
+  local label="$2"
+  local key_path="$3"
+  local expected="$4"
+  local auth_header="${5:-}"
+  local body=""
+  local actual=""
+
+  body="$(fetch_json "$url" "$auth_header" || true)"
+  if [ -z "$body" ]; then
+    echo "fail: $label"
+    failures=$((failures + 1))
+    return 0
+  fi
+
+  actual="$(json_field "$key_path" "$body" 2>/dev/null || true)"
+  if [ "$actual" = "$expected" ]; then
+    echo "ok: $label"
+    return 0
+  fi
+
+  echo "fail: $label (expected $expected, got ${actual:-<missing>})"
+  failures=$((failures + 1))
+}
+
+check_json_has_key() {
+  local url="$1"
+  local label="$2"
+  local key_path="$3"
+  local auth_header="${4:-}"
+  local body=""
+
+  body="$(fetch_json "$url" "$auth_header" || true)"
+  if [ -z "$body" ]; then
+    echo "fail: $label"
+    failures=$((failures + 1))
+    return 0
+  fi
+
+  if json_field "$key_path" "$body" >/dev/null 2>&1; then
+    echo "ok: $label"
+    return 0
+  fi
+
+  echo "fail: $label"
+  failures=$((failures + 1))
+}
+
+check_compose_service_running cart-titan-api
+check_compose_service_running cart-titan-web
+check_compose_service_running cart-titan-postgres
+check_compose_service_running cart-titan-redis
+check_http_contains "http://127.0.0.1:${CART_TITAN_API_PORT}/health" "cart titan local api health" '"status"'
+check_http_head "http://127.0.0.1:${CART_TITAN_WEB_PORT}/" "cart titan local web"
+check_json_field_equals "${PUBLIC_API_BASE_URL}/build-info" "cart titan public build-info service" "service" "cart-titan-api"
+
+if [ -n "$EXPECTED_GIT_SHA" ]; then
+  check_json_field_equals "${PUBLIC_API_BASE_URL}/build-info" "cart titan public build-info git sha" "git_sha" "$EXPECTED_GIT_SHA"
+fi
+
+if [ -n "$EXPECTED_API_CONTRACT_VERSION" ]; then
+  check_json_field_equals "${PUBLIC_API_BASE_URL}/build-info" "cart titan public contract version" "api_contract_version" "$EXPECTED_API_CONTRACT_VERSION"
+fi
+
+ADMIN_TOKEN="$(mint_admin_token "$SMOKE_ADMIN_EMAIL" 2>/dev/null || true)"
+if [ -z "$ADMIN_TOKEN" ]; then
+  echo "fail: mint admin token for settings smoke"
+  failures=$((failures + 1))
+else
+  AUTH_HEADER="Authorization: Bearer ${ADMIN_TOKEN}"
+  check_json_has_key "${PUBLIC_API_BASE_URL}/settings/users/meta" "settings users meta" "role_options" "$AUTH_HEADER"
+  check_json_has_key "${PUBLIC_API_BASE_URL}/settings/users" "settings users directory" "items" "$AUTH_HEADER"
+  check_json_has_key "${PUBLIC_API_BASE_URL}/settings/coverage/meta" "settings coverage meta" "store_options" "$AUTH_HEADER"
+  check_json_has_key "${PUBLIC_API_BASE_URL}/settings/coverage" "settings coverage directory" "items" "$AUTH_HEADER"
+fi
+
+if [ "$failures" -gt 0 ]; then
+  echo "healthcheck failed with $failures issue(s)"
+  exit 1
+fi
+
+echo "healthcheck passed"

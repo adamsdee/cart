@@ -17,6 +17,7 @@ from app.repositories.delivery_rules import (
     list_same_day_eligibility_policies,
 )
 from app.services.delivery_rule_seed import _read_delivery_rule_workbook
+from app.services.reference_geography import resolve_zone_for_state
 from app.services.service_levels import canonical_service_level_code, compatible_service_level_codes
 from app.services.storefront_scope import UBY_STORE_CODE
 
@@ -172,7 +173,7 @@ def resolve_normalized_delivery_quote(db: Session, request: QuoteRequest) -> Quo
         return QuoteOutcome(
             status="priced",
             customer_charge_amount=fallback.customer_charge_amount,
-            matched_source="fallback",
+            matched_source="state_fallback" if fallback.state_code else "zone_fallback",
             reason_code=None,
         )
 
@@ -234,18 +235,27 @@ def _find_explicit_price(db: Session, request: QuoteRequest) -> DeliveryPriceRul
 
 def _find_fallback_rule(db: Session, request: QuoteRequest) -> DeliveryFallbackRule | None:
     matching_codes = compatible_service_level_codes(request.service_level_code)
+    resolved_zone_code = resolve_zone_for_state(db, request.state_code)
     return _select_storefront_candidate(
         [
             candidate
             for candidate in list_delivery_fallback_rules(db)
             if (
                 candidate.store_code == request.store_code
-                and candidate.state_code == request.state_code
                 and candidate.fulfillment_method_code == request.fulfillment_method_code
                 and candidate.service_level_code in matching_codes
                 and candidate.requires_unresolved_area
+                and (
+                    (candidate.state_code is not None and candidate.state_code == request.state_code)
+                    or (
+                        candidate.state_code is None
+                        and candidate.geopolitical_zone_code is not None
+                        and candidate.geopolitical_zone_code == resolved_zone_code
+                    )
+                )
             )
         ],
+        tie_breaker=lambda candidate: 0 if candidate.state_code is not None else 1,
     )
 
 

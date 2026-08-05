@@ -21,6 +21,8 @@ PERMISSION_DEFINITIONS: dict[str, str] = {
     "provider.assign": "Assign provider or pickup lane",
     "handover.record": "Record internal handover",
     "provider_status.update": "Record post-handover provider status",
+    "pickup.notification.send": "Send pickup-ready customer notification",
+    "pickup.collection.record": "Record customer pickup collection",
     "proof.capture": "Capture proof for handover or fulfillment",
     "delivery_cost.record": "Record actual provider delivery cost",
     "exception.manage": "Manage operational exceptions",
@@ -40,6 +42,12 @@ PERMISSION_DEFINITIONS: dict[str, str] = {
 
 
 ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
+    RoleDefinition(
+        code="provider_user",
+        label="Provider User",
+        description="External provider user limited to assigned delivery updates.",
+        permission_keys=(),
+    ),
     RoleDefinition(
         code="order_processor",
         label="Order Processor",
@@ -71,7 +79,15 @@ ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
         code="logistics_coordinator",
         label="Logistics Coordinator",
         description="Assigns provider or pickup lane and records handover.",
-        permission_keys=("queue.read", "order.read", "provider.assign", "handover.record", "proof.capture"),
+        permission_keys=(
+            "queue.read",
+            "order.read",
+            "provider.assign",
+            "handover.record",
+            "pickup.notification.send",
+            "pickup.collection.record",
+            "proof.capture",
+        ),
     ),
     RoleDefinition(
         code="logistics_tracker",
@@ -89,6 +105,8 @@ ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
             "provider.assign",
             "handover.record",
             "provider_status.update",
+            "pickup.notification.send",
+            "pickup.collection.record",
             "proof.capture",
             "delivery_cost.record",
             "exception.manage",

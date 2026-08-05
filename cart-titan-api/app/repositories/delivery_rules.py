@@ -6,11 +6,14 @@ from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
 from app.models.operations import (
+    DeliveryAreaCoverage,
     DeliveryArea,
     DeliveryAreaAlias,
     DeliveryFallbackRule,
     DeliveryPriceRule,
     DeliveryRouteEligibility,
+    ReferenceLga,
+    ReferenceState,
     SameDayEligibilityPolicy,
 )
 
@@ -40,6 +43,49 @@ def create_delivery_area_alias(db: Session, alias: DeliveryAreaAlias) -> Deliver
 
 def list_delivery_area_aliases(db: Session) -> list[DeliveryAreaAlias]:
     stmt: Select[tuple[DeliveryAreaAlias]] = select(DeliveryAreaAlias).where(DeliveryAreaAlias.is_active.is_(True)).order_by(DeliveryAreaAlias.alias_text.asc())
+    return list(db.scalars(stmt))
+
+
+def create_reference_state(db: Session, state: ReferenceState) -> ReferenceState:
+    db.add(state)
+    db.flush()
+    return state
+
+
+def list_reference_states(db: Session, *, include_inactive: bool = False) -> list[ReferenceState]:
+    stmt: Select[tuple[ReferenceState]] = select(ReferenceState)
+    if not include_inactive:
+        stmt = stmt.where(ReferenceState.is_active.is_(True))
+    stmt = stmt.order_by(ReferenceState.country_code.asc(), ReferenceState.state_name.asc())
+    return list(db.scalars(stmt))
+
+
+def create_reference_lga(db: Session, lga: ReferenceLga) -> ReferenceLga:
+    db.add(lga)
+    db.flush()
+    return lga
+
+
+def list_reference_lgas(db: Session, *, include_inactive: bool = False) -> list[ReferenceLga]:
+    stmt: Select[tuple[ReferenceLga]] = select(ReferenceLga)
+    if not include_inactive:
+        stmt = stmt.where(ReferenceLga.is_active.is_(True))
+    stmt = stmt.order_by(ReferenceLga.state_code.asc(), ReferenceLga.lga_name.asc())
+    return list(db.scalars(stmt))
+
+
+def create_delivery_area_coverage(db: Session, coverage: DeliveryAreaCoverage) -> DeliveryAreaCoverage:
+    db.add(coverage)
+    db.flush()
+    return coverage
+
+
+def list_delivery_area_coverage_rows(db: Session) -> list[DeliveryAreaCoverage]:
+    stmt: Select[tuple[DeliveryAreaCoverage]] = select(DeliveryAreaCoverage).order_by(
+        DeliveryAreaCoverage.store_code.asc(),
+        DeliveryAreaCoverage.delivery_area_code.asc(),
+        DeliveryAreaCoverage.reference_lga_code.asc(),
+    )
     return list(db.scalars(stmt))
 
 
@@ -97,7 +143,8 @@ def list_delivery_fallback_rules(db: Session, *, include_inactive: bool = False)
     if not include_inactive:
         stmt = stmt.where(DeliveryFallbackRule.is_active.is_(True))
     stmt = stmt.order_by(
-        DeliveryFallbackRule.state_code.asc(),
+        DeliveryFallbackRule.state_code.asc().nulls_last(),
+        DeliveryFallbackRule.geopolitical_zone_code.asc().nulls_last(),
         DeliveryFallbackRule.fulfillment_method_code.asc(),
         DeliveryFallbackRule.service_level_code.asc(),
     )

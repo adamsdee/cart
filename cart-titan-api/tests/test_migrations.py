@@ -27,19 +27,28 @@ def test_alembic_upgrade_head_creates_phase1_schema(tmp_path: Path, monkeypatch)
     assert "payment_transaction_snapshot" in table_names
     assert "delivery_area" in table_names
     assert "delivery_area_alias" in table_names
+    assert "delivery_area_coverage" in table_names
     assert "delivery_route_eligibility" in table_names
     assert "delivery_fallback_rule" in table_names
     assert "same_day_eligibility_policy" in table_names
     assert "delivery_price_rule" in table_names
     assert "delivery_quote_audit" in table_names
+    assert "reference_state" in table_names
+    assert "reference_lga" in table_names
 
     provider_columns = {column["name"] for column in inspector.get_columns("provider")}
     order_operation_columns = {column["name"] for column in inspector.get_columns("order_operation")}
+    fallback_columns = {column["name"] for column in inspector.get_columns("delivery_fallback_rule")}
     assert "service_codes" in provider_columns
     assert "coverage_codes" in provider_columns
     assert "fulfillment_method_codes" in provider_columns
     assert "approval_status" in provider_columns
     assert "service_level_code" in order_operation_columns
+    assert "coverage_code" in order_operation_columns
+    assert "delivery_area_code" in order_operation_columns
+    assert "state_code" in order_operation_columns
+    assert "same_day_policy_version_used" in order_operation_columns
+    assert "geopolitical_zone_code" in fallback_columns
 
 
 def test_alembic_upgrade_renames_extreme_service_levels_to_extended(tmp_path: Path, monkeypatch) -> None:

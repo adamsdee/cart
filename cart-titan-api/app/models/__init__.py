@@ -1,6 +1,7 @@
 from app.db.base import Base
 from app.models.auth import AuthPermission, AuthRole, AuthRolePermission, AuthUser, AuthUserRole
 from app.models.operations import (
+    DeliveryAreaCoverage,
     DeliveryArea,
     DeliveryAreaAlias,
     DeliveryFallbackRule,
@@ -23,6 +24,8 @@ from app.models.operations import (
     ProviderAllowedRoute,
     ProviderAssignment,
     ProviderStatusUpdate,
+    ReferenceLga,
+    ReferenceState,
     QualityCheck,
     RouteProofPolicy,
     SameDayEligibilityPolicy,
@@ -42,6 +45,7 @@ __all__ = [
     "AuthRolePermission",
     "AuthUser",
     "AuthUserRole",
+    "DeliveryAreaCoverage",
     "DeliveryArea",
     "DeliveryAreaAlias",
     "DeliveryFallbackRule",
@@ -65,6 +69,8 @@ __all__ = [
     "ProviderAllowedRoute",
     "ProviderAssignment",
     "ProviderStatusUpdate",
+    "ReferenceLga",
+    "ReferenceState",
     "QualityCheck",
     "ResolutionCase",
     "ResolutionEvent",

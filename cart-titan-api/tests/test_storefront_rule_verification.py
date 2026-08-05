@@ -193,7 +193,7 @@ def test_build_storefront_rule_verification_report_summarizes_counts_and_quotes(
 
         fallback_standard = next(item for item in report["fallback_quotes"] if item["service_level_code"] == "standard")
         assert fallback_standard["status"] == "priced"
-        assert fallback_standard["matched_source"] == "fallback"
+        assert fallback_standard["matched_source"] == "state_fallback"
         assert fallback_standard["customer_charge_amount"] == "3000.00"
 
 

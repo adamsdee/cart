@@ -178,7 +178,7 @@ def test_quote_parity_matches_workbook_active_prices_and_operational_fixtures(tm
                     expected=QuoteOutcome(
                         status="priced",
                         customer_charge_amount=Decimal("3500.00"),
-                        matched_source="fallback",
+                        matched_source="state_fallback",
                         reason_code=None,
                     ),
                 ),

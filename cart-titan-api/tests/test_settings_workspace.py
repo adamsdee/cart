@@ -91,7 +91,23 @@ def test_settings_user_meta_exposes_available_roles() -> None:
         assert "provider_user" in role_values
 
 
-def test_settings_admin_can_create_user_with_valid_role_codes() -> None:
+def test_settings_users_list_returns_seeded_admins() -> None:
+    with _build_session() as session:
+        _seed_admins(session)
+        client = _client(session)
+        _login(client, "ops1@buybetter.ng")
+
+        response = client.get("/settings/users")
+
+        assert response.status_code == 200
+        assert response.json()["total"] == 2
+        first = response.json()["items"][0]
+        assert "email" in first
+        assert "status" in first
+        assert "is_protected_admin" in first
+
+
+def test_settings_admin_can_create_user_with_generated_password_and_valid_role_codes() -> None:
     with _build_session() as session:
         _seed_admins(session)
         client = _client(session)
@@ -101,8 +117,10 @@ def test_settings_admin_can_create_user_with_valid_role_codes() -> None:
             "/settings/users",
             json={
                 "email": "felix@buybetter.ng",
-                "name": "Felix Aondohemba",
-                "password": "FelixTempPassword1!",
+                "first_name": "Felix",
+                "last_name": "Aondohemba",
+                "generate_password": True,
+                "send_welcome_email": False,
                 "role_codes": ["head_ops"],
             },
         )
@@ -111,10 +129,35 @@ def test_settings_admin_can_create_user_with_valid_role_codes() -> None:
         assert response.json()["email"] == "felix@buybetter.ng"
         assert response.json()["role_codes"] == ["head_ops"]
         assert response.json()["created_by"] == "ops1@buybetter.ng"
+        assert response.json()["temporary_password"]
+        assert response.json()["welcome_email"]["status"] == "not_requested"
 
         user = session.query(AuthUser).filter(AuthUser.email == "felix@buybetter.ng").one()
-        assert user.password_hash != "FelixTempPassword1!"
-        assert verify_password("FelixTempPassword1!", user.password_hash) is True
+        assert user.password_hash != response.json()["temporary_password"]
+        assert verify_password(response.json()["temporary_password"], user.password_hash) is True
+        assert user.first_name == "Felix"
+        assert user.last_name == "Aondohemba"
+
+
+def test_settings_admin_can_generate_password_draft_before_create() -> None:
+    with _build_session() as session:
+        _seed_admins(session)
+        client = _client(session)
+        _login(client, "ops1@buybetter.ng")
+
+        response = client.post(
+            "/settings/users/password-draft",
+            json={
+                "email": "felix@buybetter.ng",
+                "first_name": "Felix",
+                "last_name": "Aondohemba",
+                "role_codes": ["head_ops", "logistics_lead"],
+            },
+        )
+
+        assert response.status_code == 200
+        assert response.json()["temporary_password"]
+        assert response.json()["draft_token"]
 
 
 def test_settings_user_create_rejects_duplicate_email() -> None:
@@ -127,8 +170,10 @@ def test_settings_user_create_rejects_duplicate_email() -> None:
             "/settings/users",
             json={
                 "email": "felix@buybetter.ng",
-                "name": "Felix Aondohemba",
-                "password": "FelixTempPassword1!",
+                "first_name": "Felix",
+                "last_name": "Aondohemba",
+                "generate_password": True,
+                "send_welcome_email": False,
                 "role_codes": ["head_ops"],
             },
         )
@@ -138,8 +183,10 @@ def test_settings_user_create_rejects_duplicate_email() -> None:
             "/settings/users",
             json={
                 "email": "felix@buybetter.ng",
-                "name": "Felix Aondohemba",
-                "password": "FelixTempPassword1!",
+                "first_name": "Felix",
+                "last_name": "Aondohemba",
+                "generate_password": True,
+                "send_welcome_email": False,
                 "role_codes": ["head_ops"],
             },
         )
@@ -158,8 +205,10 @@ def test_settings_user_create_rejects_unknown_role() -> None:
             "/settings/users",
             json={
                 "email": "felix@buybetter.ng",
-                "name": "Felix Aondohemba",
-                "password": "FelixTempPassword1!",
+                "first_name": "Felix",
+                "last_name": "Aondohemba",
+                "generate_password": True,
+                "send_welcome_email": False,
                 "role_codes": ["god_mode"],
             },
         )

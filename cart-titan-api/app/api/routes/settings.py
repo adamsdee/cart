@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_db, require_permission
-from app.services.auth_admin import create_auth_user, get_auth_user_role_options
+from app.services.auth_admin import create_auth_user, generate_password_draft, get_auth_user_directory, get_auth_user_role_options
 from app.services.provider_directory import (
     approve_provider,
     attach_provider_contract_metadata,
@@ -112,6 +112,20 @@ def settings_user_meta(
     return get_auth_user_role_options()
 
 
+@router.get("/users")
+def settings_list_users(
+    search: str | None = Query(default=None),
+    role_code: str | None = Query(default=None),
+    status_filter: str | None = Query(default=None, alias="status"),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("admin.settings")),
+) -> dict:
+    _ensure_seeded(db)
+    return get_auth_user_directory(db, search=search, role_code=role_code, status_filter=status_filter, limit=limit, offset=offset)
+
+
 @router.post("/users")
 def settings_create_user(
     payload: dict,
@@ -120,6 +134,16 @@ def settings_create_user(
 ) -> dict:
     _ensure_seeded(db)
     return create_auth_user(db, auth=auth, payload=payload)
+
+
+@router.post("/users/password-draft")
+def settings_generate_user_password_draft(
+    payload: dict,
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("admin.settings")),
+) -> dict:
+    _ensure_seeded(db)
+    return generate_password_draft(payload)
 
 
 @router.get("/providers/{provider_code}")

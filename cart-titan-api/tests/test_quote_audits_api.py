@@ -124,6 +124,7 @@ def test_quote_audits_list_returns_paginated_filtered_rows_for_tech_users() -> N
         assert body["total"] == 1
         assert body["limit"] == 1
         assert body["offset"] == 0
+        assert body["summary"]["explicit_area"] == 1
         assert len(body["items"]) == 1
         assert body["items"][0]["id"] == first_id
         assert body["items"][0]["store_code"] == "trr"

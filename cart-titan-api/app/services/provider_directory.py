@@ -24,21 +24,21 @@ from app.services.token_auth import AuthContext
 
 
 SEEDED_PROVIDER_SPECS: tuple[dict, ...] = (
-    {"provider_code": "abc", "provider_name": "ABC", "provider_mode": "manual_update", "service_codes": ["interstate"], "coverage_codes": ["national"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Seeded from workbook evidence. Requires contact and contract completion."},
-    {"provider_code": "believe", "provider_name": "Believe Logistics", "provider_mode": "sheet_update", "service_codes": ["lagos_standard"], "coverage_codes": ["lagos_mainland"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Seeded from workbook evidence. Active use still needs operational confirmation."},
-    {"provider_code": "catena", "provider_name": "Catena", "provider_mode": "sheet_update", "service_codes": ["same_day", "lagos_standard"], "coverage_codes": ["lagos_mainland"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Seeded from workbook evidence. Same-day confirmed; mainland standard use should still be confirmed."},
-    {"provider_code": "dellyman", "provider_name": "Dellyman", "provider_mode": "sheet_update", "service_codes": ["lagos_standard"], "coverage_codes": ["lagos_mainland"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Seeded from workbook evidence. Requires contact and contract completion."},
-    {"provider_code": "dle_interstate", "provider_name": "DLE Interstate", "provider_mode": "manual_update", "service_codes": ["interstate"], "coverage_codes": ["national"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Seeded from workbook evidence. Requires contact and contract completion."},
-    {"provider_code": "dle_logistics", "provider_name": "DLE Logistics", "provider_mode": "sheet_update", "service_codes": ["lagos_standard"], "coverage_codes": ["lagos_mainland"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Seeded from workbook evidence. Requires contact and contract completion."},
-    {"provider_code": "fez", "provider_name": "Fez Logistics", "provider_mode": "api", "service_codes": ["lagos_standard"], "coverage_codes": ["lagos_mainland"], "fulfillment_method_codes": ["provider_delivery", "provider_pickup"], "delivery_integration_mode": "api", "pickup_integration_mode": "api", "delivery_integration_configured": False, "pickup_integration_configured": False, "integration_enabled": False, "supports_api": True, "default_cost_policy": "provider_quote", "notes": "Seeded from workbook evidence. Likely the provider referred to as Afest Logistics; naming should be confirmed."},
-    {"provider_code": "fez_interstate", "provider_name": "Fez Interstate", "provider_mode": "manual_update", "service_codes": ["interstate"], "coverage_codes": ["national"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Seeded from workbook evidence. Requires contact and contract completion."},
-    {"provider_code": "freightliner", "provider_name": "Freightliner Logistics", "provider_mode": "sheet_update", "service_codes": ["lagos_standard"], "coverage_codes": ["lagos_island"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Seeded from workbook evidence. Requires contact and contract completion."},
-    {"provider_code": "gig", "provider_name": "GIG", "provider_mode": "manual_update", "service_codes": ["interstate"], "coverage_codes": ["national"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Seeded from workbook evidence. Requires contact and contract completion."},
-    {"provider_code": "jopaz", "provider_name": "Jopaz", "provider_mode": "sheet_update", "service_codes": ["lagos_standard"], "coverage_codes": ["lagos_mainland"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Seeded from workbook evidence. Requires contact and contract completion."},
-    {"provider_code": "kiakia", "provider_name": "KiaKia", "provider_mode": "sheet_update", "service_codes": ["lagos_standard"], "coverage_codes": ["lagos_island"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Seeded from workbook evidence. Requires contact and contract completion."},
-    {"provider_code": "mr_joe", "provider_name": "Mr Joe", "provider_mode": "sheet_update", "service_codes": ["lagos_standard"], "coverage_codes": ["lagos_mainland"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Seeded from workbook evidence. Requires contact and contract completion."},
-    {"provider_code": "sendbox", "provider_name": "Sendbox", "provider_mode": "manual_update", "service_codes": ["interstate"], "coverage_codes": ["national"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Seeded from workbook evidence. Requires contact and contract completion."},
-    {"provider_code": "trips", "provider_name": "Trips Logistics", "provider_mode": "sheet_update", "service_codes": ["lagos_standard"], "coverage_codes": ["lagos_mainland"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Seeded from workbook evidence. Requires contact and contract completion."},
+    {"provider_code": "abc", "provider_name": "ABC", "provider_mode": "manual_update", "service_codes": ["standard", "extended"], "coverage_codes": ["interstate"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Interstate-only provider."},
+    {"provider_code": "believe", "provider_name": "Believe Logistics", "provider_mode": "sheet_update", "service_codes": ["same_day", "standard", "extended"], "coverage_codes": ["lagos_island", "lagos_mainland"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Island-first lane with mainland support."},
+    {"provider_code": "catena", "provider_name": "Catena", "provider_mode": "sheet_update", "service_codes": ["same_day", "standard", "extended"], "coverage_codes": ["lagos_mainland"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Mainland same-day and deferred delivery provider."},
+    {"provider_code": "dellyman", "provider_name": "Dellyman", "provider_mode": "sheet_update", "service_codes": ["standard", "extended"], "coverage_codes": ["lagos_mainland", "interstate"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Mainland and interstate deferred delivery provider."},
+    {"provider_code": "dle_interstate", "provider_name": "DLE Interstate", "provider_mode": "manual_update", "service_codes": ["standard", "extended"], "coverage_codes": ["interstate"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Interstate-only provider."},
+    {"provider_code": "dle_logistics", "provider_name": "DLE Logistics", "provider_mode": "sheet_update", "service_codes": ["standard", "extended"], "coverage_codes": ["lagos_mainland"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Mainland deferred delivery provider."},
+    {"provider_code": "fez", "provider_name": "Fez Logistics", "provider_mode": "api", "service_codes": ["standard", "extended"], "coverage_codes": ["lagos_mainland", "lagos_island"], "fulfillment_method_codes": ["provider_delivery", "provider_pickup"], "delivery_integration_mode": "api", "pickup_integration_mode": "api", "delivery_integration_configured": False, "pickup_integration_configured": False, "integration_enabled": False, "supports_api": True, "default_cost_policy": "provider_quote", "notes": "API-capable provider for Lagos dispatch and pickup handover."},
+    {"provider_code": "fez_interstate", "provider_name": "Fez Interstate", "provider_mode": "manual_update", "service_codes": ["standard", "extended"], "coverage_codes": ["interstate"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Interstate extension of Fez."},
+    {"provider_code": "freightliner", "provider_name": "Freightliner Logistics", "provider_mode": "sheet_update", "service_codes": ["standard", "extended"], "coverage_codes": ["lagos_island"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Island deferred delivery provider."},
+    {"provider_code": "gig", "provider_name": "GIG", "provider_mode": "manual_update", "service_codes": ["standard", "extended"], "coverage_codes": ["interstate"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Interstate-only provider."},
+    {"provider_code": "jopaz", "provider_name": "Jopaz", "provider_mode": "sheet_update", "service_codes": ["standard", "extended"], "coverage_codes": ["lagos_mainland"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Mainland deferred delivery provider."},
+    {"provider_code": "kiakia", "provider_name": "KiaKia", "provider_mode": "sheet_update", "service_codes": ["same_day", "standard", "extended"], "coverage_codes": ["lagos_island"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Island same-day and deferred delivery provider."},
+    {"provider_code": "mr_joe", "provider_name": "Mr Joe", "provider_mode": "sheet_update", "service_codes": ["same_day", "standard", "extended"], "coverage_codes": ["lagos_mainland"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Mainland same-day and deferred delivery provider."},
+    {"provider_code": "sendbox", "provider_name": "Sendbox", "provider_mode": "manual_update", "service_codes": ["standard", "extended"], "coverage_codes": ["international"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "International transfer provider."},
+    {"provider_code": "trips", "provider_name": "Trips Logistics", "provider_mode": "sheet_update", "service_codes": ["standard", "extended"], "coverage_codes": ["lagos_mainland", "lagos_island"], "fulfillment_method_codes": ["provider_delivery"], "default_cost_policy": "provider_quote", "requires_manual_update": True, "notes": "Lagos mainland and island deferred delivery provider."},
 )
 
 PROVIDER_MODE_OPTIONS: tuple[dict[str, str], ...] = (
@@ -51,14 +51,15 @@ PROVIDER_MODE_OPTIONS: tuple[dict[str, str], ...] = (
 
 SERVICE_CODE_OPTIONS: tuple[dict[str, str], ...] = (
     {"value": "same_day", "label": "Same day"},
-    {"value": "lagos_standard", "label": "Lagos standard"},
-    {"value": "interstate", "label": "Interstate"},
+    {"value": "standard", "label": "Standard"},
+    {"value": "extended", "label": "Extended"},
 )
 
 COVERAGE_CODE_OPTIONS: tuple[dict[str, str], ...] = (
     {"value": "lagos_mainland", "label": "Lagos mainland"},
     {"value": "lagos_island", "label": "Lagos island"},
-    {"value": "national", "label": "National"},
+    {"value": "interstate", "label": "Interstate"},
+    {"value": "international", "label": "International"},
 )
 
 FULFILLMENT_METHOD_OPTIONS: tuple[dict[str, str], ...] = (
@@ -86,6 +87,8 @@ COVERAGE_CODE_VALUES = {item["value"] for item in COVERAGE_CODE_OPTIONS}
 FULFILLMENT_METHOD_VALUES = {item["value"] for item in FULFILLMENT_METHOD_OPTIONS}
 INTEGRATION_MODE_VALUES = {item["value"] for item in INTEGRATION_MODE_OPTIONS}
 DEFAULT_COST_POLICY_VALUES = {item["value"] for item in DEFAULT_COST_POLICY_OPTIONS}
+LEGACY_PROVIDER_SERVICE_CODE_ALIASES = {"lagos_standard": "standard", "extreme": "extended"}
+LEGACY_PROVIDER_COVERAGE_CODE_ALIASES = {"national": "interstate"}
 
 
 @dataclass(frozen=True)
@@ -147,8 +150,8 @@ def create_provider_draft(db: Session, *, auth: AuthContext, payload: dict) -> d
             provider_code=provider_code,
             provider_name=provider_name,
             provider_mode=provider_mode,
-            service_codes=_clean_codes(payload.get("service_codes"), allowed_values=SERVICE_CODE_VALUES, field_name="service_codes"),
-            coverage_codes=_clean_codes(payload.get("coverage_codes"), allowed_values=COVERAGE_CODE_VALUES, field_name="coverage_codes"),
+            service_codes=_clean_service_codes(payload.get("service_codes")),
+            coverage_codes=_clean_coverage_codes(payload.get("coverage_codes")),
             fulfillment_method_codes=_clean_codes(
                 payload.get("fulfillment_method_codes"),
                 allowed_values=FULFILLMENT_METHOD_VALUES,
@@ -200,18 +203,8 @@ def update_provider_draft(db: Session, *, auth: AuthContext, provider_code: str,
         allowed_values=PROVIDER_MODE_VALUES,
         field_name="provider_mode",
     )
-    provider.service_codes = _clean_codes(
-        payload.get("service_codes"),
-        fallback=provider.service_codes,
-        allowed_values=SERVICE_CODE_VALUES,
-        field_name="service_codes",
-    )
-    provider.coverage_codes = _clean_codes(
-        payload.get("coverage_codes"),
-        fallback=provider.coverage_codes,
-        allowed_values=COVERAGE_CODE_VALUES,
-        field_name="coverage_codes",
-    )
+    provider.service_codes = _clean_service_codes(payload.get("service_codes"), fallback=provider.service_codes)
+    provider.coverage_codes = _clean_coverage_codes(payload.get("coverage_codes"), fallback=provider.coverage_codes)
     provider.fulfillment_method_codes = _clean_codes(
         payload.get("fulfillment_method_codes"),
         fallback=provider.fulfillment_method_codes,
@@ -399,7 +392,13 @@ def compute_provider_eligibility(provider: Provider) -> ProviderEligibility:
     )
 
 
-def provider_supports_assignment(provider: Provider, *, required_fulfillment_method_code: str | None) -> tuple[bool, str | None]:
+def provider_supports_assignment(
+    provider: Provider,
+    *,
+    required_fulfillment_method_code: str | None,
+    required_service_code: str | None = None,
+    required_coverage_code: str | None = None,
+) -> tuple[bool, str | None]:
     eligibility = compute_provider_eligibility(provider)
     if not provider.is_active:
         return False, "provider is inactive"
@@ -409,6 +408,10 @@ def provider_supports_assignment(provider: Provider, *, required_fulfillment_met
         return False, "provider master record is incomplete"
     if required_fulfillment_method_code and required_fulfillment_method_code not in provider.fulfillment_method_codes:
         return False, "provider does not support the required fulfillment method"
+    if required_service_code and required_service_code not in _canonical_service_codes(provider.service_codes):
+        return False, "provider does not support the required service level"
+    if required_coverage_code and required_coverage_code not in _canonical_coverage_codes(provider.coverage_codes):
+        return False, "provider does not cover the required lane"
     if required_fulfillment_method_code == "provider_pickup":
         if not provider.pickup_integration_configured or not provider.integration_enabled:
             return False, "provider pickup integration is not configured"
@@ -424,8 +427,8 @@ def _serialize_provider_summary(db: Session, provider: Provider) -> dict:
         "provider_code": provider.provider_code,
         "provider_name": provider.provider_name,
         "provider_mode": provider.provider_mode,
-        "service_codes": provider.service_codes,
-        "coverage_codes": provider.coverage_codes,
+        "service_codes": _canonical_service_codes(provider.service_codes),
+        "coverage_codes": _canonical_coverage_codes(provider.coverage_codes),
         "fulfillment_method_codes": provider.fulfillment_method_codes,
         "approval_status": provider.approval_status,
         "is_active": provider.is_active,
@@ -530,6 +533,50 @@ def _clean_codes(raw_value, *, fallback: list[str] | None = None, allowed_values
             detail=f"{field_name} contains unsupported values: {', '.join(invalid)}",
         )
     return cleaned
+
+
+def _clean_service_codes(raw_value, *, fallback: list[str] | None = None) -> list[str]:
+    if raw_value is not None and not isinstance(raw_value, list):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="coded capability fields must be arrays")
+    return _clean_codes(
+        _canonical_service_codes(raw_value if raw_value is not None else fallback),
+        fallback=_canonical_service_codes(fallback),
+        allowed_values=SERVICE_CODE_VALUES,
+        field_name="service_codes",
+    )
+
+
+def _clean_coverage_codes(raw_value, *, fallback: list[str] | None = None) -> list[str]:
+    if raw_value is not None and not isinstance(raw_value, list):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="coded capability fields must be arrays")
+    return _clean_codes(
+        _canonical_coverage_codes(raw_value if raw_value is not None else fallback),
+        fallback=_canonical_coverage_codes(fallback),
+        allowed_values=COVERAGE_CODE_VALUES,
+        field_name="coverage_codes",
+    )
+
+
+def _canonical_service_codes(values: list[str] | None) -> list[str]:
+    if not values:
+        return []
+    cleaned: list[str] = []
+    for value in values:
+        normalized = LEGACY_PROVIDER_SERVICE_CODE_ALIASES.get(str(value).strip(), str(value).strip())
+        if normalized and normalized not in cleaned:
+            cleaned.append(normalized)
+    return sorted(cleaned)
+
+
+def _canonical_coverage_codes(values: list[str] | None) -> list[str]:
+    if not values:
+        return []
+    cleaned: list[str] = []
+    for value in values:
+        normalized = LEGACY_PROVIDER_COVERAGE_CODE_ALIASES.get(str(value).strip(), str(value).strip())
+        if normalized and normalized not in cleaned:
+            cleaned.append(normalized)
+    return sorted(cleaned)
 
 
 def _clean_optional_text(raw_value, *, fallback: str | None = None) -> str | None:

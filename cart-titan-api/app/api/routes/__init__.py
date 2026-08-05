@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from app.api.routes.auth import router as auth_router
 from app.api.routes.diagnostics import router as diagnostics_router
 from app.api.routes.deliveries import router as deliveries_router
+from app.api.routes.exports import router as exports_router
 from app.api.routes.health import router as health_router
 from app.api.routes.ingest import router as ingest_router
 from app.api.routes.orders import router as orders_router
@@ -11,6 +12,7 @@ from app.api.routes.quotes import router as quotes_router
 from app.api.routes.resolutions import router as resolutions_router
 from app.api.routes.settings import router as settings_router
 from app.api.routes.storefront import router as storefront_router
+from app.api.routes.workspaces import router as workspaces_router
 
 router = APIRouter()
 router.include_router(auth_router)
@@ -21,6 +23,8 @@ router.include_router(orders_router)
 router.include_router(quotes_router)
 router.include_router(resolutions_router)
 router.include_router(deliveries_router)
+router.include_router(exports_router)
 router.include_router(settings_router)
 router.include_router(storefront_router)
+router.include_router(workspaces_router)
 router.include_router(health_router)

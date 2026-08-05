@@ -12,5 +12,6 @@ class AuthUserResponse(BaseModel):
     id: int
     email: str
     name: str
+    provider_code: str | None = None
     role_codes: list[str]
     permissions: list[str]

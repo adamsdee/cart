@@ -265,6 +265,100 @@ def test_fallback_rule_cannot_disable_unresolved_area_guard() -> None:
         assert response.json()["detail"] == "fallback rules must remain unresolved-area only"
 
 
+def test_coverage_directory_lists_default_area_rows_and_can_toggle_visibility() -> None:
+    with _build_session() as session:
+        _seed_admins(session)
+        create_delivery_area(
+            session,
+            DeliveryArea(
+                delivery_area_code="agungi",
+                store_code="trr",
+                state_code="LA",
+                city_label="Agungi",
+                zone_group_code="dual_option",
+                is_active=True,
+            ),
+        )
+        session.commit()
+
+        client = _client(session)
+        _login(client, "ops1@buybetter.ng")
+
+        directory = client.get("/settings/coverage")
+        assert directory.status_code == 200
+        items = directory.json()["items"]
+        assert len(items) == 1
+        assert items[0]["mapping_scope"] == "delivery_area_default"
+        assert items[0]["visible"] is True
+
+        updated = client.patch(
+            "/settings/coverage",
+            json={
+                "store_code": "trr",
+                "delivery_area_code": "agungi",
+                "visible": False,
+            },
+        )
+        assert updated.status_code == 200
+        assert updated.json()["visible"] is False
+
+        refreshed = client.get("/settings/coverage")
+        assert refreshed.status_code == 200
+        assert refreshed.json()["items"][0]["visible"] is False
+
+
+def test_fallback_rule_can_be_created_for_zone_scope() -> None:
+    with _build_session() as session:
+        _seed_admins(session)
+        client = _client(session)
+        _login(client, "ops1@buybetter.ng")
+
+        response = client.post(
+            "/settings/fallback-rules",
+            json={
+                "store_code": "trr",
+                "scope_type": "zone",
+                "geopolitical_zone_code": "south_west",
+                "fulfillment_method_code": "delivery",
+                "service_level_code": "standard",
+                "customer_charge_amount": "3300.00",
+                "currency_code": "NGN",
+                "source_note": "regional fallback",
+            },
+        )
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["scope_type"] == "zone"
+        assert body["state_code"] is None
+        assert body["geopolitical_zone_code"] == "south_west"
+        assert body["customer_charge_amount"] == "3300.00"
+
+
+def test_reference_state_bootstrap_and_geography_import_routes_work() -> None:
+    with _build_session() as session:
+        _seed_admins(session)
+        client = _client(session)
+        _login(client, "ops1@buybetter.ng")
+
+        bootstrap = client.post("/settings/coverage/reference-states/bootstrap")
+        assert bootstrap.status_code == 200
+        assert bootstrap.json()["created"] >= 1
+
+        imported = client.post(
+            "/settings/coverage/reference-geography/import",
+            json={
+                "lgas": [
+                    {"state_code": "LA", "lga_code": "eti_osa", "lga_name": "Eti-Osa"},
+                    {"state_code": "LA", "lga_code": "ikeja", "lga_name": "Ikeja"},
+                ]
+            },
+        )
+        assert imported.status_code == 200
+        assert imported.json()["created_lgas"] == 2
+        assert imported.json()["lga_count"] >= 2
+
+
 def _seed_same_day_policy_history(session: Session) -> str:
     original = create_same_day_eligibility_policy(
         session,

@@ -23,6 +23,10 @@ services:
     restart: unless-stopped
     env_file:
       - ./backend.env
+    environment:
+      CART_TITAN_BUILD_GIT_SHA: ${CART_TITAN_BUILD_GIT_SHA:-unknown}
+      CART_TITAN_BUILD_TIMESTAMP_UTC: ${CART_TITAN_BUILD_TIMESTAMP_UTC:-unknown}
+      CART_TITAN_API_CONTRACT_VERSION: ${CART_TITAN_API_CONTRACT_VERSION:-cart-titan-2026-08-04.1}
     depends_on:
       - cart-titan-postgres
       - cart-titan-redis
@@ -41,6 +45,7 @@ services:
       - cart-titan-api
     ports:
       - "127.0.0.1:${CART_TITAN_WEB_PORT:-13100}:80"
+      - "${CART_TITAN_PRIVATE_BIND_HOST:-10.20.0.6}:${CART_TITAN_WEB_PORT:-13100}:80"
 
 volumes:
   cart-titan-postgres-data:

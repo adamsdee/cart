@@ -1,0 +1,47 @@
+services:
+  cart-titan-postgres:
+    image: postgres:16
+    container_name: cart-titan-postgres
+    restart: unless-stopped
+    env_file:
+      - ./postgres.env
+    volumes:
+      - cart-titan-postgres-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${CART_TITAN_POSTGRES_PORT:-54339}:5432"
+
+  cart-titan-redis:
+    image: redis:7-alpine
+    container_name: cart-titan-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+
+  cart-titan-api:
+    image: ${CART_TITAN_API_IMAGE:-ghcr.io/adminbuybetter/cart-titan-api:prod-latest}
+    container_name: cart-titan-api
+    restart: unless-stopped
+    env_file:
+      - ./backend.env
+    environment:
+      CART_TITAN_BUILD_GIT_SHA: ${CART_TITAN_BUILD_GIT_SHA:-unknown}
+      CART_TITAN_BUILD_TIMESTAMP_UTC: ${CART_TITAN_BUILD_TIMESTAMP_UTC:-unknown}
+      CART_TITAN_API_CONTRACT_VERSION: ${CART_TITAN_API_CONTRACT_VERSION:-cart-titan-2026-08-04.1}
+    depends_on:
+      - cart-titan-postgres
+      - cart-titan-redis
+    ports:
+      - "127.0.0.1:${CART_TITAN_API_PORT:-18100}:8100"
+      - "${CART_TITAN_PRIVATE_BIND_HOST:-10.20.0.6}:${CART_TITAN_API_PORT:-18100}:8100"
+
+  cart-titan-web:
+    image: ${CART_TITAN_WEB_IMAGE:-ghcr.io/adminbuybetter/cart-titan-web:prod-latest}
+    container_name: cart-titan-web
+    restart: unless-stopped
+    depends_on:
+      - cart-titan-api
+    ports:
+      - "127.0.0.1:${CART_TITAN_WEB_PORT:-13100}:80"
+      - "${CART_TITAN_PRIVATE_BIND_HOST:-10.20.0.6}:${CART_TITAN_WEB_PORT:-13100}:80"
+
+volumes:
+  cart-titan-postgres-data:

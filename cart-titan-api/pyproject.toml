@@ -12,6 +12,7 @@ dependencies = [
   "alembic>=1.16.0,<2.0.0",
   "boto3>=1.39.0,<2.0.0",
   "fastapi>=0.115.0,<1.0.0",
+  "httpx>=0.27.0,<1.0.0",
   "psycopg[binary]>=3.2.1,<4.0.0",
   "pydantic-settings>=2.4.0,<3.0.0",
   "python-multipart>=0.0.20,<1.0.0",
@@ -23,14 +24,15 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-  "httpx>=0.27.0,<1.0.0",
   "pytest>=8.3.2,<9.0.0",
 ]
 
 [project.scripts]
 cart-titan-api = "app.main:main"
 cart-titan-bootstrap-auth = "app.cli.bootstrap_auth:main"
+cart-titan-sync-rbac = "app.cli.sync_rbac:main"
 cart-titan-import-delivery-rules = "app.cli.import_delivery_rules:main"
+cart-titan-import-reference-geography = "app.cli.import_reference_geography:main"
 cart-titan-migrate = "app.cli.migrate:main"
 cart-titan-run-delivery-quote-parity = "app.cli.run_delivery_quote_parity:main"
 cart-titan-verify-storefront-rules = "app.cli.verify_storefront_rules:main"

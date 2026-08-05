@@ -229,6 +229,10 @@ def list_fulfillment_events(db: Session, order_operation_id: UUID) -> list[Fulfi
     )
 
 
+def get_fulfillment_event(db: Session, fulfillment_event_id: UUID) -> FulfillmentEvent | None:
+    return db.get(FulfillmentEvent, fulfillment_event_id)
+
+
 def list_resolution_events(db: Session, order_operation_id: UUID) -> list[ResolutionEvent]:
     return list(
         db.scalars(

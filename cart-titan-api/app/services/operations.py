@@ -680,7 +680,7 @@ def get_timeline(db: Session, order_operation_id: UUID) -> list[TimelineEntry]:
         for row in list_resolution_events(db, order_operation_id)
     )
     events.extend(_build_overdue_timeline_entries(db, context, workflow_events))
-    events.sort(key=lambda row: row.occurred_at, reverse=True)
+    events.sort(key=lambda row: _as_utc(row.occurred_at), reverse=True)
     return events
 
 

@@ -55,3 +55,9 @@ def require_permission(permission: str):
         return auth
 
     return dependency
+
+
+def require_provider_user(auth: AuthContext = Depends(get_auth_context)) -> AuthContext:
+    if "provider_user" not in auth.role_codes or not auth.provider_code:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+    return auth

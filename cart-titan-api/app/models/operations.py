@@ -193,6 +193,47 @@ class DeliveryAreaAlias(TimestampMixin, UUIDPrimaryKeyMixin, Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
 
+class ReferenceState(TimestampMixin, UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "reference_state"
+    __table_args__ = (UniqueConstraint("country_code", "state_code", name="uq_reference_state_country_state"),)
+
+    country_code: Mapped[str] = mapped_column(String(8), nullable=False, default="NG")
+    state_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    state_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    geopolitical_zone_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class ReferenceLga(TimestampMixin, UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "reference_lga"
+    __table_args__ = (UniqueConstraint("country_code", "state_code", "lga_code", name="uq_reference_lga_state_lga"),)
+
+    country_code: Mapped[str] = mapped_column(String(8), nullable=False, default="NG")
+    state_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    lga_code: Mapped[str] = mapped_column(String(120), nullable=False)
+    lga_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+
+class DeliveryAreaCoverage(TimestampMixin, UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "delivery_area_coverage"
+    __table_args__ = (
+        UniqueConstraint(
+            "store_code",
+            "delivery_area_code",
+            "reference_lga_code",
+            name="uq_delivery_area_coverage_store_area_lga",
+        ),
+    )
+
+    store_code: Mapped[str] = mapped_column(String(80), nullable=False)
+    delivery_area_code: Mapped[str] = mapped_column(String(120), nullable=False)
+    reference_lga_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    visible: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    serviceable: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    source_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class DeliveryRouteEligibility(TimestampMixin, UUIDPrimaryKeyMixin, Base):
     __tablename__ = "delivery_route_eligibility"
 
@@ -214,7 +255,8 @@ class DeliveryFallbackRule(TimestampMixin, UUIDPrimaryKeyMixin, Base):
 
     store_code: Mapped[str] = mapped_column(String(80), nullable=False)
     channel_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
-    state_code: Mapped[str] = mapped_column(String(32), nullable=False)
+    state_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    geopolitical_zone_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     fulfillment_method_code: Mapped[str] = mapped_column(String(80), nullable=False)
     service_level_code: Mapped[str] = mapped_column(String(80), nullable=False)
     customer_charge_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
@@ -325,6 +367,13 @@ class OrderOperation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     channel_code: Mapped[str] = mapped_column(String(80), nullable=False)
     route_code: Mapped[str] = mapped_column(ForeignKey("fulfillment_route.route_code"), nullable=False)
     service_level_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    coverage_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    delivery_area_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    state_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    same_day_policy_version_used: Mapped[UUID | None] = mapped_column(
+        ForeignKey("same_day_eligibility_policy.id"),
+        nullable=True,
+    )
     current_status: Mapped[str] = mapped_column(String(64), nullable=False)
     payment_state: Mapped[str] = mapped_column(String(64), nullable=False)
     is_actionable: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
