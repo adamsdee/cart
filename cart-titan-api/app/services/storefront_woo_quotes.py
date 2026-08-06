@@ -23,6 +23,8 @@ from app.services.storefront_config_cache import get_storefront_config_snapshot
 class ResolvedArea:
     delivery_area_code: str | None
     delivery_area_label: str | None
+    state_code: str | None
+    zone_group_code: str | None
     resolution_source: str
 
 
@@ -118,6 +120,9 @@ def _build_delivery_options(
                 "metadata": {
                     "area_code": area.delivery_area_code,
                     "area_label": area.delivery_area_label,
+                    "state_code": area.state_code or payload.customer_context.state_code,
+                    "coverage_code": _coverage_code_for_delivery_area(area),
+                    "zone_group_code": area.zone_group_code,
                     "decision_status": outcome.status,
                     "reason_code": outcome.reason_code,
                     "resolution_source": outcome.matched_source or area.resolution_source,
@@ -201,22 +206,60 @@ def _resolve_area(snapshot, delivery_area_code: str | None, city_name: str | Non
     by_code = {area.delivery_area_code: area for area in areas}
     if delivery_area_code and delivery_area_code in by_code:
         area = by_code[delivery_area_code]
-        return ResolvedArea(delivery_area_code=area.delivery_area_code, delivery_area_label=area.city_label, resolution_source="explicit_area")
+        return ResolvedArea(
+            delivery_area_code=area.delivery_area_code,
+            delivery_area_label=area.city_label,
+            state_code=area.state_code,
+            zone_group_code=area.zone_group_code,
+            resolution_source="explicit_area",
+        )
     normalized_area_code = _normalize(delivery_area_code)
     if normalized_area_code:
         for area in areas:
             if _normalize(area.delivery_area_code) == normalized_area_code:
-                return ResolvedArea(delivery_area_code=area.delivery_area_code, delivery_area_label=area.city_label, resolution_source="explicit_area")
+                return ResolvedArea(
+                    delivery_area_code=area.delivery_area_code,
+                    delivery_area_label=area.city_label,
+                    state_code=area.state_code,
+                    zone_group_code=area.zone_group_code,
+                    resolution_source="explicit_area",
+                )
     normalized_city = _normalize(city_name)
     if normalized_city:
         for area in areas:
             if _normalize(area.city_label) == normalized_city or _normalize(area.delivery_area_code) == normalized_city:
-                return ResolvedArea(delivery_area_code=area.delivery_area_code, delivery_area_label=area.city_label, resolution_source="explicit_area")
+                return ResolvedArea(
+                    delivery_area_code=area.delivery_area_code,
+                    delivery_area_label=area.city_label,
+                    state_code=area.state_code,
+                    zone_group_code=area.zone_group_code,
+                    resolution_source="explicit_area",
+                )
         for alias in aliases:
             if _normalize(alias.alias_text) == normalized_city and alias.delivery_area_code in by_code:
                 area = by_code[alias.delivery_area_code]
-                return ResolvedArea(delivery_area_code=area.delivery_area_code, delivery_area_label=area.city_label, resolution_source="alias")
-    return ResolvedArea(delivery_area_code=None, delivery_area_label=None, resolution_source="lagos_fallback")
+                return ResolvedArea(
+                    delivery_area_code=area.delivery_area_code,
+                    delivery_area_label=area.city_label,
+                    state_code=area.state_code,
+                    zone_group_code=area.zone_group_code,
+                    resolution_source="alias",
+                )
+    return ResolvedArea(
+        delivery_area_code=None,
+        delivery_area_label=None,
+        state_code=None,
+        zone_group_code=None,
+        resolution_source="lagos_fallback",
+    )
+
+
+def _coverage_code_for_delivery_area(area: ResolvedArea) -> str | None:
+    if not area.delivery_area_code:
+        return None
+    if area.zone_group_code in {"lagos_mainland", "lagos_island", "interstate", "international"}:
+        return area.zone_group_code
+    return "interstate"
 
 
 def _normalize(value: str | None) -> str:

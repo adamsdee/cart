@@ -45,11 +45,13 @@ def ensure_standard_delivery_seed(db: Session) -> dict[str, int]:
                     delivery_area_code=area_code,
                     state_code=state_code,
                     city_label=f"{state_code} standard delivery",
-                    zone_group_code=None,
+                    zone_group_code="interstate",
                     is_active=True,
                 ),
             )
             created_areas += 1
+        elif area.zone_group_code != "interstate":
+            area.zone_group_code = "interstate"
 
         lgas = list(
             db.scalars(

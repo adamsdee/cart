@@ -171,6 +171,33 @@ def test_storefront_woo_quotes_returns_delivery_and_pickup_options() -> None:
         assert all(option["mode"] == "delivery" for option in body["options"])
 
 
+def test_storefront_woo_quotes_includes_delivery_mapping_metadata_for_woo_order_meta() -> None:
+    with _build_session() as session:
+        _seed_quote_foundation(session)
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.post(
+            "/api/v1/storefront/woo/quotes",
+            json={
+                "channel": "woocommerce",
+                "store_code": "trr",
+                "currency": "NGN",
+                "requested_at": "2026-07-14T10:00:00+01:00",
+                "cart": {"subtotal_amount": 11850, "lines": []},
+                "customer_context": {"country_code": "NG", "state_code": "LA", "city_name": "Agungi"},
+                "fulfillment_intent": {"mode": "delivery"},
+            },
+        )
+
+        assert response.status_code == 200
+        same_day = next(option for option in response.json()["options"] if option["option_code"] == "delivery.same_day.agungi")
+        assert same_day["metadata"]["area_code"] == "agungi"
+        assert same_day["metadata"]["state_code"] == "LA"
+        assert same_day["metadata"]["coverage_code"] == "interstate"
+        assert same_day["metadata"]["zone_group_code"] == "dual_option"
+
+
 def test_storefront_woo_quotes_emits_extended_option_code_for_legacy_extreme_rows() -> None:
     with _build_session() as session:
         _seed_quote_foundation(session)

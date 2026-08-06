@@ -103,6 +103,54 @@ def test_ymir_ingest_resolves_state_and_coverage_from_delivery_area() -> None:
     app.dependency_overrides.clear()
 
 
+def test_ymir_ingest_treats_non_provider_area_group_as_interstate_coverage() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+    session.add(
+        DeliveryArea(
+            store_code="woocommerce",
+            delivery_area_code="agungi",
+            state_code="LA",
+            city_label="Agungi",
+            zone_group_code="dual_option",
+        )
+    )
+    session.commit()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "433741",
+        "canonical_ref": "woo_order:433741",
+        "occurred_at": "2026-07-09T10:30:00",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "433741",
+            "occurred_at": "2026-07-09T10:30:00",
+            "service_level_code": "standard",
+            "delivery_area_code": "agungi",
+            "checkout_delivery_charge_amount": 3000.0,
+            "customer": {"name": "Jane Doe", "email": "jane@example.com", "phone": "08000000000"},
+            "line_items": [{"sku": "SKU123", "quantity": 1.0, "unit_price": 4500.0, "name": "CeraVe Cream 200ml"}],
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=payload)
+
+    assert response.status_code == 202
+    operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "433741").one()
+    assert operation.delivery_area_code == "agungi"
+    assert operation.state_code == "LA"
+    assert operation.coverage_code == "interstate"
+
+    app.dependency_overrides.clear()
+
+
 def test_ymir_ingest_can_create_store_pickup_route_from_payload() -> None:
     engine = build_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)

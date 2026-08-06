@@ -186,6 +186,8 @@ def _resolve_delivery_area(db: Session, *, store_code: str, delivery_area_code: 
 def _infer_coverage_code(area: DeliveryArea | None) -> str | None:
     if area and area.zone_group_code in {"lagos_mainland", "lagos_island", "interstate", "international"}:
         return area.zone_group_code
+    if area is not None:
+        return "interstate"
     return None
 
 
