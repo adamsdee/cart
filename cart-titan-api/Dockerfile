@@ -13,6 +13,7 @@ RUN apt-get update \
 COPY pyproject.toml README.md alembic.ini /app/
 COPY alembic /app/alembic
 COPY app /app/app
+COPY data /app/data
 
 RUN python -m pip install --upgrade pip \
     && python -m pip install .
