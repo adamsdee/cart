@@ -12,7 +12,15 @@ orders.buybetter.ng, provider.orders.buybetter.ng, pickup.orders.buybetter.ng {
   encode gzip zstd
   import security_headers
 
-  handle /api/* {
+  # Storefront routes are defined with the /api/v1 prefix in the API.
+  handle /api/v1/storefront/* {
+    reverse_proxy 127.0.0.1:18100 {
+      header_down -Server
+    }
+  }
+
+  # Browser-facing API routes are mounted at /api publicly but not in the API.
+  handle_path /api/* {
     reverse_proxy 127.0.0.1:18100 {
       header_down -Server
     }

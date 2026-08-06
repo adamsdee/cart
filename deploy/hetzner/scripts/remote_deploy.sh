@@ -26,46 +26,13 @@ compose() {
   )
 }
 
-run_migrations_with_retry() {
-  local attempts="${MIGRATION_RETRY_ATTEMPTS:-8}"
-  local delay="${MIGRATION_RETRY_DELAY_SECONDS:-5}"
-  local attempt
-
-  for attempt in $(seq 1 "$attempts"); do
-    if compose run --rm cart-titan-api sh -lc "cd /app && cart-titan-migrate"; then
-      echo "==> migrations applied"
-      return 0
-    fi
-
-    if [ "$attempt" -lt "$attempts" ]; then
-      echo "==> migration attempt ${attempt}/${attempts} failed, retrying in ${delay}s"
-      sleep "$delay"
-    fi
-  done
-
-  echo "==> migrations failed after ${attempts} attempt(s)" >&2
-  return 1
-}
-
-run_rbac_sync_with_retry() {
-  local attempts="${RBAC_SYNC_RETRY_ATTEMPTS:-8}"
-  local delay="${RBAC_SYNC_RETRY_DELAY_SECONDS:-5}"
-  local attempt
-
-  for attempt in $(seq 1 "$attempts"); do
-    if compose run --rm cart-titan-api sh -lc "cd /app && cart-titan-sync-rbac"; then
-      echo "==> rbac synced"
-      return 0
-    fi
-
-    if [ "$attempt" -lt "$attempts" ]; then
-      echo "==> rbac sync attempt ${attempt}/${attempts} failed, retrying in ${delay}s"
-      sleep "$delay"
-    fi
-  done
-
-  echo "==> rbac sync failed after ${attempts} attempt(s)" >&2
-  return 1
+pull_app_images() {
+  (
+    cd "$DEPLOY_ROOT"
+    timeout "${IMAGE_PULL_TIMEOUT_SECONDS:-180}" \
+      docker compose --env-file stack.env -f "$(basename "$COMPOSE_FILE")" \
+      pull --quiet cart-titan-api cart-titan-web
+  )
 }
 
 echo "==> ensuring stateful services are running"
@@ -73,18 +40,20 @@ compose up -d cart-titan-postgres cart-titan-redis
 
 if [ "${SKIP_IMAGE_PULL:-false}" != "true" ]; then
   echo "==> pulling cart titan app images"
-  compose pull cart-titan-api cart-titan-web
+  pull_app_images
 else
   echo "==> skipping image pull because SKIP_IMAGE_PULL=true"
 fi
 
 echo "==> migrating cart titan schema"
-run_migrations_with_retry
+compose run --rm --no-deps cart-titan-api sh -lc "cd /app && cart-titan-migrate"
+echo "==> migrations applied"
 
 echo "==> syncing cart titan rbac"
-run_rbac_sync_with_retry
+compose run --rm --no-deps cart-titan-api sh -lc "cd /app && cart-titan-sync-rbac"
+echo "==> rbac synced"
 
 echo "==> applying cart titan runtime stack"
-compose up -d --remove-orphans
+compose up -d --remove-orphans --pull never
 
 echo "==> cart titan deploy complete"
