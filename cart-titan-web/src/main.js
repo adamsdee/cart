@@ -3678,9 +3678,11 @@ const renderItemsDrawerCard = (detail, lineSubtotal) => {
                 <div>
                   <div class="ct-item-name">${escapeHtml(line.product_name_snapshot || line.sku || line.id || "Item")}</div>
                   <div class="ct-item-variant">${escapeHtml(line.variant_name_snapshot || "No variant captured")}</div>
-                  <div class="ct-item-meta-line">Quantity ${escapeHtml(line.quantity_ordered)}</div>
                 </div>
-                <span class="ct-item-total">${money(line.line_total_amount)}</span>
+                <div class="ct-item-metrics">
+                  <span class="ct-item-qty">Qty ${escapeHtml(line.quantity_ordered)}</span>
+                  <span class="ct-item-total">${money(line.line_total_amount)}</span>
+                </div>
               </div>
             `,
           )
@@ -3714,31 +3716,31 @@ const renderPaymentEvidenceCard = (detail, latestPayment) => {
       ${
         latestPayment
           ? `
-            <div class="ct-detail-rows">
-              <div class="ct-detail-row">
-                <span>Provider</span>
+            <div class="ct-evidence-grid">
+              <article class="ct-evidence-tile">
+                <span class="ct-evidence-key">Provider</span>
                 <strong>${escapeHtml(titleCase(latestPayment.payment_provider_code || "manual review"))}</strong>
-              </div>
-              <div class="ct-detail-row">
-                <span>Verification</span>
+              </article>
+              <article class="ct-evidence-tile">
+                <span class="ct-evidence-key">Verification</span>
                 <strong>${escapeHtml(titleCase(latestPayment.verification_status || "verified"))}</strong>
-              </div>
-              <div class="ct-detail-row">
-                <span>Payment state</span>
+              </article>
+              <article class="ct-evidence-tile">
+                <span class="ct-evidence-key">Payment state</span>
                 <strong>${escapeHtml(titleCase(latestPayment.payment_status || detail.payment_state || "unknown"))}</strong>
-              </div>
-              <div class="ct-detail-row">
-                <span>Settlement</span>
+              </article>
+              <article class="ct-evidence-tile">
+                <span class="ct-evidence-key">Settlement</span>
                 <strong>${escapeHtml(titleCase(latestPayment.settlement_status || "not_captured_yet"))}</strong>
-              </div>
-              <div class="ct-detail-row">
-                <span>Reference</span>
+              </article>
+              <article class="ct-evidence-tile">
+                <span class="ct-evidence-key">Reference</span>
                 <strong class="ct-mono">${escapeHtml(latestPayment.provider_transaction_ref || "No reference captured")}</strong>
-              </div>
-              <div class="ct-detail-row">
-                <span>Captured amount</span>
+              </article>
+              <article class="ct-evidence-tile">
+                <span class="ct-evidence-key">Captured amount</span>
                 <strong>${money(latestPayment.amount_captured || detail.order_total_amount)}</strong>
-              </div>
+              </article>
             </div>
           `
           : `
@@ -3784,6 +3786,11 @@ const needsManualFinancePaymentReview = (detail) => {
 
 const renderFinanceDrawerWorkspace = (detail, caseId) => {
   if (!canFinanceLane()) return "";
+  const laneState =
+    detail.current_status === "finance_review" ? "Finance is actively holding this order." : "No active finance hold is open on this order.";
+  const actionHint = caseId
+    ? "Use the top-right action menu for payment review, refund effect, and finance notes on the open case."
+    : "Finance actions stay in the top-right action menu when a payment exception, settlement issue, or refund case exists.";
   return `
     <section class="order-detail-card">
       <div class="order-detail-card-head">
@@ -3792,25 +3799,12 @@ const renderFinanceDrawerWorkspace = (detail, caseId) => {
           <h3>Finance review</h3>
         </div>
       </div>
-      <div class="ct-detail-rows">
-        <div class="ct-detail-row">
-          <span>Finance lane</span>
-          <strong>${detail.current_status === "finance_review" ? "Currently holding this order" : "No active finance hold"}</strong>
-        </div>
-        <div class="ct-detail-row">
-          <span>Refund readiness</span>
-          <strong>${escapeHtml(financeRefundReadinessCopy(detail))}</strong>
-        </div>
-        <div class="ct-detail-row">
-          <span>Workspace visibility</span>
-          <strong>Finance and admin only</strong>
-        </div>
-        <div class="ct-detail-row">
-          <span>How to act</span>
-          <strong>Use the top-right actions menu for notes, payment review, refunds, and exceptions.</strong>
-        </div>
+      <div class="order-detail-copy-stack">
+        <strong>${escapeHtml(laneState)}</strong>
+        <span>${escapeHtml(financeRefundReadinessCopy(detail))}</span>
       </div>
-      ${caseId ? `<div class="ct-detail-note"><strong>Open finance case</strong><span>This order already has a finance-relevant case open. Approval and refund-effect actions stay in the action menu.</span></div>` : ""}
+      <p class="ct-finance-note">${escapeHtml(actionHint)}</p>
+      ${caseId ? `<div class="ct-detail-note"><strong>Open finance case</strong><span>This order already has a finance-relevant case open and is visible only to finance and admin roles.</span></div>` : ""}
     </section>
   `;
 };
@@ -4109,34 +4103,17 @@ const renderCustomerCommsSection = () => {
       </div>
       ${state.activeDetail ? `<button class="dub-button dub-button-outline compact-btn" data-open-customer-comms-page="${escapeHtml(state.activeDetail.id)}">Open message page</button>` : ""}
     </div>
-    <div class="ct-detail-rows">
-      <div class="ct-detail-row">
-        <span>Delivered</span>
-        <strong>${escapeHtml(summary.sent)}</strong>
-      </div>
-      <div class="ct-detail-row">
-        <span>Needs retry</span>
-        <strong>${escapeHtml(summary.retryable || summary.failed || 0)}</strong>
-      </div>
-      <div class="ct-detail-row">
-        <span>In flight</span>
-        <strong>${escapeHtml((summary.pending || 0) + (summary.processing || 0))}</strong>
-      </div>
-      <div class="ct-detail-row">
-        <span>Latest status</span>
-        <strong>${escapeHtml(latestItem ? titleCase(latestItem.status) : "No activity")}</strong>
-      </div>
-      ${
-        comms.source_ref
-          ? `
-            <div class="ct-detail-row">
-              <span>Ymir source ref</span>
-              <strong class="ct-mono">${escapeHtml(comms.source_ref)}</strong>
-            </div>
-          `
-          : ""
-      }
+    <div class="ct-comms-stats">
+      <div class="ct-comms-stat"><b>${escapeHtml(summary.sent)}</b>Delivered</div>
+      <div class="ct-comms-stat"><b>${escapeHtml(summary.retryable || summary.failed || 0)}</b>Needs retry</div>
+      <div class="ct-comms-stat"><b>${escapeHtml((summary.pending || 0) + (summary.processing || 0))}</b>In flight</div>
+      <div class="ct-comms-stat"><b>${escapeHtml(latestItem ? titleCase(latestItem.status) : "No activity")}</b>Latest status</div>
     </div>
+    ${
+      comms.source_ref
+        ? `<p class="muted order-detail-footnote"><span class="ct-mono">Ymir source ref: ${escapeHtml(comms.source_ref)}</span></p>`
+        : ""
+    }
   `;
 
   if (comms.status !== "available") {
@@ -4166,10 +4143,14 @@ const renderCustomerCommsSection = () => {
   return `
     <section class="order-detail-card">
       ${header}
-      <div class="ct-detail-note">
-        <strong>${escapeHtml(latestItem.event_label || titleCase(latestItem.event_type))}</strong>
-        <span>${escapeHtml(latestItem.subject || "No subject captured")} · ${escapeHtml(latestItem.recipient_email || comms.customer_email || "No recipient email")}</span>
-      </div>
+      <article class="ct-email-card">
+        <div class="ct-email-top">
+          <span>${escapeHtml(latestItem.event_label || titleCase(latestItem.event_type))}</span>
+          <span>${escapeHtml(titleCase(latestItem.status))}</span>
+        </div>
+        <div class="muted">${escapeHtml(latestItem.subject || "No subject captured")}</div>
+        <div class="muted">${escapeHtml(latestItem.recipient_email || comms.customer_email || "No recipient email")}</div>
+      </article>
       <div class="ct-detail-rows">
         <div class="ct-detail-row">
           <span>Attempts</span>

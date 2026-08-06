@@ -3088,14 +3088,6 @@ textarea:focus {
   color: #565d6b;
 }
 
-.ct-item-meta-line {
-  margin-top: 4px;
-  font-family: "SFMono-Regular", "Menlo", "Monaco", "Consolas", monospace;
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: #767d8a;
-}
-
 .ct-item-metrics {
   display: grid;
   justify-items: end;
@@ -3172,19 +3164,69 @@ textarea:focus {
   color: #14171b;
 }
 
+.ct-comms-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin: 2px 0 12px;
+}
+
+.ct-comms-stat {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #565d6b;
+}
+
+.ct-comms-stat b {
+  display: block;
+  color: #14171b;
+  font-family: "SFMono-Regular", "Menlo", "Monaco", "Consolas", monospace;
+  font-size: 14px;
+  line-height: 1.3;
+  margin-bottom: 2px;
+}
+
+.ct-email-card {
+  margin: 2px 0 10px;
+  padding: 10px 12px;
+  border: 1px solid #e1e4e9;
+  border-radius: 8px;
+  background: #f0f2f5;
+}
+
+.ct-email-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+  color: #565d6b;
+  font-family: "SFMono-Regular", "Menlo", "Monaco", "Consolas", monospace;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.ct-finance-note {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #767d8a;
+}
+
 .ct-audit-list {
   display: grid;
-  gap: 8px;
+  gap: 0;
   margin-top: 6px;
 }
 
 .ct-audit-item {
   display: flex;
   gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid #e1e4e9;
-  border-radius: 9px;
-  background: #f0f2f5;
+  padding: 10px 0;
+  border-bottom: 1px solid #e1e4e9;
+}
+
+.ct-audit-item:last-child {
+  border-bottom: 0;
 }
 
 .ct-audit-dot {
