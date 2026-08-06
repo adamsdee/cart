@@ -41,6 +41,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     service_level_code = canonical_service_level_code(payload.get("service_level_code"))
     delivery_area_code = _text_or_none(payload.get("delivery_area_code"))
     state_code = _text_or_none(payload.get("state_code"))
+    delivery_address = _resolve_delivery_address_snapshot(payload)
     explicit_coverage_code = _text_or_none(payload.get("coverage_code"))
     same_day_policy_version_used = _uuid_or_none(payload.get("same_day_policy_version_used"))
     line_total = sum((_decimal_or_zero(row.get("unit_price")) * _decimal_or_zero(row.get("quantity"))) for row in line_items)
@@ -66,6 +67,12 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         is_actionable=payload.get("is_actionable", True),
         customer_ref=customer.get("email") or customer.get("phone"),
         customer_name_snapshot=customer.get("name") or "Customer",
+        delivery_address_line_1=delivery_address.get("address_1"),
+        delivery_address_line_2=delivery_address.get("address_2"),
+        delivery_city=delivery_address.get("city"),
+        delivery_state=delivery_address.get("state"),
+        delivery_postcode=delivery_address.get("postcode"),
+        delivery_country=delivery_address.get("country"),
         currency_code=str(payload.get("currency_code") or "NGN"),
         order_total_amount=order_total,
         checkout_delivery_charge_amount=checkout_delivery_charge,
@@ -180,3 +187,15 @@ def _infer_coverage_code(area: DeliveryArea | None) -> str | None:
     if area and area.zone_group_code in {"lagos_mainland", "lagos_island", "interstate", "international"}:
         return area.zone_group_code
     return None
+
+
+def _resolve_delivery_address_snapshot(payload: dict) -> dict[str, str]:
+    for key in ("shipping_address", "billing_address"):
+        candidate = payload.get(key)
+        if not isinstance(candidate, dict):
+            continue
+        snapshot = {field: _text_or_none(candidate.get(field)) for field in ("address_1", "address_2", "city", "state", "postcode", "country")}
+        cleaned = {field: value for field, value in snapshot.items() if value}
+        if cleaned:
+            return cleaned
+    return {}

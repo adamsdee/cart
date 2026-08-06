@@ -530,6 +530,13 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
         fulfillment_label=fulfillment_display.group_label,
         fulfillment_option_label=fulfillment_display.option_label,
         destination_label=fulfillment_display.destination_label,
+        delivery_address_label=_format_delivery_address_label(operation),
+        delivery_address_line_1=operation.delivery_address_line_1,
+        delivery_address_line_2=operation.delivery_address_line_2,
+        delivery_city=operation.delivery_city,
+        delivery_state=operation.delivery_state,
+        delivery_postcode=operation.delivery_postcode,
+        delivery_country=operation.delivery_country,
         same_day_policy_version_used=operation.same_day_policy_version_used,
         current_status=operation.current_status,
         payment_state=operation.payment_state,
@@ -1451,6 +1458,19 @@ def _build_fulfillment_display_context(
 
 def _build_fulfillment_filter_summaries(counts: dict[str, int]) -> list[FulfillmentFilterSummary]:
     return [FulfillmentFilterSummary(key=key, label=label, count=counts.get(key, 0)) for key, label in FULFILLMENT_FILTER_DEFINITIONS]
+
+
+def _format_delivery_address_label(operation: OrderOperation) -> str | None:
+    parts = [
+        operation.delivery_address_line_1,
+        operation.delivery_address_line_2,
+        operation.delivery_city,
+        operation.delivery_state or operation.state_code,
+        operation.delivery_postcode,
+        operation.delivery_country,
+    ]
+    normalized = [str(part).strip() for part in parts if str(part or "").strip()]
+    return ", ".join(normalized) or None
 
 
 def _normalize_fulfillment_filter(value: str | None) -> str:

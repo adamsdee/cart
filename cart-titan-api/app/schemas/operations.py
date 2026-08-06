@@ -157,6 +157,13 @@ class OrderDetailResponse(BaseModel):
     fulfillment_label: str | None = None
     fulfillment_option_label: str | None = None
     destination_label: str | None = None
+    delivery_address_label: str | None = None
+    delivery_address_line_1: str | None = None
+    delivery_address_line_2: str | None = None
+    delivery_city: str | None = None
+    delivery_state: str | None = None
+    delivery_postcode: str | None = None
+    delivery_country: str | None = None
     same_day_policy_version_used: UUID | None = None
     current_status: str
     payment_state: str

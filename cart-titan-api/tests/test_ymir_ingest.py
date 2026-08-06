@@ -231,3 +231,53 @@ def test_ymir_ingest_updates_existing_order_with_odoo_refs() -> None:
     assert operation.odoo_delivery_ref == "WH/OUT/0008"
 
     app.dependency_overrides.clear()
+
+
+def test_ymir_ingest_persists_delivery_address_snapshot() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "433740",
+        "canonical_ref": "woo_order:433740",
+        "occurred_at": "2026-07-09T10:30:00",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "433740",
+            "occurred_at": "2026-07-09T10:30:00",
+            "service_level_code": "standard",
+            "delivery_area_code": "lekki",
+            "state_code": "LA",
+            "checkout_delivery_charge_amount": 2500.0,
+            "customer": {"name": "Jane Doe", "email": "jane@example.com"},
+            "shipping_address": {
+                "address_1": "16a Aliu Animashaun Avenue",
+                "address_2": "Lekki Phase 1",
+                "city": "Lagos",
+                "state": "Lagos",
+                "postcode": "106104",
+                "country": "NG",
+            },
+            "line_items": [{"sku": "SKU123", "quantity": 1.0, "unit_price": 4500.0, "name": "CeraVe Cream 200ml"}],
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=payload)
+
+    assert response.status_code == 202
+    operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "433740").one()
+    assert operation.delivery_address_line_1 == "16a Aliu Animashaun Avenue"
+    assert operation.delivery_address_line_2 == "Lekki Phase 1"
+    assert operation.delivery_city == "Lagos"
+    assert operation.delivery_state == "Lagos"
+    assert operation.delivery_postcode == "106104"
+    assert operation.delivery_country == "NG"
+
+    app.dependency_overrides.clear()

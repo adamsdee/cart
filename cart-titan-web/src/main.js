@@ -337,6 +337,18 @@ const fulfillmentDestinationLabel = (detail) =>
   detail?.route_name ||
   detail?.route_code ||
   "";
+const deliveryAddressLabel = (detail) =>
+  detail?.delivery_address_label ||
+  [
+    detail?.delivery_address_line_1,
+    detail?.delivery_address_line_2,
+    detail?.delivery_city,
+    detail?.delivery_state,
+    detail?.delivery_postcode,
+    detail?.delivery_country,
+  ]
+    .filter(Boolean)
+    .join(", ");
 const activeFulfillmentFilter = (mode) => (mode === "deliveries" ? state.deliveryFulfillmentFilter : state.orderFulfillmentFilter);
 const buildQueueQuery = ({ path, bucket, search, limit, offset, fulfillment }) => {
   const params = new URLSearchParams({
@@ -3504,6 +3516,7 @@ const renderFulfillmentDrawerCard = (detail) => {
   const label = fulfillmentLabel(detail);
   const option = fulfillmentOptionLabel(detail);
   const destination = fulfillmentDestinationLabel(detail);
+  const deliveryAddress = deliveryAddressLabel(detail);
   const group = fulfillmentMethodGroup(detail.fulfillment_method_code);
   return `
     <section class="order-detail-card">
@@ -3523,24 +3536,29 @@ const renderFulfillmentDrawerCard = (detail) => {
           <strong>${escapeHtml(option || "Not captured yet")}</strong>
         </div>
         <div class="ct-detail-row">
-          <span>${group === "delivery" ? "Destination" : "Pickup point"}</span>
+          <span>${group === "delivery" ? "Coverage area" : "Pickup point"}</span>
           <strong>${escapeHtml(destination || "Not captured yet")}</strong>
         </div>
         ${
-          detail.delivery_area_label || detail.delivery_area_code
+          group === "delivery"
             ? `
               <div class="ct-detail-row">
-                <span>Coverage area</span>
+                <span>Delivery address</span>
+                <strong>${escapeHtml(deliveryAddress || "Not captured on this order yet")}</strong>
+              </div>
+            `
+            : ""
+        }
+        ${
+          group === "delivery" && (detail.delivery_area_label || detail.delivery_area_code)
+            ? `
+              <div class="ct-detail-row">
+                <span>Coverage code</span>
                 <strong>${escapeHtml(detail.delivery_area_label || detail.delivery_area_code)}</strong>
               </div>
             `
             : ""
         }
-      </div>
-      <div class="ct-chip-strip">
-        <span class="status-chip fulfillment-chip fulfillment-chip-${detail.fulfillment_group_code || group}">${escapeHtml(label)}</span>
-        ${option && option !== label ? `<span class="status-chip">${escapeHtml(option)}</span>` : ""}
-        ${detail.state_code ? `<span class="status-chip">${escapeHtml(detail.state_code)}</span>` : ""}
       </div>
     </section>
   `;
@@ -3659,12 +3677,10 @@ const renderItemsDrawerCard = (detail, lineSubtotal) => {
               <div class="ct-item-row">
                 <div>
                   <div class="ct-item-name">${escapeHtml(line.product_name_snapshot || line.sku || line.id || "Item")}</div>
-                  <div class="ct-item-variant">${escapeHtml(line.variant_name_snapshot || line.sku || "No variant captured")}</div>
+                  <div class="ct-item-variant">${escapeHtml(line.variant_name_snapshot || "No variant captured")}</div>
+                  <div class="ct-item-meta-line">Quantity ${escapeHtml(line.quantity_ordered)}</div>
                 </div>
-                <div class="ct-item-metrics">
-                  <span class="ct-item-qty">Qty ${escapeHtml(line.quantity_ordered)}</span>
-                  <span class="ct-item-total">${money(line.line_total_amount)}</span>
-                </div>
+                <span class="ct-item-total">${money(line.line_total_amount)}</span>
               </div>
             `,
           )
@@ -3698,35 +3714,35 @@ const renderPaymentEvidenceCard = (detail, latestPayment) => {
       ${
         latestPayment
           ? `
-            <div class="ct-evidence-grid">
-              <div class="ct-evidence-tile">
-                <span class="ct-evidence-key">Provider</span>
+            <div class="ct-detail-rows">
+              <div class="ct-detail-row">
+                <span>Provider</span>
                 <strong>${escapeHtml(titleCase(latestPayment.payment_provider_code || "manual review"))}</strong>
               </div>
-              <div class="ct-evidence-tile">
-                <span class="ct-evidence-key">Verification</span>
+              <div class="ct-detail-row">
+                <span>Verification</span>
                 <strong>${escapeHtml(titleCase(latestPayment.verification_status || "verified"))}</strong>
               </div>
-              <div class="ct-evidence-tile">
-                <span class="ct-evidence-key">Payment state</span>
+              <div class="ct-detail-row">
+                <span>Payment state</span>
                 <strong>${escapeHtml(titleCase(latestPayment.payment_status || detail.payment_state || "unknown"))}</strong>
               </div>
-              <div class="ct-evidence-tile">
-                <span class="ct-evidence-key">Settlement</span>
+              <div class="ct-detail-row">
+                <span>Settlement</span>
                 <strong>${escapeHtml(titleCase(latestPayment.settlement_status || "not_captured_yet"))}</strong>
               </div>
-              <div class="ct-evidence-tile">
-                <span class="ct-evidence-key">Reference</span>
+              <div class="ct-detail-row">
+                <span>Reference</span>
                 <strong class="ct-mono">${escapeHtml(latestPayment.provider_transaction_ref || "No reference captured")}</strong>
               </div>
-              <div class="ct-evidence-tile">
-                <span class="ct-evidence-key">Captured amount</span>
+              <div class="ct-detail-row">
+                <span>Captured amount</span>
                 <strong>${money(latestPayment.amount_captured || detail.order_total_amount)}</strong>
               </div>
             </div>
           `
           : `
-            <div class="order-detail-inline-panel order-detail-inline-panel-stack">
+            <div class="ct-detail-note">
               <strong>No payment evidence captured yet</strong>
               <span>Use the finance tools in the top-right menu only if Ymir or the payment relay has not yet written the payment truth.</span>
             </div>
@@ -3776,11 +3792,15 @@ const renderFinanceDrawerWorkspace = (detail, caseId) => {
           <h3>Finance review</h3>
         </div>
       </div>
-      <div class="order-detail-inline-panel order-detail-inline-panel-stack">
-        <strong>${detail.current_status === "finance_review" ? "Currently in finance review" : "Finance context available"}</strong>
-        <span>${financeRefundReadinessCopy(detail)}</span>
-      </div>
       <div class="ct-detail-rows">
+        <div class="ct-detail-row">
+          <span>Finance lane</span>
+          <strong>${detail.current_status === "finance_review" ? "Currently holding this order" : "No active finance hold"}</strong>
+        </div>
+        <div class="ct-detail-row">
+          <span>Refund readiness</span>
+          <strong>${escapeHtml(financeRefundReadinessCopy(detail))}</strong>
+        </div>
         <div class="ct-detail-row">
           <span>Workspace visibility</span>
           <strong>Finance and admin only</strong>
@@ -3790,7 +3810,7 @@ const renderFinanceDrawerWorkspace = (detail, caseId) => {
           <strong>Use the top-right actions menu for notes, payment review, refunds, and exceptions.</strong>
         </div>
       </div>
-      ${caseId ? `<p class="muted order-detail-footnote">This order already has a finance-relevant case open. Approval and refund-effect actions stay in the action menu.</p>` : ""}
+      ${caseId ? `<div class="ct-detail-note"><strong>Open finance case</strong><span>This order already has a finance-relevant case open. Approval and refund-effect actions stay in the action menu.</span></div>` : ""}
     </section>
   `;
 };
@@ -4071,7 +4091,7 @@ const renderCustomerCommsSection = () => {
             <h3>Customer comms</h3>
           </div>
         </div>
-        <div class="order-detail-copy-stack">
+        <div class="ct-detail-note">
           <strong>Loading customer comms</strong>
           <span>Checking Ymir for live customer-facing email history on this order.</span>
         </div>
@@ -4081,22 +4101,6 @@ const renderCustomerCommsSection = () => {
 
   const summary = comms.summary || emptyCustomerCommsState().summary;
   const latestItem = comms.items?.[0] || null;
-  const summaryCards = [
-    ["Delivered", summary.sent],
-    ["Needs retry", summary.retryable || summary.failed || 0],
-    ["In flight", (summary.pending || 0) + (summary.processing || 0)],
-    ["Latest status", latestItem ? titleCase(latestItem.status) : "No activity"],
-  ]
-    .map(
-      ([label, value]) => `
-        <article class="order-detail-stat-card">
-          <span class="order-detail-stat-label">${escapeHtml(label)}</span>
-          <strong>${escapeHtml(value)}</strong>
-        </article>
-      `,
-    )
-    .join("");
-
   const header = `
     <div class="order-detail-card-head">
       <div class="order-detail-title-row">
@@ -4105,22 +4109,44 @@ const renderCustomerCommsSection = () => {
       </div>
       ${state.activeDetail ? `<button class="dub-button dub-button-outline compact-btn" data-open-customer-comms-page="${escapeHtml(state.activeDetail.id)}">Open message page</button>` : ""}
     </div>
-    <div class="order-detail-stat-grid">${summaryCards}</div>
+    <div class="ct-detail-rows">
+      <div class="ct-detail-row">
+        <span>Delivered</span>
+        <strong>${escapeHtml(summary.sent)}</strong>
+      </div>
+      <div class="ct-detail-row">
+        <span>Needs retry</span>
+        <strong>${escapeHtml(summary.retryable || summary.failed || 0)}</strong>
+      </div>
+      <div class="ct-detail-row">
+        <span>In flight</span>
+        <strong>${escapeHtml((summary.pending || 0) + (summary.processing || 0))}</strong>
+      </div>
+      <div class="ct-detail-row">
+        <span>Latest status</span>
+        <strong>${escapeHtml(latestItem ? titleCase(latestItem.status) : "No activity")}</strong>
+      </div>
+      ${
+        comms.source_ref
+          ? `
+            <div class="ct-detail-row">
+              <span>Ymir source ref</span>
+              <strong class="ct-mono">${escapeHtml(comms.source_ref)}</strong>
+            </div>
+          `
+          : ""
+      }
+    </div>
   `;
 
   if (comms.status !== "available") {
     return `
       <section class="order-detail-card">
         ${header}
-        <div class="order-detail-inline-panel order-detail-inline-panel-stack">
+        <div class="ct-detail-note">
           <strong>Unavailable right now</strong>
           <span>${escapeHtml(comms.unavailable_reason || "Customer comms are temporarily unavailable from Ymir.")}</span>
         </div>
-        ${
-          comms.source_ref
-            ? `<div class="detail-system-copy"><strong>Expected Ymir source ref</strong><span class="dub-mono">${escapeHtml(comms.source_ref)}</span></div>`
-            : ""
-        }
       </section>
     `;
   }
@@ -4129,12 +4155,7 @@ const renderCustomerCommsSection = () => {
     return `
       <section class="order-detail-card">
         ${header}
-        ${
-          comms.source_ref
-            ? `<div class="detail-system-copy"><strong>Ymir source ref</strong><span class="dub-mono">${escapeHtml(comms.source_ref)}</span></div>`
-            : ""
-        }
-        <div class="order-detail-inline-panel order-detail-inline-panel-stack">
+        <div class="ct-detail-note">
           <strong>No emails recorded yet</strong>
           <span>Ymir has no persisted email notifications for this order at the moment.</span>
         </div>
@@ -4145,91 +4166,50 @@ const renderCustomerCommsSection = () => {
   return `
     <section class="order-detail-card">
       ${header}
+      <div class="ct-detail-note">
+        <strong>${escapeHtml(latestItem.event_label || titleCase(latestItem.event_type))}</strong>
+        <span>${escapeHtml(latestItem.subject || "No subject captured")} · ${escapeHtml(latestItem.recipient_email || comms.customer_email || "No recipient email")}</span>
+      </div>
+      <div class="ct-detail-rows">
+        <div class="ct-detail-row">
+          <span>Attempts</span>
+          <strong>${escapeHtml(latestItem.attempt_count)} / ${escapeHtml(latestItem.max_attempts)}</strong>
+        </div>
+        <div class="ct-detail-row">
+          <span>Last attempt</span>
+          <strong>${escapeHtml(formatDateTime(latestItem.last_attempted_at || latestItem.created_at))}</strong>
+        </div>
+        ${
+          latestItem.next_attempt_at
+            ? `
+              <div class="ct-detail-row">
+                <span>Next automatic retry</span>
+                <strong>${escapeHtml(formatDateTime(latestItem.next_attempt_at))}</strong>
+              </div>
+            `
+            : ""
+        }
+      </div>
       ${
-        comms.source_ref
-          ? `<div class="detail-system-copy"><strong>Ymir source ref</strong><span class="dub-mono">${escapeHtml(comms.source_ref)}</span></div>`
+        latestItem.failure_reason
+          ? `
+            <div class="ct-detail-note">
+              <strong>Last failure</strong>
+              <span>${escapeHtml(latestItem.failure_reason)}</span>
+            </div>
+          `
           : ""
       }
-      <div class="customer-comm-list">
-        ${comms.items
-          .map(
-            (item) => `
-              <article class="customer-comm-card">
-                <div class="customer-comm-head">
-                  <div>
-                    <strong>${escapeHtml(item.event_label || titleCase(item.event_type))}</strong>
-                    <p>${escapeHtml(item.subject || "No subject captured")} · ${escapeHtml(item.recipient_email || comms.customer_email || "No recipient email")}</p>
-                  </div>
-                  <span class="status-chip">${escapeHtml(titleCase(item.status))}</span>
-                </div>
-                <div class="line-row">
-                  <span>Attempts</span>
-                  <strong>${escapeHtml(item.attempt_count)} / ${escapeHtml(item.max_attempts)}</strong>
-                </div>
-                <div class="line-row">
-                  <span>Last attempt</span>
-                  <strong>${escapeHtml(formatDateTime(item.last_attempted_at || item.created_at))}</strong>
-                </div>
-                ${
-                  item.next_attempt_at
-                    ? `
-                      <div class="line-row">
-                        <span>Next automatic retry</span>
-                        <strong>${escapeHtml(formatDateTime(item.next_attempt_at))}</strong>
-                      </div>
-                    `
-                    : ""
-                }
-                ${
-                  item.failure_reason
-                    ? `
-                      <div class="order-detail-inline-panel order-detail-inline-panel-stack customer-comm-failure">
-                        <strong>Last failure</strong>
-                        <span>${escapeHtml(item.failure_reason)}</span>
-                      </div>
-                    `
-                    : ""
-                }
-                ${
-                  item.can_retry
-                    ? `
-                      <div class="detail-form-actions">
-                        <button class="dub-button dub-button-outline" data-retry-customer-comm="${escapeHtml(item.notification_id)}">Retry email</button>
-                      </div>
-                    `
-                    : ""
-                }
-                ${
-                  item.attempts?.length
-                    ? `
-                      <details class="detail-disclosure">
-                        <summary>Attempts history</summary>
-                        <div class="customer-comm-attempts">
-                          ${item.attempts
-                            .map(
-                              (attempt) => `
-                                <div class="line-row">
-                                  <span>#${escapeHtml(attempt.attempt_number)} · ${escapeHtml(titleCase(attempt.status))}${attempt.provider_code ? ` · ${escapeHtml(attempt.provider_code)}` : ""}</span>
-                                  <strong>${escapeHtml(formatDateTime(attempt.completed_at || attempt.started_at))}</strong>
-                                </div>
-                                ${
-                                  attempt.failure_reason
-                                    ? `<p class="customer-comm-attempt-reason">${escapeHtml(attempt.failure_reason)}</p>`
-                                    : ""
-                                }
-                              `,
-                            )
-                            .join("")}
-                        </div>
-                      </details>
-                    `
-                    : ""
-                }
-              </article>
-            `,
-          )
-          .join("")}
-      </div>
+      ${
+        latestItem.can_retry
+          ? `
+            <div class="detail-form-actions">
+              <button class="dub-button dub-button-outline" data-retry-customer-comm="${escapeHtml(latestItem.notification_id)}">Retry email</button>
+            </div>
+          `
+          : ""
+      }
+      ${comms.items.length > 1 ? `<p class="muted order-detail-footnote">Open the message page to inspect the full notification history for this order.</p>` : ""}
     </section>
   `;
 };
@@ -4404,6 +4384,7 @@ const renderDetailDrawer = () => {
   const canFinance = can("payment_verification.review") || can("refund.approve");
   const latestPayment = detail.payment_snapshots?.[0] || null;
   const showManualReview = canFinanceLane() && needsManualFinancePaymentReview(detail);
+  const printCount = detail.print_batch_ids?.length || 0;
   const workflowActions = [
     detail.current_status === "ready_to_pack" && can("order.pack.mark") ? `<button class="dub-button dub-button-primary order-detail-menu-action" data-action="mark-picked">Mark picked</button>` : "",
     detail.current_status === "picked" && can("qc.perform") ? `<button class="dub-button dub-button-primary order-detail-menu-action" data-action="mark-ready">Mark ready</button>` : "",
@@ -4448,14 +4429,13 @@ const renderDetailDrawer = () => {
         </div>
       `
       : "",
-    can("print_batch.create")
+    can("print_batch.create") && printCount
       ? `
         <details class="order-detail-menu-disclosure" data-slip-tools>
           <summary>Packing slip tools</summary>
-          <div class="order-detail-menu-copy">${detail.print_batch_ids?.length ? "View or reprint the latest packing slip from here." : "Print the first packing slip from here."}</div>
+          <div class="order-detail-menu-copy">View the latest printed slip from here.</div>
           <div class="order-detail-menu-stack">
             <button class="dub-button dub-button-outline order-detail-menu-action" data-action="view-slip">View slip</button>
-            <button class="dub-button ${detail.print_batch_ids?.length ? "dub-button-outline" : "dub-button-primary"} order-detail-menu-action" data-action="print-one">${detail.print_batch_ids?.length ? "Reprint slip" : "Print slip"}</button>
           </div>
         </details>
       `
@@ -4536,6 +4516,11 @@ const renderDetailDrawer = () => {
             <span class="ct-chip ct-chip-${fulfillmentGroup}">${escapeHtml(fulfillmentLabel(detail))}</span>
           </div>
           <div class="ct-id-actions">
+          ${
+            can("print_batch.create")
+              ? `<button class="dub-button dub-button-outline compact-btn ct-id-print-btn" data-action="print-one">${printCount ? "Reprint slip" : "Print slip"}</button>`
+              : ""
+          }
           ${
             orderActionMenu
               ? `

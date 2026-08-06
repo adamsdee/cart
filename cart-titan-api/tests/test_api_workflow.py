@@ -1503,6 +1503,28 @@ def test_orders_queue_exposes_fulfillment_labels_and_filters() -> None:
         assert [row["external_order_ref"] for row in pickup_only.json()["items"]] == ["WOO-PICKUP-QUEUE-1"]
 
 
+def test_order_detail_exposes_delivery_address_label() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.delivery_address_line_1 = "12 Admiralty Way"
+        operation.delivery_address_line_2 = "Lekki Phase 1"
+        operation.delivery_city = "Lagos"
+        operation.delivery_state = "Lagos"
+        operation.delivery_postcode = "106104"
+        operation.delivery_country = "NG"
+        session.commit()
+
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        detail = processor.get(f"/orders/{operation.id}")
+
+        assert detail.status_code == 200
+        assert detail.json()["delivery_address_label"] == "12 Admiralty Way, Lekki Phase 1, Lagos, Lagos, 106104, NG"
+        assert detail.json()["delivery_address_line_1"] == "12 Admiralty Way"
+        assert detail.json()["delivery_city"] == "Lagos"
+
+
 def test_store_pickup_customer_comms_can_be_retried_by_dispatch_role() -> None:
     with _build_session() as session:
         bootstrap_auth(
