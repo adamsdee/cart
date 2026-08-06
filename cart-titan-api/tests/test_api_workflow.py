@@ -1354,6 +1354,26 @@ def test_unresolved_delivery_area_blocks_printing_until_mapping_is_fixed() -> No
         assert blocked.json()["detail"] == "Delivery area mapping required before printing."
 
 
+def test_pickup_and_locker_orders_do_not_require_delivery_coverage_before_printing() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.service_level_code = "pickup"
+        operation.coverage_code = None
+        operation.delivery_area_code = "lekki_store_pickup"
+        operation.state_code = "LA"
+        session.commit()
+
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        queue = processor.get("/orders?bucket=needs_printing")
+        assert queue.status_code == 200
+        assert queue.json()["items"][0]["blocked_reason"] is None
+
+        batch = processor.post("/orders/print-batches", json={"order_operation_ids": [str(operation.id)]})
+        assert batch.status_code == 200
+
+
 def test_store_pickup_ready_flow_is_permission_gated_and_completes_without_provider_assignment() -> None:
     with _build_session() as session:
         bootstrap_auth(

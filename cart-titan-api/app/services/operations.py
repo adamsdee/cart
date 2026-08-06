@@ -1699,6 +1699,8 @@ def _compute_overdue_state(db: Session, context: OrderOperationContext) -> Overd
 def _delivery_mapping_blocked_reason(operation: OrderOperation) -> str | None:
     if operation.current_status != "needs_printing":
         return None
+    if operation.service_level_code in {"pickup", "locker"}:
+        return None
     if not operation.delivery_area_code or not operation.state_code or not operation.coverage_code:
         return "Delivery area mapping required before printing."
     return None
