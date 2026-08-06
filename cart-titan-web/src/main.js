@@ -110,12 +110,14 @@ const state = {
   providerContractUpload: null,
   loading: false,
   error: "",
+  toastTone: "error",
   quickPickFeedback: "",
   quickPickOpen: false,
   accountMenuOpen: false,
 };
 
 const app = document.querySelector("#app");
+let toastTimerId = null;
 
 if (!app) {
   throw new Error("Cart Titan app root was not found");
@@ -420,6 +422,64 @@ const getOrderCreatedAt = (detail, timeline) => {
 };
 const getLatestSlipPrintEvent = (timeline) => (timeline || []).find((event) => event.event_type === "slip_printed") || null;
 const isStorePickupDetail = (detail) => detail?.fulfillment_method_code === "store_pickup";
+const isFinanceQueueKey = (key) => String(key || "").toLowerCase().includes("finance");
+
+const filterOrderRailQueue = (queue) => {
+  if (!queue) return queue;
+  return {
+    ...queue,
+    buckets: (queue.buckets || []).filter((bucket) => !isFinanceQueueKey(bucket.key)),
+  };
+};
+
+const getPrintBlockReason = (order) => {
+  if (!order) return "";
+  if (order.blocked_reason) return String(order.blocked_reason);
+  const status = String(order.current_status || "").toLowerCase();
+  if (status === "finance_review") return "Only finance can complete the next step on this order.";
+  if (status === "needs_resolution") return "Resolve the open order case before printing.";
+  if (status === "delivery_exception") return "Resolve the delivery exception before printing.";
+  if (status === "needs_printing") {
+    if (order.is_actionable === false || (order.payment_state && order.payment_state !== "cleared")) {
+      return "This order cannot move forward because payment is still on hold.";
+    }
+    const serviceLevel = String(order.service_level_code || "").toLowerCase();
+    const deliveryLike = fulfillmentMethodGroup(order.fulfillment_method_code) === "delivery";
+    if (deliveryLike && !["pickup", "locker"].includes(serviceLevel) && (!order.delivery_area_code || !order.state_code || !order.coverage_code)) {
+      return "Delivery area mapping required before printing.";
+    }
+  }
+  return "";
+};
+
+const getPrintReadiness = (order) => {
+  const blockedReason = getPrintBlockReason(order);
+  const printCount = order?.print_batch_ids?.length || order?.print_batch_count || 0;
+  if (blockedReason) return { state: "blocked", label: "Not ready to print", reason: blockedReason };
+  if (printCount > 0) return { state: "printed", label: `Printed ${printCount} time${printCount === 1 ? "" : "s"}`, reason: "" };
+  if (order?.current_status === "needs_printing") return { state: "ready", label: "Ready to print", reason: "" };
+  return { state: "neutral", label: "Print not needed", reason: "" };
+};
+
+const renderPrintReadinessPill = (order) => {
+  const readiness = getPrintReadiness(order);
+  if (readiness.state === "neutral") return "";
+  return `<span class="print-readiness-pill print-readiness-${readiness.state}">${escapeHtml(readiness.label)}</span>`;
+};
+
+const knownOrderForPrint = (id) =>
+  [state.activeDetail, ...(state.orderQueue?.items || [])].find((order) => String(order?.id || "") === String(id)) || null;
+
+const firstKnownPrintBlock = (orderIds) =>
+  orderIds
+    .map((id) => {
+      const order = knownOrderForPrint(id);
+      return { order, reason: getPrintBlockReason(order) };
+    })
+    .find((item) => item.reason);
+
+const printBlockedMessage = ({ order, reason }) =>
+  `${order?.external_order_ref || "Order"} cannot be printed: ${reason}`;
 
 const getGreeting = () => {
   const hour = new Date().getHours();
@@ -602,14 +662,38 @@ const resetSettingsUserForm = () => {
   state.settingsUserGeneratedPassword = "";
 };
 
-const safeRun = async (task, options = {}) => {
-  const { showBusy = true } = options;
+const clearToast = ({ renderNow = false } = {}) => {
+  if (toastTimerId) {
+    window.clearTimeout(toastTimerId);
+    toastTimerId = null;
+  }
   state.error = "";
+  state.toastTone = "error";
+  if (renderNow) render();
+};
+
+const showToast = (message, tone = "error") => {
+  state.error = message || "Something went wrong";
+  state.toastTone = tone;
+  if (toastTimerId) window.clearTimeout(toastTimerId);
+  toastTimerId = window.setTimeout(() => {
+    clearToast({ renderNow: true });
+  }, 4600);
+  render();
+};
+
+const safeRun = async (task, options = {}) => {
+  const { showBusy = true, toastTone = "error", onError = null } = options;
+  clearToast();
   try {
     if (showBusy) setLoading(true);
     await task();
+    return true;
   } catch (error) {
-    state.error = error.message || "Something went wrong";
+    const message = error.message || "Something went wrong";
+    if (typeof onError === "function") onError(message);
+    showToast(message, toastTone);
+    return false;
   } finally {
     if (showBusy) {
       state.loading = false;
@@ -681,6 +765,10 @@ const loadCurrentPageData = async () => {
   }
 
   if (state.page === "orders") {
+    if (isFinanceQueueKey(state.orderBucket)) {
+      state.orderBucket = "needs_printing";
+      state.orderOffset = 0;
+    }
     state.orderQueue = await api(
       buildQueueQuery({
         path: "/orders",
@@ -691,8 +779,9 @@ const loadCurrentPageData = async () => {
         fulfillment: state.orderFulfillmentFilter,
       }),
     );
-    if (!(state.orderQueue?.buckets || []).some((bucket) => bucket.key === state.orderBucket) && state.orderQueue?.buckets?.length) {
-      state.orderBucket = state.orderQueue.buckets[0].key;
+    const visibleOrderBuckets = (state.orderQueue?.buckets || []).filter((bucket) => !isFinanceQueueKey(bucket.key));
+    if (!visibleOrderBuckets.some((bucket) => bucket.key === state.orderBucket) && visibleOrderBuckets.length) {
+      state.orderBucket = visibleOrderBuckets[0].key;
       state.orderQueue = await api(
         buildQueueQuery({
           path: "/orders",
@@ -838,8 +927,7 @@ const loadDeliveryAssignmentOptions = async (orderId, detail = state.activeDetai
 
 const navigate = async (page) => {
   if (!canAccessPage(page)) {
-    state.error = "You do not have access to that workspace.";
-    render();
+    showToast("You do not have access to that workspace.", "warning");
     return;
   }
   state.accountMenuOpen = false;
@@ -1298,8 +1386,7 @@ const retryCustomerComm = async (notificationId) => {
 
 const uploadProviderContract = async () => {
   if (!state.activeProviderCode || state.activeProviderCode === "__new__") {
-    state.error = "Save the provider draft before attaching contract metadata.";
-    render();
+    showToast("Save the provider draft before attaching contract metadata.", "warning");
     return;
   }
   if (!state.providerContractUpload?.fileName) {
@@ -1326,7 +1413,7 @@ const uploadProviderContract = async () => {
   } catch (error) {
     state.providerContractUpload.status = "failed";
     state.providerContractUpload.error = error.message || "Contract upload failed.";
-    state.error = state.providerContractUpload.error;
+    showToast(state.providerContractUpload.error);
   } finally {
     render();
   }
@@ -1393,19 +1480,23 @@ const renderPackingSlipErrorDocument = (message) => `
 const openPackingSlipWindow = async (orderIds, options = {}) => {
   const uniqueIds = [...new Set(orderIds.filter(Boolean))];
   if (!uniqueIds.length) {
-    state.error = "Choose at least one order to print.";
-    render();
+    showToast("Choose at least one order to print.", "warning");
+    return;
+  }
+  const knownBlock = firstKnownPrintBlock(uniqueIds);
+  if (knownBlock) {
+    showToast(printBlockedMessage(knownBlock), "warning");
     return;
   }
   const printWindow = window.open("about:blank", "_blank");
   if (!printWindow) {
-    state.error = "Allow pop-ups so Cart Titan can open the packing slip.";
-    render();
+    showToast("Allow pop-ups so Cart Titan can open the packing slip.", "warning");
     return;
   }
   printWindow.document.write("<p style=\"font-family: sans-serif; padding: 24px;\">Preparing packing slip PDF…</p>");
   printWindow.document.close();
-  await safeRun(async () => {
+  let printError = "";
+  const ok = await safeRun(async () => {
     const response = await apiBinary("/orders/packing-slips/pdf", {
       method: "POST",
       body: JSON.stringify({
@@ -1419,10 +1510,10 @@ const openPackingSlipWindow = async (orderIds, options = {}) => {
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     state.selectedOrderIds.clear();
     await refresh();
-  });
-  if (state.error) {
+  }, { onError: (message) => { printError = message; } });
+  if (!ok) {
     printWindow.document.open();
-    printWindow.document.write(renderPackingSlipErrorDocument(state.error));
+    printWindow.document.write(renderPackingSlipErrorDocument(printError));
     printWindow.document.close();
   }
 };
@@ -1463,7 +1554,7 @@ const logout = () => {
       await api("/auth/logout", { method: "POST", allowUnauthorized: true });
       state.user = null;
       state.loading = false;
-      state.error = "";
+      clearToast();
     state.activeOrderId = null;
     state.activeDetail = null;
     state.activeTimeline = [];
@@ -1474,7 +1565,10 @@ const logout = () => {
   );
 };
 
-const renderToast = () => (state.error ? `<div class="toast toast-enter">${state.error}</div>` : "");
+const renderToast = () =>
+  state.error
+    ? `<div class="toast toast-${state.toastTone || "error"} toast-enter" role="status" aria-live="polite"><span class="toast-arrow">→</span><span>${escapeHtml(state.error)}</span></div>`
+    : "";
 
 const renderLogin = () => `
   <main class="auth-shell">
@@ -1818,6 +1912,7 @@ const renderPagination = (queue, mode) => {
 
 const renderOrders = () => {
   const queue = state.orderQueue;
+  const railQueue = filterOrderRailQueue(queue);
   const selectedCount = state.selectedOrderIds.size;
   const heroActions = [];
   if (can("order.pack.mark")) {
@@ -1839,7 +1934,7 @@ const renderOrders = () => {
     ${renderSearch("Search order, customer, channel, or route")}
     ${renderFulfillmentFilters(queue, "orders")}
     <section class="queue-layout">
-      ${renderQueueRail(queue, state.orderBucket, "data-order-bucket")}
+      ${renderQueueRail(railQueue, state.orderBucket, "data-order-bucket")}
       ${renderTable(queue, "orders")}
     </section>
   `;
@@ -3470,18 +3565,22 @@ const renderTable = (queue, mode) => {
         </thead>
         <tbody>
           ${rows
-            .map(
-              (row) => `
-                <tr>
+            .map((row) => {
+              const readiness = getPrintReadiness(row);
+              const readinessPill = mode === "orders" ? renderPrintReadinessPill(row) : "";
+              const rowClass = mode === "orders" && readiness.state === "blocked" ? "order-row-print-blocked" : "";
+              return `
+                <tr class="${rowClass}">
                   ${mode === "orders" ? `<td><input type="checkbox" data-select-order="${row.id}" ${state.selectedOrderIds.has(row.id) ? "checked" : ""} /></td>` : ""}
                   <td><strong>${row.external_order_ref}</strong><span>${row.item_count} item(s)</span></td>
                   <td><strong>${row.customer_name}</strong></td>
                   <td>
                     <div class="table-cell-stack">
                       <span class="status-chip">${titleCase(row.current_status)}</span>
+                      ${readinessPill}
                       ${row.is_overdue ? `<span class="status-chip status-chip-overdue">${row.overdue_label || "Overdue"}</span>` : ""}
                     </div>
-                    ${row.blocked_reason ? `<small class="table-cell-copy">${row.blocked_reason}</small>` : ""}
+                    ${readiness.reason ? `<small class="table-cell-copy print-block-reason">${escapeHtml(readiness.reason)}</small>` : ""}
                   </td>
                   <td>
                     <div class="table-cell-stack">
@@ -3502,8 +3601,8 @@ const renderTable = (queue, mode) => {
                   <td>${money(row.order_total_amount)}</td>
                   <td><button class="dub-button dub-button-outline compact-btn" data-open-order="${row.id}">Open</button></td>
                 </tr>
-              `,
-            )
+              `;
+            })
             .join("")}
         </tbody>
       </table>
@@ -4050,7 +4149,7 @@ const renderDeliveryWorkspace = (detail) => {
 const renderSlipWorkspace = (detail) => {
   if (!can("print_batch.create")) return "";
   const printCount = detail.print_batch_ids?.length || 0;
-  const hasPrintedBefore = printCount > 0;
+  const readiness = getPrintReadiness(detail);
   const latestPrintEvent = getLatestSlipPrintEvent(state.activeTimeline);
   return `
     <section class="order-detail-card">
@@ -4061,15 +4160,16 @@ const renderSlipWorkspace = (detail) => {
         </div>
       </div>
       <div class="ct-detail-rows">
-        <div class="ct-detail-row">
+        <div class="ct-detail-row ct-detail-row-print-${readiness.state}">
           <span>Slip status</span>
-          <strong>${hasPrintedBefore ? `Printed ${printCount} time${printCount === 1 ? "" : "s"}` : "Not printed yet"}</strong>
+          <strong>${escapeHtml(readiness.state === "printed" ? `Printed ${printCount} time${printCount === 1 ? "" : "s"}` : readiness.label)}</strong>
         </div>
         <div class="ct-detail-row">
           <span>Last print</span>
-          <strong>${latestPrintEvent ? formatDateTime(getTimelineOccurredAt(latestPrintEvent)) : "Use the top-right actions menu to print the first slip."}</strong>
+          <strong>${latestPrintEvent ? formatDateTime(getTimelineOccurredAt(latestPrintEvent)) : readiness.state === "blocked" ? "Printing is blocked until the issue below is resolved." : "Use the top-right actions menu to print the first slip."}</strong>
         </div>
       </div>
+      ${readiness.reason ? `<div class="ct-detail-note ct-detail-note-print-blocked"><strong>Printing blocked</strong><span>${escapeHtml(readiness.reason)}</span></div>` : ""}
     </section>
   `;
 };
@@ -4366,6 +4466,9 @@ const renderDetailDrawer = () => {
   const latestPayment = detail.payment_snapshots?.[0] || null;
   const showManualReview = canFinanceLane() && needsManualFinancePaymentReview(detail);
   const printCount = detail.print_batch_ids?.length || 0;
+  const printReadiness = getPrintReadiness(detail);
+  const printDisabled = printReadiness.state === "blocked";
+  const printButtonAttrs = printDisabled ? `disabled aria-disabled="true" title="${escapeHtml(printReadiness.reason)}"` : "";
   const workflowActions = [
     detail.current_status === "ready_to_pack" && can("order.pack.mark") ? `<button class="dub-button dub-button-primary order-detail-menu-action" data-action="mark-picked">Mark picked</button>` : "",
     detail.current_status === "picked" && can("qc.perform") ? `<button class="dub-button dub-button-primary order-detail-menu-action" data-action="mark-ready">Mark ready</button>` : "",
@@ -4499,7 +4602,7 @@ const renderDetailDrawer = () => {
           <div class="ct-id-actions">
           ${
             can("print_batch.create")
-              ? `<button class="dub-button dub-button-outline compact-btn ct-id-print-btn" data-action="print-one">${printCount ? "Reprint slip" : "Print slip"}</button>`
+              ? `<button class="dub-button dub-button-outline compact-btn ct-id-print-btn ${printDisabled ? "ct-id-print-btn-blocked" : ""}" data-action="print-one" ${printButtonAttrs}>${printDisabled ? "Printing blocked" : printCount ? "Reprint slip" : "Print slip"}</button>`
               : ""
           }
           ${
@@ -5149,8 +5252,7 @@ const bindEvents = () => {
 
     if (target.matches("[data-copy-order-id]")) {
       await navigator.clipboard.writeText(state.activeDetail?.id || "");
-      state.error = "";
-      render();
+      clearToast({ renderNow: true });
       return;
     }
 
@@ -5321,8 +5423,7 @@ window.addEventListener("popstate", async () => {
   if (!canAccessPage(nextPage)) {
     state.page = firstAccessiblePage();
     syncLocationForPage(state.page);
-    state.error = "You do not have access to that workspace.";
-    render();
+    showToast("You do not have access to that workspace.", "warning");
     return;
   }
   state.page = nextPage;
@@ -5352,8 +5453,7 @@ const quickMarkPicked = async (form) => {
   const formData = new FormData(form);
   const orderOperationId = String(formData.get("order_operation_id") || "").trim();
   if (!orderOperationId) {
-    state.error = "Scan or enter a Cart Titan order operation ID first.";
-    render();
+    showToast("Scan or enter a Cart Titan order operation ID first.", "warning");
     return;
   }
   await safeRun(async () => {
@@ -5384,7 +5484,14 @@ const submitStatusOverride = async (form) => {
 const handleAction = async (action, caseId) => {
   const id = state.activeDetail.id;
   const latestAssignment = state.activeDetail.assignments?.[0];
-  if (action === "print-one") return handlePrintOrderIds([id], "Single slip printed");
+  if (action === "print-one") {
+    const blockedReason = getPrintBlockReason(state.activeDetail);
+    if (blockedReason) {
+      showToast(printBlockedMessage({ order: state.activeDetail, reason: blockedReason }), "warning");
+      return;
+    }
+    return handlePrintOrderIds([id], "Single slip printed");
+  }
   if (action === "view-slip") {
     return openPackingSlipWindow([id], {
       recordPrintBatch: false,
