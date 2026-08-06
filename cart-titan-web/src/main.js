@@ -3504,36 +3504,234 @@ const renderFulfillmentDrawerCard = (detail) => {
   const label = fulfillmentLabel(detail);
   const option = fulfillmentOptionLabel(detail);
   const destination = fulfillmentDestinationLabel(detail);
+  const group = fulfillmentMethodGroup(detail.fulfillment_method_code);
   return `
     <section class="order-detail-card">
       <div class="order-detail-card-head">
         <div class="order-detail-title-row">
           <span class="order-detail-icon order-detail-icon-green">◎</span>
-          <h3>Fulfillment choice</h3>
+          <h3>Fulfillment</h3>
         </div>
       </div>
-      <div class="order-detail-inline-panel order-detail-inline-panel-stack">
-        <div class="order-detail-copy-stack">
+      <div class="ct-detail-rows">
+        <div class="ct-detail-row">
+          <span>Fulfillment path</span>
           <strong>${escapeHtml(label)}</strong>
-          <span>${escapeHtml(option || "No option captured yet.")}</span>
         </div>
-        <div class="order-detail-chip-row">
-          <span class="status-chip fulfillment-chip fulfillment-chip-${detail.fulfillment_group_code || fulfillmentMethodGroup(detail.fulfillment_method_code)}">${escapeHtml(label)}</span>
-          ${option && option !== label ? `<span class="status-chip">${escapeHtml(option)}</span>` : ""}
+        <div class="ct-detail-row">
+          <span>${group === "delivery" ? "Delivery option" : "Collection option"}</span>
+          <strong>${escapeHtml(option || "Not captured yet")}</strong>
         </div>
-      </div>
-      <div class="detail-meta-grid">
+        <div class="ct-detail-row">
+          <span>${group === "delivery" ? "Destination" : "Pickup point"}</span>
+          <strong>${escapeHtml(destination || "Not captured yet")}</strong>
+        </div>
         ${
           detail.delivery_area_label || detail.delivery_area_code
-            ? `<div class="detail-system-copy"><strong>Delivery area</strong><span>${escapeHtml(detail.delivery_area_label || detail.delivery_area_code)}</span></div>`
-            : ""
-        }
-        ${
-          destination
-            ? `<div class="detail-system-copy"><strong>${fulfillmentMethodGroup(detail.fulfillment_method_code) === "delivery" ? "Destination" : "Pickup point"}</strong><span>${escapeHtml(destination)}</span></div>`
+            ? `
+              <div class="ct-detail-row">
+                <span>Coverage area</span>
+                <strong>${escapeHtml(detail.delivery_area_label || detail.delivery_area_code)}</strong>
+              </div>
+            `
             : ""
         }
       </div>
+      <div class="ct-chip-strip">
+        <span class="status-chip fulfillment-chip fulfillment-chip-${detail.fulfillment_group_code || group}">${escapeHtml(label)}</span>
+        ${option && option !== label ? `<span class="status-chip">${escapeHtml(option)}</span>` : ""}
+        ${detail.state_code ? `<span class="status-chip">${escapeHtml(detail.state_code)}</span>` : ""}
+      </div>
+    </section>
+  `;
+};
+
+const workflowRailStages = (detail) => {
+  const pickupLike = fulfillmentMethodGroup(detail?.fulfillment_method_code) !== "delivery";
+  return [
+    { key: "needs_printing", label: "Needs Printing" },
+    { key: "ready_to_pack", label: "Ready To Pack" },
+    { key: "picked", label: "Picked" },
+    { key: "ready", label: "Ready" },
+    { key: "in_progress", label: pickupLike ? "Pickup Ready" : "Handover" },
+    { key: "delivered", label: pickupLike ? "Collected" : "Delivered" },
+  ];
+};
+
+const workflowRailIndex = (detail, stages) => {
+  const status = String(detail?.current_status || "").trim().toLowerCase();
+  const directIndex = stages.findIndex((stage) => stage.key === status);
+  if (directIndex >= 0) return directIndex;
+  if (status === "delivery_exception") {
+    return stages.findIndex((stage) => stage.key === "in_progress");
+  }
+  if (status === "finance_review") {
+    return stages.findIndex((stage) => stage.key === "ready");
+  }
+  return 0;
+};
+
+const workflowRailFlag = (detail) => {
+  if (detail.current_status === "finance_review") {
+    return "Finance-sensitive review is holding this order outside the normal ops lane.";
+  }
+  if (detail.current_status === "delivery_exception") {
+    return "Delivery is blocked by an active field issue. Resolve the exception, then continue the route.";
+  }
+  return "";
+};
+
+const renderWorkflowDrawerCard = (detail) => {
+  const stages = workflowRailStages(detail);
+  const currentIndex = workflowRailIndex(detail, stages);
+  const flag = workflowRailFlag(detail);
+  const canOverride = canOverrideOrderStatus() && renderOverrideOptions(detail.current_status);
+  return `
+    <section class="order-detail-card">
+      <div class="order-detail-card-head">
+        <div class="order-detail-title-row">
+          <span class="order-detail-icon order-detail-icon-amber">◉</span>
+          <h3>Workflow state</h3>
+        </div>
+        ${
+          canOverride
+            ? `
+              <details class="order-detail-inline-menu">
+                <summary class="backward-btn">Move backward</summary>
+                <div class="order-detail-inline-menu-panel">
+                  <form class="detail-form-grid order-detail-override-form" data-status-override-form>
+                    <label>Move backward
+                      <select name="target_status">
+                        ${renderOverrideOptions(detail.current_status)}
+                      </select>
+                    </label>
+                    <label>Reason
+                      <input name="note" placeholder="Explain why this order is moving backward" />
+                    </label>
+                    <div class="detail-form-actions">
+                      <button class="dub-button dub-button-outline" type="submit">Apply override</button>
+                    </div>
+                  </form>
+                </div>
+              </details>
+            `
+            : ""
+        }
+      </div>
+      <div class="order-detail-copy-stack">
+        <strong>${titleCase(detail.current_status)}</strong>
+        <span>${workflowStatusDescriptions[detail.current_status] || "Operational status currently active on this order."}</span>
+      </div>
+      <div class="ct-rail" aria-label="Order workflow progress">
+        ${stages
+          .map((stage, index) => {
+            const tone = index < currentIndex ? "done" : index === currentIndex ? "current" : "";
+            return `
+              <div class="ct-rail-node ${tone}">
+                <span class="ct-rail-line"></span>
+                <span class="ct-rail-dot"></span>
+                <span class="ct-rail-label">${stage.label}</span>
+              </div>
+            `;
+          })
+          .join("")}
+      </div>
+      ${flag ? `<div class="ct-rail-flagged">${escapeHtml(flag)}</div>` : ""}
+    </section>
+  `;
+};
+
+const renderItemsDrawerCard = (detail, lineSubtotal) => {
+  const deliveryCharge = detail.checkout_delivery_charge_amount || 0;
+  return `
+    <section class="order-detail-card">
+      <div class="order-detail-card-head">
+        <div class="order-detail-title-row">
+          <span class="order-detail-icon order-detail-icon-purple">□</span>
+          <h3>Items</h3>
+        </div>
+        <span class="card-title-count">${detail.lines.length} item${detail.lines.length === 1 ? "" : "s"}</span>
+      </div>
+      <div class="ct-item-list">
+        ${detail.lines
+          .map(
+            (line) => `
+              <div class="ct-item-row">
+                <div>
+                  <div class="ct-item-name">${escapeHtml(line.product_name_snapshot || line.sku || line.id || "Item")}</div>
+                  <div class="ct-item-variant">${escapeHtml(line.variant_name_snapshot || line.sku || "No variant captured")}</div>
+                </div>
+                <div class="ct-item-metrics">
+                  <span class="ct-item-qty">Qty ${escapeHtml(line.quantity_ordered)}</span>
+                  <span class="ct-item-total">${money(line.line_total_amount)}</span>
+                </div>
+              </div>
+            `,
+          )
+          .join("")}
+      </div>
+      <div class="ct-subtotal-row">
+        <span>Items subtotal</span>
+        <strong>${money(lineSubtotal)}</strong>
+      </div>
+      <div class="ct-subtotal-row">
+        <span>Delivery charge</span>
+        <strong>${money(deliveryCharge)}</strong>
+      </div>
+      <div class="ct-subtotal-row is-grand">
+        <span>Order total</span>
+        <strong>${money(detail.order_total_amount)}</strong>
+      </div>
+    </section>
+  `;
+};
+
+const renderPaymentEvidenceCard = (detail, latestPayment) => {
+  return `
+    <section class="order-detail-card">
+      <div class="order-detail-card-head">
+        <div class="order-detail-title-row">
+          <span class="order-detail-icon order-detail-icon-amber">▣</span>
+          <h3>Payment evidence</h3>
+        </div>
+      </div>
+      ${
+        latestPayment
+          ? `
+            <div class="ct-evidence-grid">
+              <div class="ct-evidence-tile">
+                <span class="ct-evidence-key">Provider</span>
+                <strong>${escapeHtml(titleCase(latestPayment.payment_provider_code || "manual review"))}</strong>
+              </div>
+              <div class="ct-evidence-tile">
+                <span class="ct-evidence-key">Verification</span>
+                <strong>${escapeHtml(titleCase(latestPayment.verification_status || "verified"))}</strong>
+              </div>
+              <div class="ct-evidence-tile">
+                <span class="ct-evidence-key">Payment state</span>
+                <strong>${escapeHtml(titleCase(latestPayment.payment_status || detail.payment_state || "unknown"))}</strong>
+              </div>
+              <div class="ct-evidence-tile">
+                <span class="ct-evidence-key">Settlement</span>
+                <strong>${escapeHtml(titleCase(latestPayment.settlement_status || "not_captured_yet"))}</strong>
+              </div>
+              <div class="ct-evidence-tile">
+                <span class="ct-evidence-key">Reference</span>
+                <strong class="ct-mono">${escapeHtml(latestPayment.provider_transaction_ref || "No reference captured")}</strong>
+              </div>
+              <div class="ct-evidence-tile">
+                <span class="ct-evidence-key">Captured amount</span>
+                <strong>${money(latestPayment.amount_captured || detail.order_total_amount)}</strong>
+              </div>
+            </div>
+          `
+          : `
+            <div class="order-detail-inline-panel order-detail-inline-panel-stack">
+              <strong>No payment evidence captured yet</strong>
+              <span>Use the finance tools in the top-right menu only if Ymir or the payment relay has not yet written the payment truth.</span>
+            </div>
+          `
+      }
     </section>
   `;
 };
@@ -3578,13 +3776,19 @@ const renderFinanceDrawerWorkspace = (detail, caseId) => {
           <h3>Finance review</h3>
         </div>
       </div>
-      <div class="order-detail-inline-panel">
+      <div class="order-detail-inline-panel order-detail-inline-panel-stack">
         <strong>${detail.current_status === "finance_review" ? "Currently in finance review" : "Finance context available"}</strong>
         <span>${financeRefundReadinessCopy(detail)}</span>
       </div>
-      <div class="detail-system-copy">
-        <strong>Finance tools now live in the top-right action menu</strong>
-        <span>Use the overflow control beside the close button for finance notes, manual payment review, reprint tools, and exception actions.</span>
+      <div class="ct-detail-rows">
+        <div class="ct-detail-row">
+          <span>Workspace visibility</span>
+          <strong>Finance and admin only</strong>
+        </div>
+        <div class="ct-detail-row">
+          <span>How to act</span>
+          <strong>Use the top-right actions menu for notes, payment review, refunds, and exceptions.</strong>
+        </div>
       </div>
       ${caseId ? `<p class="muted order-detail-footnote">This order already has a finance-relevant case open. Approval and refund-effect actions stay in the action menu.</p>` : ""}
     </section>
@@ -3605,11 +3809,10 @@ const renderAuditTimeline = (timeline) => {
     return `<p class="muted">No audit history yet.</p>`;
   }
   return `
-    <div class="audit-timeline audit-timeline-compact">
+    <div class="ct-audit-list">
       ${timeline
         .map((event) => {
           const title = timelineEventLabels[event.event_type] || titleCase(event.event_type);
-          const tone = timelineEventTone[event.event_type] || "neutral";
           const actor = getTimelineActor(event);
           const when = formatDateTime(getTimelineOccurredAt(event));
           const transition =
@@ -3618,17 +3821,12 @@ const renderAuditTimeline = (timeline) => {
               : "";
           const note = event.note ? `<p class="audit-note">${event.note}</p>` : "";
           return `
-            <article class="audit-card audit-card-compact tone-${tone}">
-              <span class="audit-dot tone-${tone}"></span>
-              <div class="audit-card-body">
-                <div class="audit-card-top">
-                  <div>
-                    <strong>${title}</strong>
-                    <p>${actor} · ${when}</p>
-                  </div>
-                  ${transition}
-                </div>
-              ${note}
+            <article class="ct-audit-item">
+              <span class="ct-audit-dot"></span>
+              <div>
+                <div class="ct-audit-label">${title}</div>
+                <div class="ct-audit-meta">${actor} · ${when}${transition ? ` · ${transition}` : ""}</div>
+                ${note}
               </div>
             </article>
           `;
@@ -3659,14 +3857,14 @@ const renderDeliveryWorkspace = (detail) => {
             <h3>Pickup collection</h3>
           </div>
         </div>
-        <div class="order-detail-inline-panel order-detail-inline-panel-stack">
-          <div class="order-detail-copy-stack">
+        <div class="ct-detail-rows">
+          <div class="ct-detail-row">
+            <span>Pickup point</span>
             <strong>${escapeHtml(detail.pickup_location_label || detail.route_name || "Store pickup")}</strong>
-            <span>${detail.current_status === "ready" ? "Ready for customer collection." : "Pickup route active on this order."}</span>
           </div>
-          <div class="order-detail-chip-row">
-            <span class="status-chip">${titleCase(detail.current_status)}</span>
-            <span class="status-chip">${escapeHtml(detail.fulfillment_method_code || "store_pickup")}</span>
+          <div class="ct-detail-row">
+            <span>Collection state</span>
+            <strong>${detail.current_status === "ready" ? "Ready for customer collection" : "Pickup route active"}</strong>
           </div>
         </div>
         ${
@@ -3723,15 +3921,22 @@ const renderDeliveryWorkspace = (detail) => {
       ${
         latestAssignment
           ? `
-            <div class="order-detail-inline-panel order-detail-inline-panel-stack">
-              <div class="order-detail-copy-stack">
+            <div class="ct-detail-rows">
+              <div class="ct-detail-row">
+                <span>Provider</span>
                 <strong>${escapeHtml(latestAssignment.provider_name || titleCase(latestAssignment.provider_code))}</strong>
-                <span>${titleCase(latestAssignment.provider_mode)} · ${latestAssignment.estimated_delivery_cost_amount ? `Est. ${money(latestAssignment.estimated_delivery_cost_amount)}` : "No estimate yet"}</span>
-                <span>${latestAssignment.actual_delivery_cost_amount ? `Final cost ${money(latestAssignment.actual_delivery_cost_amount)}` : "Final delivery cost not recorded yet."}</span>
               </div>
-              <div class="order-detail-chip-row">
-                <span class="status-chip">${titleCase(latestAssignment.assignment_status || "assigned")}</span>
-                <span class="status-chip">${escapeHtml(renderProviderModeBadge(selectedProvider))}</span>
+              <div class="ct-detail-row">
+                <span>Mode</span>
+                <strong>${escapeHtml(renderProviderModeBadge(selectedProvider))}</strong>
+              </div>
+              <div class="ct-detail-row">
+                <span>Estimated cost</span>
+                <strong>${latestAssignment.estimated_delivery_cost_amount ? money(latestAssignment.estimated_delivery_cost_amount) : "No estimate yet"}</strong>
+              </div>
+              <div class="ct-detail-row">
+                <span>Final cost</span>
+                <strong>${latestAssignment.actual_delivery_cost_amount ? money(latestAssignment.actual_delivery_cost_amount) : "Not recorded yet"}</strong>
               </div>
             </div>
           `
@@ -3841,10 +4046,14 @@ const renderSlipWorkspace = (detail) => {
           <h3>Packing slip</h3>
         </div>
       </div>
-      <div class="order-detail-card-row order-detail-card-row-space">
-        <div class="order-detail-copy-stack">
+      <div class="ct-detail-rows">
+        <div class="ct-detail-row">
+          <span>Slip status</span>
           <strong>${hasPrintedBefore ? `Printed ${printCount} time${printCount === 1 ? "" : "s"}` : "Not printed yet"}</strong>
-          <span>${latestPrintEvent ? `Last printed on ${formatDateTime(getTimelineOccurredAt(latestPrintEvent))}` : "Generate the first packing slip from the action menu."}</span>
+        </div>
+        <div class="ct-detail-row">
+          <span>Last print</span>
+          <strong>${latestPrintEvent ? formatDateTime(getTimelineOccurredAt(latestPrintEvent)) : "Use the top-right actions menu to print the first slip."}</strong>
         </div>
       </div>
     </section>
@@ -4215,6 +4424,9 @@ const renderDetailDrawer = () => {
     .join("");
   const createdAt = getOrderCreatedAt(detail, state.activeTimeline);
   const lineSubtotal = (detail.lines || []).reduce((sum, line) => sum + Number(line.line_total_amount || 0), 0);
+  const fulfillmentGroup = fulfillmentMethodGroup(detail.fulfillment_method_code);
+  const placedAt = detail.placed_at || createdAt;
+  const destination = fulfillmentDestinationLabel(detail);
   const orderActionMenu = [
     workflowActions.length
       ? `
@@ -4314,18 +4526,21 @@ const renderDetailDrawer = () => {
     .filter(Boolean)
     .join("");
   return `
-    <aside class="drawer drawer-enter">
-      <div class="order-detail-topbar">
-        <div class="order-detail-badges">
-          <span class="order-detail-pill">${detail.external_order_ref}</span>
-          <span class="order-detail-pill order-detail-pill-status">${titleCase(detail.current_status)}</span>
-        </div>
-        <div class="order-detail-top-actions">
+    <aside class="drawer drawer-enter ct-order-drawer">
+      <div class="ct-order-drawer-scroll">
+      <div class="ct-id-band">
+        <div class="ct-id-top">
+          <div class="ct-chip-strip">
+            <span class="ct-chip ct-chip-muted">${detail.external_order_ref}</span>
+            <span class="ct-chip ct-chip-status">${titleCase(detail.current_status)}</span>
+            <span class="ct-chip ct-chip-${fulfillmentGroup}">${escapeHtml(fulfillmentLabel(detail))}</span>
+          </div>
+          <div class="ct-id-actions">
           ${
             orderActionMenu
               ? `
                 <details class="order-detail-menu" data-order-action-menu>
-                  <summary class="icon-btn" aria-label="More actions">…</summary>
+                  <summary class="icon-btn" aria-label="More actions">⋯</summary>
                   <div class="order-detail-menu-panel">
                     ${orderActionMenu}
                   </div>
@@ -4335,133 +4550,62 @@ const renderDetailDrawer = () => {
           }
           <button class="icon-btn" data-close-detail>×</button>
         </div>
-      </div>
-      <div class="order-detail-hero">
-        <h2>${detail.customer_name_snapshot}</h2>
-        <div class="order-detail-hero-grid">
-          <div class="order-detail-summary-block">
-            <span>Total amount</span>
-            <strong>${money(detail.order_total_amount)}</strong>
-          </div>
-          <div class="order-detail-summary-block">
-            <span>Cart Titan ID</span>
-            <div class="order-detail-id-row">
-              <strong class="dub-mono">${detail.id}</strong>
-              <button class="icon-btn order-detail-copy-btn" data-copy-order-id aria-label="Copy Cart Titan ID">⧉</button>
-            </div>
-          </div>
         </div>
-      </div>
-      <section class="order-detail-card">
-        <div class="order-detail-card-head">
-          <div class="order-detail-title-row">
-            <span class="order-detail-icon order-detail-icon-green">◉</span>
-            <h3>Workflow state</h3>
-          </div>
+        <div class="ct-id-customer">${escapeHtml(detail.customer_name_snapshot)}</div>
+        <div class="ct-id-meta">
+          <span><b>Total</b> ${money(detail.order_total_amount)}</span>
+          <span><b>Placed</b> ${formatDateTime(placedAt)}</span>
+          <span><b>Channel</b> ${escapeHtml(titleCase(detail.channel_code))}</span>
           ${
-            canOverrideOrderStatus() && renderOverrideOptions(detail.current_status)
-              ? `
-                <details class="order-detail-inline-menu">
-                  <summary class="dub-button dub-button-outline">Change state</summary>
-                  <div class="order-detail-inline-menu-panel">
-                    <form class="detail-form-grid order-detail-override-form" data-status-override-form>
-                      <label>Move backward
-                        <select name="target_status">
-                          ${renderOverrideOptions(detail.current_status)}
-                        </select>
-                      </label>
-                      <label>Reason
-                        <input name="note" placeholder="Explain why this order is moving backward" />
-                      </label>
-                      <div class="detail-form-actions">
-                        <button class="dub-button dub-button-outline" type="submit">Apply override</button>
-                      </div>
-                    </form>
-                  </div>
-                </details>
-              `
+            detail.customer_ref
+              ? `<span><b>Customer ref</b> ${escapeHtml(detail.customer_ref)}</span>`
               : ""
           }
+          ${
+            destination
+              ? `<span><b>${fulfillmentGroup === "delivery" ? "Destination" : "Pickup point"}</b> ${escapeHtml(destination)}</span>`
+              : ""
+          }
+          ${
+            detail.odoo_sale_order_ref
+              ? `<span><b>Odoo sale</b> ${escapeHtml(detail.odoo_sale_order_ref)}</span>`
+              : ""
+          }
+          <span><b>Cart Titan ID</b> <span class="ct-mono">${detail.id}</span></span>
+          <button class="icon-btn order-detail-copy-btn" data-copy-order-id aria-label="Copy Cart Titan ID">⧉</button>
         </div>
-        <div class="order-detail-copy-stack">
-          <strong>${titleCase(detail.current_status)}</strong>
-          <span>${workflowStatusDescriptions[detail.current_status] || "Operational status currently active on this order."}</span>
-        </div>
-      </section>
+      </div>
+      <div class="ct-section-label">Workflow</div>
+      ${renderWorkflowDrawerCard(detail)}
+      <div class="ct-section-label">Fulfillment</div>
       ${renderFulfillmentDrawerCard(detail)}
       ${renderDeliveryWorkspace(detail)}
       ${renderSlipWorkspace(detail)}
-      <section class="order-detail-card">
-        <div class="order-detail-card-head">
-          <div class="order-detail-title-row">
-            <span class="order-detail-icon order-detail-icon-purple">□</span>
-            <h3>Items (${detail.lines.length})</h3>
-          </div>
-        </div>
-        <div class="order-detail-table-wrap">
-          <table class="order-detail-table">
-            <thead>
-              <tr>
-                <th>Item ID</th>
-                <th>Quantity</th>
-                <th>Price</th>
-                <th>Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${detail.lines
-                .map(
-                  (line) => `
-                    <tr>
-                      <td>
-                        <strong>${escapeHtml(line.sku || line.product_name_snapshot || line.id || "—")}</strong>
-                      </td>
-                      <td>${escapeHtml(line.quantity_ordered)}</td>
-                      <td>${money(line.unit_price_amount || line.line_total_amount)}</td>
-                      <td>${money(line.line_total_amount)}</td>
-                    </tr>
-                  `,
-                )
-                .join("")}
-            </tbody>
-            <tfoot>
-              <tr>
-                <td colspan="3">Subtotal</td>
-                <td>${money(lineSubtotal)}</td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </section>
-      <section class="order-detail-card">
-        <div class="order-detail-card-head">
-          <div class="order-detail-title-row">
-            <span class="order-detail-icon order-detail-icon-amber">▣</span>
-            <h3>Payment evidence</h3>
-          </div>
-        </div>
-        <div class="order-detail-inline-panel order-detail-evidence-panel">
-          <div class="order-detail-evidence-copy">
-            <strong>${latestPayment ? `${titleCase(latestPayment.verification_status || "verified")} payment evidence available` : "No payment evidence captured yet."}</strong>
-            <span>${latestPayment ? `${latestPayment.provider_transaction_ref || "No reference"} · ${titleCase(latestPayment.payment_provider_code || "manual review")}` : "Upload a receipt, screenshot, or reference."}</span>
-          </div>
-        </div>
-      </section>
+      <div class="ct-section-label">Order contents</div>
+      ${renderItemsDrawerCard(detail, lineSubtotal)}
+      <div class="ct-section-label">Payment</div>
+      ${renderPaymentEvidenceCard(detail, latestPayment)}
       ${renderCustomerCommsSection()}
       ${renderFinanceDrawerWorkspace(detail, caseId)}
+      <div class="ct-section-label">Audit</div>
       <section class="order-detail-card">
         <div class="order-detail-card-head">
           <div class="order-detail-title-row">
             <span class="order-detail-icon order-detail-icon-blue">◌</span>
             <h3>Audit history</h3>
           </div>
-          <button class="dub-button dub-button-outline" data-action="focus-history">View full history</button>
+          ${
+            state.activeTimeline?.length
+              ? `<button class="dub-button dub-button-outline compact-btn" data-action="focus-history">View full history</button>`
+              : ""
+          }
         </div>
         ${renderAuditTimeline(state.activeTimeline)}
       </section>
-      <div class="order-detail-footer">
+      <div class="order-detail-footer ct-order-detail-footer">
         <span>Drawer ID: ${detail.external_order_ref}</span>
         <span>Created: ${formatDateTime(createdAt)}</span>
+      </div>
       </div>
     </aside>
   `;
