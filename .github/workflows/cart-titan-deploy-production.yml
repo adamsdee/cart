@@ -1,0 +1,167 @@
+name: Cart Titan Deploy Production
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - staging
+    paths:
+      - 'cart-titan-api/**'
+      - 'cart-titan-web/**'
+      - 'deploy/hetzner/**'
+      - '.github/workflows/cart-titan-deploy-production.yml'
+
+concurrency:
+  group: cart-titan-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      api_digest: ${{ steps.build_api.outputs.digest }}
+      web_digest: ${{ steps.build_web.outputs.digest }}
+    env:
+      IMAGE_TAG: ${{ github.sha }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Cart Titan API image
+        id: build_api
+        uses: docker/build-push-action@v6
+        with:
+          context: ./cart-titan-api
+          file: ./cart-titan-api/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/adminbuybetter/cart-titan-api:${{ env.IMAGE_TAG }}
+            ghcr.io/adminbuybetter/cart-titan-api:latest
+            ghcr.io/adminbuybetter/cart-titan-api:prod-latest
+
+      - name: Build and push Cart Titan web image
+        id: build_web
+        uses: docker/build-push-action@v6
+        with:
+          context: ./cart-titan-web
+          file: ./cart-titan-web/Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            VITE_CART_TITAN_API_URL=https://orders.buybetter.ng/api
+          tags: |
+            ghcr.io/adminbuybetter/cart-titan-web:${{ env.IMAGE_TAG }}
+            ghcr.io/adminbuybetter/cart-titan-web:latest
+            ghcr.io/adminbuybetter/cart-titan-web:prod-latest
+
+  deploy:
+    runs-on: [self-hosted, linux, x64, ymir-internal-tools]
+    timeout-minutes: 20
+    needs: build
+    environment: cart-titan-production
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE_TAG: ${{ github.sha }}
+      API_DIGEST: ${{ needs.build.outputs.api_digest }}
+      WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
+      CART_TITAN_HOST: 10.20.0.3
+      CART_TITAN_USER: cart_titan_deploy
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${{ secrets.CART_TITAN_DEPLOY_SSH_KEY }}"
+          chmod 700 ~/.ssh
+          install -m 600 /dev/null "${RUNNER_TEMP}/cart_titan_deploy_key"
+          printf '%s\n' "${{ secrets.CART_TITAN_DEPLOY_SSH_KEY }}" > "${RUNNER_TEMP}/cart_titan_deploy_key"
+
+      - name: Sync deploy assets to live host
+        shell: bash
+        run: |
+          set -euo pipefail
+          SSH_OPTS="-i ${RUNNER_TEMP}/cart_titan_deploy_key -o StrictHostKeyChecking=accept-new"
+          SSH_CMD="ssh ${SSH_OPTS}"
+          RSYNC_RSH="ssh ${SSH_OPTS}"
+
+          ${SSH_CMD} "${CART_TITAN_USER}@${CART_TITAN_HOST}" "mkdir -p /srv/cart-titan/deploy/hetzner/scripts"
+          rsync -az --delete -e "${RSYNC_RSH}" \
+            --exclude 'backend.env' \
+            --exclude 'postgres.env' \
+            --exclude 'stack.env' \
+            deploy/hetzner/ "${CART_TITAN_USER}@${CART_TITAN_HOST}:/srv/cart-titan/deploy/hetzner/"
+
+      - name: Log in live host to GHCR
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -i "${RUNNER_TEMP}/cart_titan_deploy_key" -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
+            "echo '${{ github.token }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin"
+
+      - name: Deploy on live host
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -i "${RUNNER_TEMP}/cart_titan_deploy_key" -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" "
+            export CART_TITAN_API_IMAGE='ghcr.io/adminbuybetter/cart-titan-api:${IMAGE_TAG}'
+            export CART_TITAN_WEB_IMAGE='ghcr.io/adminbuybetter/cart-titan-web:${IMAGE_TAG}'
+            bash /srv/cart-titan/deploy/hetzner/scripts/remote_deploy.sh /srv/cart-titan/deploy/hetzner
+          "
+
+      - name: Verify live image refs
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -i "${RUNNER_TEMP}/cart_titan_deploy_key" -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
+            "env IMAGE_TAG='${IMAGE_TAG}' API_DIGEST='${API_DIGEST}' WEB_DIGEST='${WEB_DIGEST}' bash -s" <<'EOF'
+          set -euo pipefail
+          cd /srv/cart-titan/deploy/hetzner
+
+          verify_service() {
+            local service="$1"
+            local expected_image="$2"
+            local expected_digest="$3"
+            local container_id
+            local running_image
+            local repo_digests
+
+            container_id="$(docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml ps -q "$service")"
+            test -n "$container_id"
+            running_image="$(docker inspect --format '{{.Config.Image}}' "$container_id")"
+            test "$running_image" = "$expected_image"
+            repo_digests="$(docker image inspect "$running_image" --format '{{join .RepoDigests "\n"}}')"
+            printf '%s\n' "$repo_digests" | grep -Fxq "${running_image%%:*}@${expected_digest}"
+          }
+
+          verify_service cart-titan-api "ghcr.io/adminbuybetter/cart-titan-api:${IMAGE_TAG}" "${API_DIGEST}"
+          verify_service cart-titan-web "ghcr.io/adminbuybetter/cart-titan-web:${IMAGE_TAG}" "${WEB_DIGEST}"
+          EOF
+
+      - name: Public smoke checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsS "https://orders.buybetter.ng/api/health" | grep -q '"status"'
+          curl -fsS "https://orders.buybetter.ng/" | grep -qi '<div id="app"></div>'

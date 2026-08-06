@@ -53,6 +53,10 @@ echo "==> syncing cart titan rbac"
 compose run --rm --no-deps cart-titan-api sh -lc "cd /app && cart-titan-sync-rbac"
 echo "==> rbac synced"
 
+echo "==> backfilling printable order delivery mappings"
+compose run --rm --no-deps cart-titan-api sh -lc "cd /app && cart-titan-backfill-order-delivery-mappings --apply"
+echo "==> printable order delivery mappings backfilled"
+
 echo "==> applying cart titan runtime stack"
 compose up -d --remove-orphans --pull never
 
