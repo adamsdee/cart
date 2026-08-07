@@ -135,14 +135,12 @@ PY
 
 json_field() {
   local key_path="$1"
-  local payload="$2"
-  JSON_FIELD_PAYLOAD="$payload" python3 - "$key_path" <<'PY'
+  python3 -c '
 import json
-import os
 import sys
 
 path = sys.argv[1].split(".")
-value = json.loads(os.environ["JSON_FIELD_PAYLOAD"])
+value = json.load(sys.stdin)
 for segment in path:
     if isinstance(value, dict) and segment in value:
         value = value[segment]
@@ -152,7 +150,7 @@ if isinstance(value, (dict, list)):
     print(json.dumps(value))
 else:
     print(value)
-PY
+' "$key_path"
 }
 
 check_json_field_equals() {
@@ -171,7 +169,7 @@ check_json_field_equals() {
     return 0
   fi
 
-  actual="$(json_field "$key_path" "$body" 2>/dev/null || true)"
+  actual="$(printf '%s' "$body" | json_field "$key_path" 2>/dev/null || true)"
   if [ "$actual" = "$expected" ]; then
     echo "ok: $label"
     return 0
@@ -195,7 +193,7 @@ check_json_has_key() {
     return 0
   fi
 
-  if json_field "$key_path" "$body" >/dev/null 2>&1; then
+  if printf '%s' "$body" | json_field "$key_path" >/dev/null 2>&1; then
     echo "ok: $label"
     return 0
   fi
