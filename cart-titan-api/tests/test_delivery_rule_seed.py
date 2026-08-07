@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 from zipfile import ZipFile
@@ -9,11 +11,14 @@ from sqlalchemy.orm import Session
 from app.db.session import build_engine, build_session_factory
 from app.models import Base
 from app.repositories.delivery_rules import (
+    list_delivery_area_coverage_rows,
     list_delivery_areas,
     list_delivery_price_rules,
     list_delivery_route_eligibility_rules,
 )
 from app.services.delivery_rule_seed import import_delivery_rules_workbook
+from app.services.reference_geography import import_reference_geography
+from app.services.standard_delivery_seed import ensure_standard_delivery_seed
 
 
 def _build_session() -> Session:
@@ -321,3 +326,53 @@ def test_import_delivery_rules_workbook_can_override_store_code_for_woo_backfill
         assert {rule.store_code for rule in eligibility_rules} == {"uby"}
         assert {rule.store_code for rule in all_price_rules} == {"uby"}
         assert not any(area.store_code == "trr" for area in areas)
+
+
+def test_standard_delivery_reference_payload_covers_nigeria_without_duplicate_lga_codes() -> None:
+    payload_path = Path(__file__).resolve().parents[1] / "data" / "standard_delivery_lgas.json"
+    payload = json.loads(payload_path.read_text())
+    lga_codes = [row["lga_code"] for row in payload["lgas"]]
+
+    assert len(payload["states"]) == 37
+    assert len(payload["lgas"]) == 774
+    assert not [code for code, count in Counter(lga_codes).items() if count > 1]
+    assert any(row["state_code"] == "LA" and row["lga_code"] == "la_agege" for row in payload["lgas"])
+    assert any(row["state_code"] == "FC" and row["lga_code"] == "abaji" for row in payload["lgas"])
+
+
+def test_ensure_standard_delivery_seed_covers_non_lagos_reference_lgas() -> None:
+    payload_path = Path(__file__).resolve().parents[1] / "data" / "standard_delivery_lgas.json"
+    payload = json.loads(payload_path.read_text())
+
+    with _build_session() as session:
+        import_reference_geography(session, states=payload["states"], lgas=payload["lgas"])
+        summary = ensure_standard_delivery_seed(session)
+        second_summary = ensure_standard_delivery_seed(session)
+
+        areas = list_delivery_areas(session)
+        coverage_rows = list_delivery_area_coverage_rows(session)
+        price_rules = list_delivery_price_rules(session)
+        eligibility_rules = list_delivery_route_eligibility_rules(session)
+
+        assert summary == {
+            "areas_created": 36,
+            "coverage_created": 754,
+            "eligibility_created": 36,
+            "prices_created": 36,
+        }
+        assert second_summary == {
+            "areas_created": 0,
+            "coverage_created": 0,
+            "eligibility_created": 0,
+            "prices_created": 0,
+        }
+        assert len(areas) == 36
+        assert len(coverage_rows) == 754
+        assert len(price_rules) == 36
+        assert len(eligibility_rules) == 36
+        assert not any(area.state_code == "LA" for area in areas)
+
+        ekiti_price = next(rule for rule in price_rules if rule.delivery_area_code == "ek_standard_delivery")
+        ekiti_area = next(area for area in areas if area.delivery_area_code == "ek_standard_delivery")
+        assert ekiti_area.city_label == "Ekiti standard delivery"
+        assert ekiti_price.customer_charge_amount == Decimal("6500.00")
