@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from app.api.dependencies import get_db
 from app.db.session import build_engine, build_session_factory
 from app.main import app
-from app.models import Base, DeliveryArea, FulfillmentRoute, OrderOperation
+from app.models import Base, DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation
 
 
 def test_ymir_normalized_order_ingest_is_idempotent_and_creates_queue_row() -> None:
@@ -231,6 +231,85 @@ def test_ymir_ingest_does_not_infer_coverage_from_state_without_area_mapping() -
     assert operation.delivery_area_code == "unknown_area"
     assert operation.state_code == "ABJ"
     assert operation.coverage_code is None
+
+    app.dependency_overrides.clear()
+
+
+def test_ymir_ingest_records_audit_event_for_zero_delivery_without_free_delivery_marker() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "433742",
+        "canonical_ref": "woo_order:433742",
+        "occurred_at": "2026-07-09T10:30:00",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "433742",
+            "occurred_at": "2026-07-09T10:30:00",
+            "fulfillment_mode": "delivery",
+            "service_level_code": "standard",
+            "delivery_area_code": "lekki",
+            "state_code": "LA",
+            "coverage_code": "lagos_island",
+            "checkout_delivery_charge_amount": 0,
+            "customer": {"name": "Jane Doe", "email": "jane@example.com", "phone": "08000000000"},
+            "line_items": [{"sku": "SKU123", "quantity": 1.0, "unit_price": 4500.0, "name": "CeraVe Cream 200ml"}],
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=payload)
+
+    assert response.status_code == 202
+    event = session.query(FulfillmentEvent).one()
+    assert event.event_type == "free_delivery_quote_anomaly"
+    assert "no free-delivery quote marker" in event.note
+
+    app.dependency_overrides.clear()
+
+
+def test_ymir_ingest_does_not_record_audit_event_for_marked_free_delivery() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "433743",
+        "canonical_ref": "woo_order:433743",
+        "occurred_at": "2026-07-09T10:30:00",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "433743",
+            "occurred_at": "2026-07-09T10:30:00",
+            "fulfillment_mode": "delivery",
+            "service_level_code": "standard",
+            "delivery_area_code": "lekki",
+            "state_code": "LA",
+            "coverage_code": "lagos_island",
+            "checkout_delivery_charge_amount": 0,
+            "free_delivery_applied": "yes",
+            "customer": {"name": "Jane Doe", "email": "jane@example.com", "phone": "08000000000"},
+            "line_items": [{"sku": "SKU123", "quantity": 1.0, "unit_price": 4500.0, "name": "CeraVe Cream 200ml"}],
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=payload)
+
+    assert response.status_code == 202
+    assert session.query(FulfillmentEvent).count() == 0
 
     app.dependency_overrides.clear()
 

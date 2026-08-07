@@ -6,7 +6,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.models.operations import DeliveryArea, FulfillmentRoute, OrderOperation, OrderOperationLine
+from app.models.operations import DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation, OrderOperationLine
 from app.repositories.operations import get_order_operation_by_source
 from app.services.service_levels import canonical_service_level_code
 
@@ -84,6 +84,18 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     )
     db.add(operation)
     db.flush()
+    anomaly_note = _free_delivery_anomaly_note(payload, checkout_delivery_charge)
+    if anomaly_note is not None:
+        db.add(
+            FulfillmentEvent(
+                order_operation_id=operation.id,
+                event_type="free_delivery_quote_anomaly",
+                actor_type="system",
+                actor_ref="ymir_ingest",
+                note=anomaly_note,
+                occurred_at=occurred_at or datetime.now(UTC),
+            )
+        )
     for index, row in enumerate(line_items, start=1):
         quantity = int(_decimal_or_zero(row.get("quantity")))
         unit_price = _decimal_or_zero(row.get("unit_price"))
@@ -147,6 +159,17 @@ def _decimal_or_none(value: object) -> Decimal | None:
 
 def _decimal_or_zero(value: object) -> Decimal:
     return _decimal_or_none(value) or Decimal("0")
+
+
+def _free_delivery_anomaly_note(payload: dict, checkout_delivery_charge: Decimal | None) -> str | None:
+    fulfillment_mode = _text_or_none(payload.get("fulfillment_mode")) or "delivery"
+    if fulfillment_mode != "delivery":
+        return None
+    if checkout_delivery_charge != Decimal("0"):
+        return None
+    if str(payload.get("free_delivery_applied") or "").strip().lower() in {"yes", "true", "1"}:
+        return None
+    return "Delivery order ingested with zero checkout delivery charge but no free-delivery quote marker."
 
 
 def _parse_datetime(value: object) -> datetime | None:

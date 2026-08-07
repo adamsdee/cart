@@ -17,6 +17,7 @@ class WooQuoteCartLine(BaseModel):
 
 class WooQuoteCart(BaseModel):
     subtotal_amount: Decimal | int | float
+    discounted_subtotal_amount: Decimal | int | float | None = None
     lines: list[WooQuoteCartLine]
 
 

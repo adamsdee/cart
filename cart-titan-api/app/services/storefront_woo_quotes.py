@@ -19,6 +19,9 @@ from app.services.settings_workspace import ensure_seeded_settings_workspace
 from app.services.storefront_config_cache import get_storefront_config_snapshot
 
 
+FREE_DELIVERY_THRESHOLD_AMOUNT = Decimal("200000.00")
+
+
 @dataclass(frozen=True)
 class ResolvedArea:
     delivery_area_code: str | None
@@ -106,12 +109,16 @@ def _build_delivery_options(
             fallback_rules, payload.store_code, payload.customer_context.state_code, "delivery", service_level_code
         )
         same_day_policy = _find_same_day_policy(same_day_policies, payload.store_code, service_level_code)
+        charge_amount, free_delivery_metadata = _apply_free_delivery_threshold(
+            payload=payload,
+            customer_charge_amount=outcome.customer_charge_amount,
+        )
         delivery_options.append(
             {
                 "option_code": option_code,
                 "mode": "delivery",
                 "label": _delivery_option_label(service_level_code),
-                "checkout_delivery_charge_amount": int(outcome.customer_charge_amount),
+                "checkout_delivery_charge_amount": int(charge_amount),
                 "currency": payload.currency,
                 "pickup_location_code": None,
                 "locker_location_code": None,
@@ -126,6 +133,7 @@ def _build_delivery_options(
                     "decision_status": outcome.status,
                     "reason_code": outcome.reason_code,
                     "resolution_source": outcome.matched_source or area.resolution_source,
+                    **free_delivery_metadata,
                     "rule_refs": {
                         "price_rule_id": str(price_rule.id) if price_rule else None,
                         "eligibility_rule_id": str(eligibility_rule.id) if eligibility_rule else None,
@@ -136,6 +144,48 @@ def _build_delivery_options(
             }
         )
     return delivery_options
+
+
+def _apply_free_delivery_threshold(*, payload: WooQuoteRequest, customer_charge_amount: Decimal) -> tuple[Decimal, dict]:
+    subtotal_basis = _cart_free_delivery_basis_amount(payload)
+    threshold = FREE_DELIVERY_THRESHOLD_AMOUNT
+    free_delivery_applied = (
+        payload.currency.upper() == "NGN"
+        and subtotal_basis >= threshold
+        and customer_charge_amount > Decimal("0")
+    )
+    metadata = {
+        "free_delivery_applied": free_delivery_applied,
+        "free_delivery_threshold_amount": f"{threshold:.2f}",
+        "free_delivery_basis": _cart_free_delivery_basis_name(payload),
+        "cart_subtotal_amount": f"{_decimal_amount(payload.cart.subtotal_amount):.2f}",
+        "cart_discounted_subtotal_amount": f"{_decimal_amount(payload.cart.discounted_subtotal_amount):.2f}"
+        if payload.cart.discounted_subtotal_amount is not None
+        else None,
+        "original_customer_charge_amount": f"{customer_charge_amount:.2f}",
+        "delivery_discount_reason": "order_subtotal_threshold" if free_delivery_applied else None,
+    }
+    if free_delivery_applied:
+        return Decimal("0.00"), metadata
+    return customer_charge_amount, metadata
+
+
+def _cart_free_delivery_basis_amount(payload: WooQuoteRequest) -> Decimal:
+    if payload.cart.discounted_subtotal_amount is not None:
+        return _decimal_amount(payload.cart.discounted_subtotal_amount)
+    return _decimal_amount(payload.cart.subtotal_amount)
+
+
+def _cart_free_delivery_basis_name(payload: WooQuoteRequest) -> str:
+    if payload.cart.discounted_subtotal_amount is not None:
+        return "cart_discounted_subtotal_amount"
+    return "cart_subtotal_amount"
+
+
+def _decimal_amount(value) -> Decimal:
+    if value is None:
+        return Decimal("0.00")
+    return Decimal(str(value))
 
 
 def _delivery_option_label(service_level_code: str) -> str:
