@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
@@ -35,7 +37,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     fulfillment_method_code = _text_or_none(payload.get("fulfillment_method_code"))
     _ensure_route(db, route_code=route_code, route_name=route_name, fulfillment_method_code=fulfillment_method_code)
     customer = payload.get("customer") or {}
-    line_items = payload.get("line_items") or []
+    line_items = _normalize_line_items(payload.get("line_items"))
     store_code = _text_or_none(payload.get("store_code")) or _text_or_none(envelope.get("store_code")) or storefront_code
     checkout_delivery_charge = _decimal_or_none(payload.get("checkout_delivery_charge_amount"))
     service_level_code = canonical_service_level_code(payload.get("service_level_code"))
@@ -155,6 +157,30 @@ def _decimal_or_none(value: object) -> Decimal | None:
     if value is None or value == "":
         return None
     return Decimal(str(value))
+
+
+def _normalize_line_items(value: object) -> list[dict]:
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        try:
+            return _normalize_line_items(json.loads(value))
+        except json.JSONDecodeError:
+            return []
+    if isinstance(value, Mapping):
+        return [dict(value)]
+    if isinstance(value, list):
+        normalized: list[dict] = []
+        for row in value:
+            if isinstance(row, str):
+                try:
+                    row = json.loads(row)
+                except json.JSONDecodeError:
+                    continue
+            if isinstance(row, Mapping):
+                normalized.append(dict(row))
+        return normalized
+    return []
 
 
 def _decimal_or_zero(value: object) -> Decimal:

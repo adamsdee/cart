@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from fastapi.testclient import TestClient
 
 from app.api.dependencies import get_db
@@ -51,6 +53,44 @@ def test_ymir_normalized_order_ingest_is_idempotent_and_creates_queue_row() -> N
     assert operation.delivery_area_code == "yaba"
     assert operation.state_code == "LA"
     assert operation.same_day_policy_version_used is None
+
+    app.dependency_overrides.clear()
+
+
+def test_ymir_ingest_accepts_json_encoded_line_items_from_bridge() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "504694",
+        "canonical_ref": "woo_order:504694",
+        "occurred_at": "2026-08-07T10:30:00",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "504694",
+            "occurred_at": "2026-08-07T10:30:00",
+            "service_level_code": "standard",
+            "checkout_delivery_charge_amount": "6500.00",
+            "customer": {"name": "Jane Doe", "email": "jane@example.com", "phone": "08000000000"},
+            "line_items": json.dumps(
+                [{"sku": "SKU123", "quantity": "2", "unit_price": "4500.00", "name": "CeraVe Cream 200ml"}]
+            ),
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=payload)
+
+    assert response.status_code == 202
+    operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "504694").one()
+    assert operation.order_total_amount == 15500
+    assert operation.customer_name_snapshot == "Jane Doe"
 
     app.dependency_overrides.clear()
 
