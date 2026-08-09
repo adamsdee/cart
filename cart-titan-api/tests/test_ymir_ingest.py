@@ -400,6 +400,96 @@ def test_ymir_ingest_updates_existing_order_with_odoo_refs() -> None:
     app.dependency_overrides.clear()
 
 
+def test_ymir_ingest_clears_existing_payment_hold_from_gateway_capture() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    initial_payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "505228",
+        "canonical_ref": "woo_order:505228",
+        "occurred_at": "2026-08-09T13:41:00",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "505228",
+            "occurred_at": "2026-08-09T13:41:00",
+            "payment_state": "pending",
+            "is_actionable": False,
+            "service_level_code": "standard",
+            "customer": {"name": "Jane Doe", "email": "jane@example.com"},
+            "line_items": [{"sku": "SKU123", "quantity": 1.0, "unit_price": 4500.0, "name": "CeraVe Cream 200ml"}],
+        },
+    }
+    captured_payload = {
+        **initial_payload,
+        "occurred_at": "2026-08-09T13:42:00",
+        "payload": {
+            "external_order_id": "505228",
+            "occurred_at": "2026-08-09T13:42:00",
+            "payment_state": "captured",
+            "is_actionable": True,
+            "payment_gateway_code": "paystack",
+            "payment_reference": "paystack_ref_505228",
+        },
+    }
+
+    first = client.post("/ingest/ymir/orders", json=initial_payload)
+    second = client.post("/ingest/ymir/orders", json=captured_payload)
+
+    assert first.status_code == 202
+    assert second.status_code == 202
+    assert second.json()["status"] == "existing"
+    operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "505228").one()
+    assert operation.payment_state == "cleared"
+    assert operation.is_actionable is True
+    assert operation.payment_cleared_at is not None
+
+    app.dependency_overrides.clear()
+
+
+def test_ymir_ingest_normalizes_gateway_capture_on_new_order() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "505229",
+        "canonical_ref": "woo_order:505229",
+        "occurred_at": "2026-08-09T13:45:00",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "505229",
+            "occurred_at": "2026-08-09T13:45:00",
+            "payment_state": "captured",
+            "is_actionable": True,
+            "service_level_code": "standard",
+            "customer": {"name": "Jane Doe", "email": "jane@example.com"},
+            "line_items": [{"sku": "SKU123", "quantity": 1.0, "unit_price": 4500.0, "name": "CeraVe Cream 200ml"}],
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=payload)
+
+    assert response.status_code == 202
+    operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "505229").one()
+    assert operation.payment_state == "cleared"
+    assert operation.is_actionable is True
+
+    app.dependency_overrides.clear()
+
+
 def test_ymir_ingest_persists_delivery_address_snapshot() -> None:
     engine = build_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
