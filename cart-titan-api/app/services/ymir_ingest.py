@@ -17,17 +17,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     storefront_code = str(envelope.get("source_system") or "ymir")
     existing = get_order_operation_by_source(db, storefront_code=storefront_code, external_order_ref=external_order_id)
     if existing is not None:
-        updated = False
-        odoo_sale_order_ref = _text_or_none(payload.get("odoo_sale_order_ref"))
-        odoo_delivery_ref = _text_or_none(payload.get("odoo_delivery_ref"))
-        if odoo_sale_order_ref and existing.odoo_sale_order_ref != odoo_sale_order_ref:
-            existing.odoo_sale_order_ref = odoo_sale_order_ref
-            updated = True
-        if odoo_delivery_ref and existing.odoo_delivery_ref != odoo_delivery_ref:
-            existing.odoo_delivery_ref = odoo_delivery_ref
-            updated = True
-        if updated:
-            db.commit()
+        _update_existing_operation_from_ymir(db, operation=existing, payload=payload, envelope=envelope)
         return existing.id, False
 
     route_code = _text_or_none(payload.get("route_code")) or "standard_delivery"
@@ -47,6 +37,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     line_total = sum((_decimal_or_zero(row.get("unit_price")) * _decimal_or_zero(row.get("quantity"))) for row in line_items)
     order_total = line_total + (checkout_delivery_charge or Decimal("0"))
     occurred_at = _parse_datetime(payload.get("occurred_at") or envelope.get("occurred_at"))
+    payment_state = _normalize_payment_state(payload.get("payment_state")) or "cleared"
     area = _resolve_delivery_area(db, store_code=store_code, delivery_area_code=delivery_area_code)
     if state_code is None and area is not None:
         state_code = area.state_code
@@ -63,8 +54,8 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         state_code=state_code,
         same_day_policy_version_used=same_day_policy_version_used,
         current_status="needs_printing",
-        payment_state=str(payload.get("payment_state") or "cleared"),
-        is_actionable=payload.get("is_actionable", True),
+        payment_state=payment_state,
+        is_actionable=_derive_is_actionable(payload.get("is_actionable"), payment_state=payment_state),
         customer_ref=customer.get("email") or customer.get("phone"),
         customer_name_snapshot=customer.get("name") or "Customer",
         delivery_address_line_1=delivery_address.get("address_1"),
@@ -79,7 +70,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         odoo_sale_order_ref=_text_or_none(payload.get("odoo_sale_order_ref")),
         odoo_delivery_ref=_text_or_none(payload.get("odoo_delivery_ref")),
         placed_at=occurred_at,
-        payment_cleared_at=occurred_at,
+        payment_cleared_at=occurred_at if payment_state == "cleared" else None,
         active_attempt_key=f"{storefront_code}:{external_order_id}:1",
     )
     db.add(operation)
@@ -115,6 +106,51 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         )
     db.commit()
     return operation.id, True
+
+
+def _update_existing_operation_from_ymir(
+    db: Session,
+    *,
+    operation: OrderOperation,
+    payload: dict,
+    envelope: dict,
+) -> None:
+    updated = False
+    occurred_at = _parse_datetime(payload.get("occurred_at") or envelope.get("occurred_at"))
+
+    odoo_sale_order_ref = _text_or_none(payload.get("odoo_sale_order_ref"))
+    odoo_delivery_ref = _text_or_none(payload.get("odoo_delivery_ref"))
+    if odoo_sale_order_ref and operation.odoo_sale_order_ref != odoo_sale_order_ref:
+        operation.odoo_sale_order_ref = odoo_sale_order_ref
+        updated = True
+    if odoo_delivery_ref and operation.odoo_delivery_ref != odoo_delivery_ref:
+        operation.odoo_delivery_ref = odoo_delivery_ref
+        updated = True
+
+    payment_state = _normalize_payment_state(payload.get("payment_state"))
+    if payment_state is not None and operation.payment_state != payment_state:
+        operation.payment_state = payment_state
+        updated = True
+    if payment_state == "cleared":
+        if not operation.is_actionable:
+            operation.is_actionable = True
+            updated = True
+        if operation.payment_cleared_at is None:
+            operation.payment_cleared_at = occurred_at or datetime.now(UTC)
+            updated = True
+    elif payment_state is not None:
+        is_actionable = _bool_or_none(payload.get("is_actionable"))
+        next_actionable = bool(is_actionable) if is_actionable is not None else False
+        if operation.is_actionable != next_actionable:
+            operation.is_actionable = next_actionable
+            updated = True
+
+    if occurred_at is not None and operation.latest_operational_event_at != occurred_at:
+        operation.latest_operational_event_at = occurred_at
+        updated = True
+
+    if updated:
+        db.commit()
 
 
 def _ensure_route(
@@ -159,6 +195,32 @@ def _decimal_or_none(value: object) -> Decimal | None:
 
 def _decimal_or_zero(value: object) -> Decimal:
     return _decimal_or_none(value) or Decimal("0")
+
+
+def _normalize_payment_state(value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    normalized = value.strip().lower()
+    if normalized in {"captured", "settled", "paid_verified", "cleared"}:
+        return "cleared"
+    if normalized in {"pending", "manual_review", "cancelled", "failed", "refunded"}:
+        return normalized
+    return normalized
+
+
+def _bool_or_none(value: object) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    return None
+
+
+def _derive_is_actionable(raw_flag: object, *, payment_state: str) -> bool:
+    if payment_state == "cleared":
+        return True
+    raw_bool = _bool_or_none(raw_flag)
+    if raw_bool is not None:
+        return raw_bool
+    return False
 
 
 def _free_delivery_anomaly_note(payload: dict, checkout_delivery_charge: Decimal | None) -> str | None:
