@@ -7,6 +7,7 @@ from app.api.routes.exports import router as exports_router
 from app.api.routes.health import router as health_router
 from app.api.routes.ingest import router as ingest_router
 from app.api.routes.orders import router as orders_router
+from app.api.routes.order_feedback import router as order_feedback_router
 from app.api.routes.overview import router as overview_router
 from app.api.routes.quotes import router as quotes_router
 from app.api.routes.resolutions import router as resolutions_router
@@ -20,6 +21,7 @@ router.include_router(diagnostics_router)
 router.include_router(overview_router)
 router.include_router(ingest_router)
 router.include_router(orders_router)
+router.include_router(order_feedback_router)
 router.include_router(quotes_router)
 router.include_router(resolutions_router)
 router.include_router(deliveries_router)

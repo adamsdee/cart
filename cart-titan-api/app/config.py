@@ -48,6 +48,8 @@ class RuntimeSettings(BaseSettings):
     mail_from_email: str | None = None
     mail_from_name: str = "BuyBetter Cart Titan"
     app_base_url: str = "https://orders.buybetter.ng"
+    order_feedback_public_base_url: str = "https://feedback.buybetter.ng"
+    order_feedback_token_ttl_days: int = 14
     object_storage_endpoint: str | None = Field(default=None, validation_alias="OBJECT_STORAGE_ENDPOINT")
     object_storage_bucket: str | None = Field(default=None, validation_alias="OBJECT_STORAGE_BUCKET")
     object_storage_prefix: str = Field(default="cart-titan", validation_alias="OBJECT_STORAGE_PREFIX")

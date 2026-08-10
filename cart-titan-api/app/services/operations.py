@@ -71,6 +71,7 @@ from app.schemas.operations import (
     TimelineEntry,
 )
 from app.services.token_auth import AuthContext
+from app.services.order_feedback import get_order_feedback_summary, request_order_feedback_notification
 from app.services.provider_directory import provider_supports_assignment
 
 logger = logging.getLogger(__name__)
@@ -605,6 +606,7 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
             for row in context.payment_snapshots
         ],
         print_batch_ids=context.print_batch_ids,
+        feedback=get_order_feedback_summary(db, order_operation_id=operation.id),
     )
 
 
@@ -1253,6 +1255,17 @@ def add_provider_status_update(
             status_note,
             actor_type="provider" if update_source_type != "internal_manual" else "user",
         )
+        if mapped_internal_status == "delivered":
+            route = db.get(FulfillmentRoute, context.operation.route_code)
+            provider = db.get(Provider, provider_code)
+            request_order_feedback_notification(
+                db,
+                context=context,
+                route=route,
+                trigger_event_type="delivered",
+                auth=auth,
+                provider=provider,
+            )
     else:
         create_fulfillment_event(
             db,
@@ -1330,7 +1343,16 @@ def send_pickup_ready_notification(db: Session, *, auth: AuthContext, order_oper
 def mark_collected(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None) -> None:
     context = _require_operation_context(db, order_operation_id)
     _require_store_pickup_ready(context.operation, db)
-    _transition_operation(db, context.operation, "delivered", "pickup_collected", auth.email, note)
+    route = db.get(FulfillmentRoute, context.operation.route_code)
+    _transition_operation(db, context.operation, "pickup_completed", "pickup_completed", auth.email, note)
+    request_order_feedback_notification(
+        db,
+        context=context,
+        route=route,
+        trigger_event_type="pickup_completed",
+        auth=auth,
+        provider=None,
+    )
     db.commit()
 
 
@@ -1363,7 +1385,7 @@ def classify_delivery_bucket(context: OrderOperationContext) -> ClassifiedOperat
         return ClassifiedOperation("in_progress", None)
     if operation.current_status in DELIVERY_ATTENTION_STATUSES:
         return ClassifiedOperation("needs_attention", None)
-    if operation.current_status in {"delivered", "closed"}:
+    if operation.current_status in {"delivered", "pickup_completed", "closed"}:
         return ClassifiedOperation("completed", None)
     return None
 

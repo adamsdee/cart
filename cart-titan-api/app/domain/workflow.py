@@ -19,6 +19,7 @@ DELIVERY_QUEUE_BUCKETS: tuple[str, ...] = (
 
 TERMINAL_ORDER_STATUSES: set[str] = {
     "delivered",
+    "pickup_completed",
     "cancelled_complete",
     "refunded_complete",
     "returned_complete",
