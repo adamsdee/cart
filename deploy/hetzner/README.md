@@ -1,5 +1,7 @@
 # Cart Titan Hetzner Deploy Assets
 
+<!-- Redeploy trigger note: this file sits under deploy/hetzner so a harmless docs-only staging commit can intentionally retrigger production deploys when the target code is already on branch. -->
+
 This folder contains the first deploy pack for `Cart Titan` on `internal-tools-app-01`.
 
 ## Scope
