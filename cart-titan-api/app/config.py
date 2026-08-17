@@ -28,10 +28,12 @@ class RuntimeSettings(BaseSettings):
     auth_cookie_domain: str | None = None
     cors_allowed_origins: str = "http://localhost:3000,http://localhost:5173,https://orders.buybetter.ng,https://orders-staging.buybetter.ng,https://provider.orders.buybetter.ng,https://pickup.orders.buybetter.ng"
     ymir_ingest_secret: str | None = None
+    warehouse_export_token: str | None = None
     ymir_admin_base_url: str | None = None
     ymir_api_token: str | None = None
     ymir_request_timeout_seconds: int = 10
     storefront_shared_secret: str | None = "storefront-secret"
+    interstate_provider_rate_card_enabled: bool = True
     cache_redis_url: str | None = None
     cache_redis_ttl_seconds: int = 900
     packing_slip_max_batch_size: int = 50

@@ -100,6 +100,30 @@ The remote scripts for that lane are:
 - `deploy/hetzner/scripts/remote_deploy.sh`
 - `deploy/hetzner/scripts/remote_healthcheck.sh`
 
+## Strict interstate revert switch
+
+The interstate provider-choice checkout fix now has a strict runtime flag:
+
+- `CART_TITAN_INTERSTATE_PROVIDER_RATE_CARD_ENABLED=true`
+
+If you need an immediate rollback without reverting code:
+
+- set `CART_TITAN_INTERSTATE_PROVIDER_RATE_CARD_ENABLED=false` in `deploy/hetzner/backend.env`
+- restart `cart-titan-api`
+
+That disables the fixed ABC/FEZ interstate fanout and returns Cart Titan to the pre-fix runtime path.
+
+There is also a manual GitHub Actions workflow for this:
+
+- `.github/workflows/cart-titan-toggle-interstate-provider-rate-card.yml`
+
+It:
+
+- backs up the current `backend.env` on the host
+- flips the flag on `production` or `staging`
+- restarts only `cart-titan-api`
+- verifies local API health after the restart
+
 The production workflow should use the `cart-titan-production` GitHub environment and the secret:
 
 - `CART_TITAN_DEPLOY_SSH_KEY`
