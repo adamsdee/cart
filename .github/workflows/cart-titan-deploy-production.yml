@@ -189,5 +189,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsS "https://orders.buybetter.ng/api/health" | grep -q '"status"'
-          curl -fsS "https://orders.buybetter.ng/" | grep -qi '<div id="app"></div>'
+
+          wait_for_api() {
+            local attempt
+            for attempt in $(seq 1 12); do
+              if curl -fsS "https://orders.buybetter.ng/api/health" | grep -q '"status"'; then
+                return 0
+              fi
+              sleep 5
+            done
+            return 1
+          }
+
+          wait_for_web() {
+            local attempt
+            local body
+            for attempt in $(seq 1 12); do
+              body="$(curl -fsS "https://orders.buybetter.ng/" || true)"
+              if printf '%s' "$body" | grep -qi '<div id="app"></div>'; then
+                return 0
+              fi
+              sleep 5
+            done
+            return 1
+          }
+
+          wait_for_api
+          wait_for_web
