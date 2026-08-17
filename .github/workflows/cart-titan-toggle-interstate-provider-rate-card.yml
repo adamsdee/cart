@@ -20,7 +20,7 @@ on:
 
 jobs:
   toggle:
-    runs-on: [self-hosted, linux, x64, ymir-internal-tools]
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
     timeout-minutes: 15
     steps:
       - name: Configure target connection
