@@ -2300,7 +2300,19 @@ const getSettingsRows = (items, matcher) => {
   return { total: filtered.length, offset: start, limit: state.settingsLimit, items: filtered.slice(start, end) };
 };
 
-const renderSettingsDirectoryCard = ({ label, title, searchPlaceholder, newLabel = "New", showNewButton = true, queue, columns, rowsHtml, emptyCopy }) => `
+const renderSettingsDirectoryCard = ({
+  label,
+  title,
+  searchPlaceholder,
+  newLabel = "New",
+  showNewButton = true,
+  queue,
+  columns,
+  rowsHtml,
+  emptyCopy,
+  tableClassName = "",
+  columnWidths = [],
+}) => `
   <section class="settings-directory">
     <div class="search-card settings-search">
       <input data-settings-search-input value="${currentSettingsSearch()}" placeholder="${searchPlaceholder}" />
@@ -2318,7 +2330,12 @@ const renderSettingsDirectoryCard = ({ label, title, searchPlaceholder, newLabel
         queue.items.length
           ? `
             <div class="dub-table-wrap">
-              <table class="dub-table provider-table">
+              <table class="dub-table provider-table settings-directory-table ${tableClassName}">
+                ${
+                  columnWidths.length === columns.length
+                    ? `<colgroup>${columnWidths.map((width) => `<col style="width:${width}">`).join("")}</colgroup>`
+                    : ""
+                }
                 <thead>
                   <tr>${columns.map((column) => `<th>${column}</th>`).join("")}</tr>
                 </thead>
@@ -2478,6 +2495,7 @@ const renderDeliveryRulesDirectory = () => {
     showNewButton: false,
     queue,
     columns: ["Area", "Option", "Charge", "Allowed", "History"],
+    columnWidths: ["40%", "16%", "14%", "14%", "16%"],
     rowsHtml: queue.items
       .map(
         (row) => `
@@ -2508,6 +2526,7 @@ const renderFallbackRulesDirectory = () => {
     newLabel: "New fallback",
     queue,
     columns: ["Scope", "Option", "Charge", "Guard", "History"],
+    columnWidths: ["34%", "16%", "14%", "18%", "18%"],
     rowsHtml: queue.items
       .map(
         (row) => `
@@ -2550,6 +2569,7 @@ const renderSameDayPoliciesDirectory = () => {
     showNewButton: false,
     queue,
     columns: ["Store", "Service", "Cutoff", "Weekdays", "History"],
+    columnWidths: ["22%", "16%", "16%", "28%", "18%"],
     rowsHtml: queue.items
       .map(
         (row) => `
@@ -2578,6 +2598,7 @@ const renderIntegrationsDirectory = () => {
     searchPlaceholder: "Search connection, purpose, store, or status",
     queue,
     columns: ["Connection", "Store", "Purpose", "Status", "Last checked"],
+    columnWidths: ["32%", "12%", "20%", "12%", "24%"],
     rowsHtml: queue.items
       .map(
         (row) => `
