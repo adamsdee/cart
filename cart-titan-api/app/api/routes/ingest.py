@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import get_db
 from app.config import get_settings
 from app.schemas.operations import WorkflowMutationResponse, YmirNormalizedOrderPayload
-from app.services.ymir_ingest import ingest_ymir_normalized_order
+from app.services.ymir_ingest import YmirOrderIngestValidationError, ingest_ymir_normalized_order
 
 router = APIRouter(prefix="/ingest", tags=["ingest"])
 
@@ -20,5 +20,8 @@ def ingest_ymir_order(
     expected_secret = get_settings().ymir_ingest_secret
     if expected_secret and ingest_secret != expected_secret:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid ingest secret")
-    operation_id, created = ingest_ymir_normalized_order(db, payload.model_dump())
+    try:
+        operation_id, created = ingest_ymir_normalized_order(db, payload.model_dump())
+    except YmirOrderIngestValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     return WorkflowMutationResponse(status="created" if created else "existing", order_operation_id=operation_id)

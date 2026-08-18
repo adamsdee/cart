@@ -13,6 +13,10 @@ from app.repositories.operations import get_order_operation_by_source
 from app.services.service_levels import canonical_service_level_code
 
 
+class YmirOrderIngestValidationError(ValueError):
+    pass
+
+
 def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, bool]:
     payload = envelope.get("payload") or {}
     external_order_id = str(payload.get("external_order_id") or envelope["external_id"])
@@ -28,6 +32,10 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     _ensure_route(db, route_code=route_code, route_name=route_name, fulfillment_method_code=fulfillment_method_code)
     customer = payload.get("customer") or {}
     line_items = _normalize_line_items(payload.get("line_items"))
+    if not line_items:
+        raise YmirOrderIngestValidationError("order relay missing line items")
+    if not _has_positive_quantity_line(line_items):
+        raise YmirOrderIngestValidationError("order relay missing positive-quantity line items")
     store_code = _text_or_none(payload.get("store_code")) or _text_or_none(envelope.get("store_code")) or storefront_code
     checkout_delivery_charge = _decimal_or_none(payload.get("checkout_delivery_charge_amount"))
     service_level_code = canonical_service_level_code(payload.get("service_level_code"))
@@ -37,7 +45,8 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     explicit_coverage_code = _text_or_none(payload.get("coverage_code"))
     same_day_policy_version_used = _uuid_or_none(payload.get("same_day_policy_version_used"))
     line_total = sum((_decimal_or_zero(row.get("unit_price")) * _decimal_or_zero(row.get("quantity"))) for row in line_items)
-    order_total = line_total + (checkout_delivery_charge or Decimal("0"))
+    explicit_order_total = _decimal_or_none(payload.get("total"))
+    order_total = explicit_order_total if explicit_order_total is not None else line_total + (checkout_delivery_charge or Decimal("0"))
     occurred_at = _parse_datetime(payload.get("occurred_at") or envelope.get("occurred_at"))
     payment_state = _normalize_payment_state(payload.get("payment_state")) or "cleared"
     area = _resolve_delivery_area(db, store_code=store_code, delivery_area_code=delivery_area_code)
@@ -89,23 +98,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
                 occurred_at=occurred_at or datetime.now(UTC),
             )
         )
-    for index, row in enumerate(line_items, start=1):
-        quantity = int(_decimal_or_zero(row.get("quantity")))
-        unit_price = _decimal_or_zero(row.get("unit_price"))
-        sku = str(row.get("sku") or f"unknown-{index}")
-        db.add(
-            OrderOperationLine(
-                order_operation_id=operation.id,
-                external_line_ref=str(row.get("id") or index),
-                product_ref=row.get("product_ref") or f"sku:{sku}",
-                sku=sku,
-                product_name_snapshot=row.get("name") or sku,
-                variant_name_snapshot=row.get("variant_name"),
-                quantity_ordered=quantity,
-                unit_price_amount=unit_price,
-                line_total_amount=unit_price * Decimal(quantity),
-            )
-        )
+    _replace_operation_lines(db, operation=operation, line_items=line_items)
     db.commit()
     return operation.id, True
 
@@ -119,6 +112,7 @@ def _update_existing_operation_from_ymir(
 ) -> None:
     updated = False
     occurred_at = _parse_datetime(payload.get("occurred_at") or envelope.get("occurred_at"))
+    line_items = _normalize_line_items(payload.get("line_items"))
 
     odoo_sale_order_ref = _text_or_none(payload.get("odoo_sale_order_ref"))
     odoo_delivery_ref = _text_or_none(payload.get("odoo_delivery_ref"))
@@ -151,8 +145,47 @@ def _update_existing_operation_from_ymir(
         operation.latest_operational_event_at = occurred_at
         updated = True
 
+    if line_items:
+        checkout_delivery_charge = _decimal_or_none(payload.get("checkout_delivery_charge_amount"))
+        explicit_order_total = _decimal_or_none(payload.get("total"))
+        line_total = _replace_operation_lines(db, operation=operation, line_items=line_items)
+        operation.order_total_amount = (
+            explicit_order_total
+            if explicit_order_total is not None
+            else line_total + (checkout_delivery_charge or operation.checkout_delivery_charge_amount or Decimal("0"))
+        )
+        if checkout_delivery_charge is not None:
+            operation.checkout_delivery_charge_amount = checkout_delivery_charge
+        updated = True
+
     if updated:
         db.commit()
+
+
+def _replace_operation_lines(db: Session, *, operation: OrderOperation, line_items: list[dict]) -> Decimal:
+    db.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id).delete(
+        synchronize_session=False
+    )
+    line_total = Decimal("0")
+    for index, row in enumerate(line_items, start=1):
+        quantity = int(_decimal_or_zero(row.get("quantity")))
+        unit_price = _decimal_or_zero(row.get("unit_price"))
+        sku = str(row.get("sku") or f"unknown-{index}")
+        line_total += unit_price * Decimal(quantity)
+        db.add(
+            OrderOperationLine(
+                order_operation_id=operation.id,
+                external_line_ref=str(row.get("id") or index),
+                product_ref=row.get("product_ref") or f"sku:{sku}",
+                sku=sku,
+                product_name_snapshot=row.get("name") or sku,
+                variant_name_snapshot=row.get("variant_name"),
+                quantity_ordered=quantity,
+                unit_price_amount=unit_price,
+                line_total_amount=unit_price * Decimal(quantity),
+            )
+        )
+    return line_total
 
 
 def _ensure_route(
@@ -217,6 +250,10 @@ def _normalize_line_items(value: object) -> list[dict]:
                 normalized.append(dict(row))
         return normalized
     return []
+
+
+def _has_positive_quantity_line(line_items: list[dict]) -> bool:
+    return any(_decimal_or_zero(row.get("quantity")) > 0 for row in line_items)
 
 
 def _decimal_or_zero(value: object) -> Decimal:

@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from app.api.dependencies import get_db
 from app.db.session import build_engine, build_session_factory
 from app.main import app
-from app.models import Base, DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation
+from app.models import Base, DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation, OrderOperationLine
 
 
 def test_ymir_normalized_order_ingest_is_idempotent_and_creates_queue_row() -> None:
@@ -449,6 +449,161 @@ def test_ymir_ingest_clears_existing_payment_hold_from_gateway_capture() -> None
     assert operation.payment_state == "cleared"
     assert operation.is_actionable is True
     assert operation.payment_cleared_at is not None
+
+    app.dependency_overrides.clear()
+
+
+def test_ymir_ingest_replaces_placeholder_lines_on_existing_order_update() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    session.add(
+        FulfillmentRoute(
+            route_code="standard_delivery",
+            route_name="Standard delivery",
+            handover_mode="provider_dispatch",
+            provider_fulfillment_method_code="provider_delivery",
+            requires_provider_assignment=True,
+        )
+    )
+    operation = OrderOperation(
+        external_order_ref="512071",
+        storefront_code="woocommerce",
+        channel_code="WOO_ECOM",
+        route_code="standard_delivery",
+        current_status="needs_printing",
+        payment_state="pending",
+        is_actionable=False,
+        customer_name_snapshot="Customer",
+        currency_code="NGN",
+        order_total_amount=0,
+        checkout_delivery_charge_amount=0,
+        active_attempt_key="woocommerce:512071:1",
+    )
+    session.add(operation)
+    session.flush()
+    session.add(
+        OrderOperationLine(
+            order_operation_id=operation.id,
+            external_line_ref="1",
+            product_ref="sku:unknown-1",
+            sku="unknown-1",
+            product_name_snapshot="unknown-1",
+            quantity_ordered=0,
+            unit_price_amount=0,
+            line_total_amount=0,
+        )
+    )
+    session.commit()
+    full_order_payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "512071",
+        "canonical_ref": "woo_order:512071",
+        "occurred_at": "2026-08-18T11:54:24",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "512071",
+            "occurred_at": "2026-08-18T11:54:24",
+            "payment_state": "captured",
+            "is_actionable": True,
+            "total": 14817.50,
+            "line_items": [
+                {
+                    "id": "2004001",
+                    "sku": "NINELESS-A10",
+                    "quantity": 1,
+                    "unit_price": 14500,
+                    "name": "NINELESS A-Control 10 Azelaic Acid Serum",
+                },
+            ],
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=full_order_payload)
+
+    assert response.status_code == 202
+    operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "512071").one()
+    lines = session.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id).all()
+    assert operation.payment_state == "cleared"
+    assert operation.is_actionable is True
+    assert operation.order_total_amount == 14817.50
+    assert [(line.sku, line.quantity_ordered, line.product_name_snapshot) for line in lines] == [
+        ("NINELESS-A10", 1, "NINELESS A-Control 10 Azelaic Acid Serum"),
+    ]
+
+    app.dependency_overrides.clear()
+
+
+def test_ymir_normalized_order_ingest_rejects_zero_quantity_placeholder_shell() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "512071",
+        "canonical_ref": "woo_order:512071",
+        "occurred_at": "2026-08-18T11:54:24",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "512071",
+            "payment_state": "pending",
+            "is_actionable": False,
+            "customer": {"name": "Hannah Salami"},
+            "line_items": [{"sku": "unknown-1", "quantity": 0, "unit_price": 0, "name": "unknown-1"}],
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=payload)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "order relay missing positive-quantity line items"
+    assert session.query(OrderOperation).count() == 0
+
+    app.dependency_overrides.clear()
+
+
+def test_ymir_normalized_order_ingest_rejects_new_empty_order_shell() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "512069",
+        "canonical_ref": "woo_order:512069",
+        "occurred_at": "2026-08-18T11:52:10",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "512069",
+            "payment_state": "captured",
+            "is_actionable": True,
+            "customer": {"name": "Onyeka Favour"},
+            "line_items": [],
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=payload)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "order relay missing line items"
+    assert session.query(OrderOperation).count() == 0
 
     app.dependency_overrides.clear()
 
