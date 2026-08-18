@@ -608,6 +608,78 @@ def test_ymir_normalized_order_ingest_rejects_new_empty_order_shell() -> None:
     app.dependency_overrides.clear()
 
 
+def test_ymir_ingest_rejects_payment_only_clear_on_existing_placeholder() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    session.add(
+        FulfillmentRoute(
+            route_code="standard_delivery",
+            route_name="Standard delivery",
+            handover_mode="provider_dispatch",
+            provider_fulfillment_method_code="provider_delivery",
+            requires_provider_assignment=True,
+        )
+    )
+    operation = OrderOperation(
+        external_order_ref="512056",
+        storefront_code="woocommerce",
+        channel_code="WOO_ECOM",
+        route_code="standard_delivery",
+        current_status="needs_printing",
+        payment_state="pending",
+        is_actionable=False,
+        customer_name_snapshot="Ngozi Nebeolisa",
+        currency_code="NGN",
+        order_total_amount=0,
+        checkout_delivery_charge_amount=0,
+        active_attempt_key="woocommerce:512056:1",
+    )
+    session.add(operation)
+    session.flush()
+    session.add(
+        OrderOperationLine(
+            order_operation_id=operation.id,
+            external_line_ref="1",
+            product_ref="sku:unknown-1",
+            sku="unknown-1",
+            product_name_snapshot="unknown-1",
+            quantity_ordered=0,
+            unit_price_amount=0,
+            line_total_amount=0,
+        )
+    )
+    session.commit()
+    payment_only_payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "512056",
+        "canonical_ref": "woo_order:512056",
+        "occurred_at": "2026-08-18T13:53:00",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "512056",
+            "payment_state": "captured",
+            "is_actionable": True,
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=payment_only_payload)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "order relay cannot clear placeholder order without line items"
+    operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "512056").one()
+    assert operation.payment_state == "pending"
+    assert operation.is_actionable is False
+
+    app.dependency_overrides.clear()
+
+
 def test_ymir_ingest_normalizes_gateway_capture_on_new_order() -> None:
     engine = build_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)

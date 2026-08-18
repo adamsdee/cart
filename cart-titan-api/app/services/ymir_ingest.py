@@ -124,6 +124,8 @@ def _update_existing_operation_from_ymir(
         updated = True
 
     payment_state = _normalize_payment_state(payload.get("payment_state"))
+    if payment_state == "cleared" and not line_items and not _operation_has_positive_quantity_line(db, operation):
+        raise YmirOrderIngestValidationError("order relay cannot clear placeholder order without line items")
     if payment_state is not None and operation.payment_state != payment_state:
         operation.payment_state = payment_state
         updated = True
@@ -254,6 +256,15 @@ def _normalize_line_items(value: object) -> list[dict]:
 
 def _has_positive_quantity_line(line_items: list[dict]) -> bool:
     return any(_decimal_or_zero(row.get("quantity")) > 0 for row in line_items)
+
+
+def _operation_has_positive_quantity_line(db: Session, operation: OrderOperation) -> bool:
+    return (
+        db.query(OrderOperationLine)
+        .filter(OrderOperationLine.order_operation_id == operation.id, OrderOperationLine.quantity_ordered > 0)
+        .first()
+        is not None
+    )
 
 
 def _decimal_or_zero(value: object) -> Decimal:
