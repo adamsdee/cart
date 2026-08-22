@@ -154,6 +154,9 @@ class OrderDetailResponse(BaseModel):
     state_code: str | None = None
     pickup_location_code: str | None = None
     pickup_location_label: str | None = None
+    pickup_readiness_policy: str | None = None
+    pickup_availability_state: str | None = None
+    pickup_available: bool = False
     fulfillment_label: str | None = None
     fulfillment_option_label: str | None = None
     destination_label: str | None = None
@@ -172,10 +175,17 @@ class OrderDetailResponse(BaseModel):
     currency_code: str
     order_total_amount: Decimal
     checkout_delivery_charge_amount: Decimal | None
+    reconciliation_block_reasons: list[str] = []
+    approved_zero_value_exception: bool = False
+    zero_value_exception_reason_code: str | None = None
+    zero_value_exception_note: str | None = None
+    zero_value_exception_approved_by: str | None = None
+    zero_value_exception_approved_at: datetime | None = None
     odoo_sale_order_ref: str | None
     odoo_delivery_ref: str | None
     placed_at: datetime | None = None
     created_at: datetime | None = None
+    is_actionable: bool
     lines: list[OrderLineResponse]
     assignments: list[AssignmentResponse]
     resolutions: list[ResolutionCaseResponse]
@@ -217,6 +227,12 @@ class CustomerCommsSummaryResponse(BaseModel):
     failed: int
     suppressed: int
     retryable: int
+    latest_status: str | None = None
+    latest_status_label: str | None = None
+    latest_event_type: str | None = None
+    latest_event_label: str | None = None
+    latest_at: datetime | None = None
+    latest_failure_reason: str | None = None
 
 
 class CustomerCommsResponse(BaseModel):
@@ -241,6 +257,65 @@ class CustomerCommRetryResponse(BaseModel):
     status: str
     notification_id: UUID
     queued_at: datetime | None = None
+
+
+class OrderSourceReconciliationRetryResponse(BaseModel):
+    status: str
+    order_operation_id: UUID
+    source_ref: str | None = None
+    current_status: str
+    is_actionable: bool
+    block_reasons: list[str] = []
+    message: str | None = None
+
+
+class ZeroValueExceptionApprovalRequest(BaseModel):
+    reason_code: str
+    note: str
+
+
+class ZeroValueExceptionApprovalResponse(BaseModel):
+    status: str
+    order_operation_id: UUID
+    current_status: str
+    is_actionable: bool
+    approved_zero_value_exception: bool
+    reason_code: str
+    note: str
+    approved_by: str
+    approved_at: datetime
+    remaining_block_reasons: list[str] = []
+
+
+class WooCartTitanParitySummary(BaseModel):
+    scanned: int
+    valid: int
+    held: int
+    invalid: int
+    missing: int
+
+
+class WooCartTitanParityFinding(BaseModel):
+    source_ref: str | None = None
+    external_order_ref: str | None = None
+    cart_titan_operation_id: UUID | None = None
+    classification: str
+    reason: str
+    current_status: str | None = None
+    reconciliation_block_reasons: list[str] = []
+    last_relay_job_state: dict | None = None
+    replay_result: dict | None = None
+
+
+class WooCartTitanParityResponse(BaseModel):
+    status: str
+    generated_at: datetime
+    lookback_started_at: datetime | None = None
+    source_system: str
+    summary: WooCartTitanParitySummary
+    findings: list[WooCartTitanParityFinding]
+    auto_replay_missing: bool = False
+    unavailable_reason: str | None = None
 
 
 class PrintBatchRequest(BaseModel):
@@ -375,7 +450,10 @@ class PickupWorkspaceLookupResponse(BaseModel):
     id: UUID
     external_order_ref: str
     customer_name: str
+    pickup_location_code: str | None = None
     pickup_location_label: str
+    pickup_readiness_policy: str | None = None
+    pickup_availability_state: str | None = None
     item_count: int
     current_status: str
 

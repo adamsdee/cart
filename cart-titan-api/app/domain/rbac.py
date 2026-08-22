@@ -18,6 +18,8 @@ PERMISSION_DEFINITIONS: dict[str, str] = {
     "order.pack.mark": "Mark order packed and ready for QC",
     "qc.perform": "Pass or fail QC",
     "order.status.override": "Move an order backward in the controlled pre-dispatch workflow",
+    "order.reconciliation.retry": "Retry source reconciliation for held Woo orders",
+    "zero_value_exception.approve": "Approve legitimate zero-value orders for fulfillment",
     "provider.assign": "Assign provider or pickup lane",
     "handover.record": "Record internal handover",
     "provider_status.update": "Record post-handover provider status",
@@ -49,6 +51,12 @@ ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
         permission_keys=(),
     ),
     RoleDefinition(
+        code="customer_service",
+        label="Customer Service",
+        description="Supports customers with order lookup, held-order source reconciliation, and first-line resolution cases.",
+        permission_keys=("queue.read", "order.read", "order.reconciliation.retry", "resolution.case.create"),
+    ),
+    RoleDefinition(
         code="order_processor",
         label="Order Processor",
         description="Picks next actionable orders, prints packets, and marks orders packed.",
@@ -67,6 +75,7 @@ ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
             "cancellation.approve",
             "exchange.approve",
             "order.status.override",
+            "order.reconciliation.retry",
         ),
     ),
     RoleDefinition(
@@ -143,6 +152,7 @@ ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
             "refund.initiate",
             "refund.approve",
             "exception.manage",
+            "zero_value_exception.approve",
         ),
     ),
     RoleDefinition(

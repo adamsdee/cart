@@ -25,6 +25,8 @@ from app.services.operations import (
     mark_collected,
     record_actual_delivery_cost,
     record_handover,
+    record_locker_deposit,
+    record_pickup_arrival,
     send_pickup_ready_notification,
 )
 from app.services.token_auth import AuthContext
@@ -164,8 +166,41 @@ def pickup_notification(
     return WorkflowMutationResponse(status="pickup_ready_email_requested", order_operation_id=order_operation_id)
 
 
+@router.post("/{order_operation_id}/pickup-arrival", response_model=WorkflowMutationResponse)
+def pickup_arrival(
+    order_operation_id: UUID,
+    payload: StatusNoteRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("handover.record")),
+) -> WorkflowMutationResponse:
+    record_pickup_arrival(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
+    return WorkflowMutationResponse(status="pickup_arrived_at_location", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/locker-deposit", response_model=WorkflowMutationResponse)
+def locker_deposit(
+    order_operation_id: UUID,
+    payload: StatusNoteRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("handover.record")),
+) -> WorkflowMutationResponse:
+    record_locker_deposit(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
+    return WorkflowMutationResponse(status="locker_deposited", order_operation_id=order_operation_id)
+
+
 @router.post("/{order_operation_id}/collect", response_model=WorkflowMutationResponse)
 def pickup_collect(
+    order_operation_id: UUID,
+    payload: StatusNoteRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("pickup.collection.record")),
+) -> WorkflowMutationResponse:
+    mark_collected(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
+    return WorkflowMutationResponse(status="pickup_collected", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/pickup-complete", response_model=WorkflowMutationResponse)
+def pickup_complete(
     order_operation_id: UUID,
     payload: StatusNoteRequest,
     db: Session = Depends(get_db),

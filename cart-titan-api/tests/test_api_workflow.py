@@ -22,6 +22,7 @@ from app.models import (
     HandoverRecord,
     OrderOperation,
     OrderOperationLine,
+    PrintBatch,
     Provider,
     ProviderAssignment,
 )
@@ -29,6 +30,7 @@ from app.repositories.operations import create_handover_record as repo_create_ha
 from app.services.auth_bootstrap import bootstrap_auth
 from app.services.passwords import hash_password
 from app.services.packing_slips import _service_label
+from app.services.source_reconciliation import SourceReconciliationResult
 
 
 def _build_session() -> Session:
@@ -58,6 +60,73 @@ def _login(client: TestClient, email: str, password: str = "secret") -> None:
     client.headers.update({"X-CSRF-Token": csrf_token})
 
 
+def _mock_ymir_customer_comms(monkeypatch, session: Session) -> None:
+    class _Response:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict:
+            events = (
+                session.query(FulfillmentEvent)
+                .filter(FulfillmentEvent.event_type.in_(["pickup_ready_email_requested", "delivery_dispatch_notification_requested"]))
+                .order_by(FulfillmentEvent.occurred_at.desc())
+                .all()
+            )
+            items = []
+            for event in events:
+                subject = "Your order is ready for pickup"
+                event_label = "Pickup ready email"
+                if event.event_type == "delivery_dispatch_notification_requested":
+                    subject = "Your order is on the way"
+                    event_label = "Dispatch update email"
+                items.append(
+                    {
+                        "notification_id": str(event.id),
+                        "event_type": event.event_type,
+                        "event_label": event_label,
+                        "status": "sent",
+                        "subject": subject,
+                        "recipient_email": "pickup@example.com",
+                        "attempt_count": 1,
+                        "max_attempts": 3,
+                        "created_at": event.occurred_at.isoformat(),
+                        "last_attempted_at": event.occurred_at.isoformat(),
+                        "can_retry": True,
+                        "attempts": [
+                            {
+                                "attempt_number": 1,
+                                "status": "sent",
+                                "started_at": event.occurred_at.isoformat(),
+                                "completed_at": event.occurred_at.isoformat(),
+                                "provider_code": "ymir",
+                            }
+                        ],
+                    }
+                )
+            return {
+                "status": "available",
+                "source_ref": "woo_order:mocked",
+                "customer_name": "Pickup Customer",
+                "customer_email": "pickup@example.com",
+                "summary": {
+                    "total_notifications": len(items),
+                    "sent": len(items),
+                    "pending": 0,
+                    "processing": 0,
+                    "failed": 0,
+                    "suppressed": 0,
+                    "retryable": len(items),
+                },
+                "items": items,
+            }
+
+    monkeypatch.setattr(
+        "app.services.order_customer_comms.get_settings",
+        lambda: RuntimeSettings(ymir_admin_base_url="https://ymir.test", ymir_api_token="secret"),
+    )
+    monkeypatch.setattr("app.services.order_customer_comms.httpx.get", lambda *args, **kwargs: _Response())
+
+
 def _seed_foundation(session: Session) -> OrderOperation:
     bootstrap_auth(
         session,
@@ -65,6 +134,7 @@ def _seed_foundation(session: Session) -> OrderOperation:
             bootstrap_users_json="""
             [
               {"email":"processor@buybetter.ng","name":"Processor","password":"secret","role_codes":["order_processor"]},
+              {"email":"cs@buybetter.ng","name":"Customer Service","password":"secret","role_codes":["customer_service"]},
               {"email":"lead@buybetter.ng","name":"Lead","password":"secret","role_codes":["order_processing_lead"]},
               {"email":"qc@buybetter.ng","name":"QC","password":"secret","role_codes":["qc_operator"]},
               {"email":"dispatch@buybetter.ng","name":"Dispatch","password":"secret","role_codes":["logistics_coordinator"]},
@@ -179,6 +249,7 @@ def test_order_bucket_visibility_is_shaped_by_role() -> None:
         processor_queue = processor.get("/orders?bucket=needs_printing")
         assert processor_queue.status_code == 200
         assert [row["key"] for row in processor_queue.json()["buckets"]] == [
+            "needs_reconciliation",
             "needs_printing",
             "ready_to_pack",
             "needs_resolution",
@@ -188,6 +259,7 @@ def test_order_bucket_visibility_is_shaped_by_role() -> None:
         qc_queue = qc.get("/orders?bucket=picked")
         assert qc_queue.status_code == 200
         assert [row["key"] for row in qc_queue.json()["buckets"]] == [
+            "needs_reconciliation",
             "picked",
             "needs_resolution",
             "closed",
@@ -321,6 +393,91 @@ def test_print_mark_picked_and_mark_ready_flow_moves_between_queues() -> None:
         timeline = processor.get(f"/orders/{operation.id}/timeline")
         assert timeline.status_code == 200
         assert [row["event_type"] for row in timeline.json()] == ["qc_passed", "order_picked", "slip_printed"]
+
+
+def test_reprint_ready_to_pack_order_keeps_status_and_records_reprint() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        first_print = processor.post(
+            "/orders/print-batches",
+            json={"order_operation_ids": [str(operation.id)], "note": "first slip"},
+        )
+        assert first_print.status_code == 200
+        session.refresh(operation)
+        assert operation.current_status == "ready_to_pack"
+
+        reprint = processor.post(
+            "/orders/print-batches",
+            json={"order_operation_ids": [str(operation.id)], "note": "damaged slip reprint"},
+        )
+        assert reprint.status_code == 200
+        session.refresh(operation)
+        assert operation.current_status == "ready_to_pack"
+
+        detail = processor.get(f"/orders/{operation.id}")
+        assert detail.status_code == 200
+        assert len(detail.json()["print_batch_ids"]) == 2
+
+        batches = session.query(PrintBatch).order_by(PrintBatch.printed_at.asc()).all()
+        assert [batch.batch_type for batch in batches] == ["single_order_slip", "reprint_run"]
+
+        timeline = processor.get(f"/orders/{operation.id}/timeline")
+        assert timeline.status_code == 200
+        assert [row["event_type"] for row in timeline.json()[:2]] == ["slip_reprinted", "slip_printed"]
+
+
+def test_reprint_picked_order_does_not_move_it_back_to_ready_to_pack() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        processor = _client_with_seed(session)
+        qc = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+        _login(qc, "qc@buybetter.ng")
+
+        first_print = processor.post("/orders/print-batches", json={"order_operation_ids": [str(operation.id)]})
+        assert first_print.status_code == 200
+        picked = processor.post(f"/orders/{operation.id}/mark-picked", json={"note": "packed"})
+        assert picked.status_code == 200
+        session.refresh(operation)
+        assert operation.current_status == "picked"
+
+        reprint = processor.post(
+            "/orders/print-batches",
+            json={"order_operation_ids": [str(operation.id)], "note": "counter copy"},
+        )
+        assert reprint.status_code == 200
+        session.refresh(operation)
+        assert operation.current_status == "picked"
+
+        picked_queue = qc.get("/orders?bucket=picked")
+        assert picked_queue.status_code == 200
+        assert picked_queue.json()["items"][0]["id"] == str(operation.id)
+
+        timeline = processor.get(f"/orders/{operation.id}/timeline")
+        assert timeline.status_code == 200
+        assert [row["event_type"] for row in timeline.json()[:3]] == [
+            "slip_reprinted",
+            "order_picked",
+            "slip_printed",
+        ]
+
+
+def test_unprinted_non_needs_printing_order_still_cannot_be_printed() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.current_status = "ready_to_pack"
+        session.commit()
+
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        blocked = processor.post("/orders/print-batches", json={"order_operation_ids": [str(operation.id)]})
+
+        assert blocked.status_code == 409
+        assert blocked.json()["detail"] == "only needs-printing orders can be printed"
 
 
 def test_standard_order_queue_marks_pre_ready_work_as_overdue_after_24_hours() -> None:
@@ -904,8 +1061,9 @@ def test_dispatch_handover_provider_update_and_delivery_cost_flow() -> None:
         assert detail.json()["assignments"][0]["actual_delivery_cost_amount"] == "3200.00"
 
 
-def test_delivery_customer_comms_history_is_exposed_after_handover() -> None:
+def test_delivery_customer_comms_history_is_exposed_after_handover(monkeypatch) -> None:
     with _build_session() as session:
+        _mock_ymir_customer_comms(monkeypatch, session)
         operation = _seed_foundation(session)
         processor = _client_with_seed(session)
         qc = _client_with_seed(session)
@@ -1354,6 +1512,287 @@ def test_unresolved_delivery_area_blocks_printing_until_mapping_is_fixed() -> No
         assert blocked.json()["detail"] == "Delivery area mapping required before printing."
 
 
+def test_print_batch_rejects_order_without_commercial_lines() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        session.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id).delete(
+            synchronize_session=False
+        )
+        session.commit()
+
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        blocked = processor.post("/orders/print-batches", json={"order_operation_ids": [str(operation.id)]})
+
+        assert blocked.status_code == 409
+        assert blocked.json()["detail"] == "commercial snapshot required before printing"
+
+
+def test_customer_service_can_retry_source_reconciliation_for_held_woo_order(monkeypatch) -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.current_status = "needs_reconciliation"
+        operation.is_actionable = False
+        operation.order_total_amount = Decimal("0")
+        operation.reconciliation_block_reasons = ["zero_order_total"]
+        session.commit()
+
+        def fake_source_reconciliation(held_operation):
+            assert held_operation.id == operation.id
+            return SourceReconciliationResult(
+                status="available",
+                source_ref=f"woo_order:{operation.external_order_ref}",
+                envelope={
+                    "channel_code": "ECOM",
+                    "external_id": operation.external_order_ref,
+                    "canonical_ref": f"woo_order:{operation.external_order_ref}",
+                    "occurred_at": "2026-08-22T10:00:00",
+                    "source_system": "woocommerce",
+                    "payload": {
+                        "external_order_id": operation.external_order_ref,
+                        "occurred_at": "2026-08-22T10:00:00",
+                        "payment_state": "captured",
+                        "is_actionable": True,
+                        "total": 9250,
+                        "customer": {"name": "Ada Customer", "email": "ada@example.com"},
+                        "line_items": [
+                            {"id": "line-1", "sku": "SKU-001", "quantity": 1, "unit_price": 9250, "name": "Nivea Cream"}
+                        ],
+                    },
+                },
+            )
+
+        monkeypatch.setattr("app.services.ymir_ingest.fetch_source_reconciliation_envelope", fake_source_reconciliation)
+        cs = _client_with_seed(session)
+        _login(cs, "cs@buybetter.ng")
+
+        me = cs.get("/auth/me")
+        assert "order.reconciliation.retry" in me.json()["permissions"]
+        assert "refund.approve" not in me.json()["permissions"]
+        assert "order.status.override" not in me.json()["permissions"]
+
+        response = cs.post(f"/orders/{operation.id}/source-reconciliation/retry")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "fixed"
+        assert body["current_status"] == "needs_printing"
+        assert body["is_actionable"] is True
+        assert body["block_reasons"] == []
+        session.refresh(operation)
+        assert operation.current_status == "needs_printing"
+        assert operation.order_total_amount == Decimal("9250")
+        assert operation.reconciliation_block_reasons == []
+
+
+def test_source_reconciliation_retry_returns_unavailable_without_releasing_order(monkeypatch) -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.current_status = "needs_reconciliation"
+        operation.is_actionable = False
+        operation.order_total_amount = Decimal("0")
+        operation.reconciliation_block_reasons = ["zero_order_total"]
+        session.commit()
+
+        monkeypatch.setattr(
+            "app.services.ymir_ingest.fetch_source_reconciliation_envelope",
+            lambda held_operation: SourceReconciliationResult(
+                status="unavailable",
+                source_ref=f"woo_order:{held_operation.external_order_ref}",
+                reason="Ymir source reconciliation is temporarily unavailable.",
+            ),
+        )
+        cs = _client_with_seed(session)
+        _login(cs, "cs@buybetter.ng")
+
+        response = cs.post(f"/orders/{operation.id}/source-reconciliation/retry")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "unavailable"
+        assert body["current_status"] == "needs_reconciliation"
+        assert body["is_actionable"] is False
+        assert body["block_reasons"] == ["zero_order_total"]
+        assert body["message"] == "Ymir source reconciliation is temporarily unavailable."
+        session.refresh(operation)
+        assert operation.current_status == "needs_reconciliation"
+        assert operation.reconciliation_block_reasons == ["zero_order_total"]
+
+
+def test_source_reconciliation_retry_is_permission_gated_for_processors() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.current_status = "needs_reconciliation"
+        operation.is_actionable = False
+        operation.reconciliation_block_reasons = ["zero_order_total"]
+        session.commit()
+
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        response = processor.post(f"/orders/{operation.id}/source-reconciliation/retry")
+
+        assert response.status_code == 403
+
+
+def test_customer_service_cannot_approve_zero_value_exception() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.current_status = "needs_reconciliation"
+        operation.is_actionable = False
+        operation.order_total_amount = Decimal("0")
+        operation.reconciliation_block_reasons = ["missing_positive_line_total", "zero_order_total"]
+        for line in session.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id):
+            line.unit_price_amount = Decimal("0")
+            line.line_total_amount = Decimal("0")
+        session.commit()
+
+        cs = _client_with_seed(session)
+        _login(cs, "cs@buybetter.ng")
+
+        response = cs.post(
+            f"/orders/{operation.id}/zero-value-exception/approve",
+            json={"reason_code": "replacement", "note": "Approved replacement for damaged item."},
+        )
+
+        assert response.status_code == 403
+        session.refresh(operation)
+        assert operation.approved_zero_value_exception is False
+        assert operation.current_status == "needs_reconciliation"
+
+
+def test_finance_lead_can_approve_zero_value_exception_and_order_can_print() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.current_status = "needs_reconciliation"
+        operation.payment_state = "pending"
+        operation.is_actionable = False
+        operation.order_total_amount = Decimal("0")
+        operation.reconciliation_block_reasons = ["missing_positive_line_total", "zero_order_total"]
+        for line in session.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id):
+            line.unit_price_amount = Decimal("0")
+            line.line_total_amount = Decimal("0")
+        session.commit()
+
+        finance = _client_with_seed(session)
+        _login(finance, "finance@buybetter.ng")
+
+        approved = finance.post(
+            f"/orders/{operation.id}/zero-value-exception/approve",
+            json={"reason_code": "replacement", "note": "Replacement order approved after damaged package report."},
+        )
+
+        assert approved.status_code == 200
+        body = approved.json()
+        assert body["status"] == "approved"
+        assert body["current_status"] == "needs_printing"
+        assert body["is_actionable"] is True
+        assert body["approved_zero_value_exception"] is True
+        assert body["reason_code"] == "replacement"
+        assert body["approved_by"] == "finance@buybetter.ng"
+        assert body["remaining_block_reasons"] == []
+
+        detail = finance.get(f"/orders/{operation.id}")
+        assert detail.status_code == 200
+        assert detail.json()["approved_zero_value_exception"] is True
+        assert detail.json()["zero_value_exception_reason_code"] == "replacement"
+        assert detail.json()["zero_value_exception_approved_by"] == "finance@buybetter.ng"
+
+        printed = finance.post("/orders/print-batches", json={"order_operation_ids": [str(operation.id)]})
+        assert printed.status_code == 403
+
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+        printed = processor.post("/orders/print-batches", json={"order_operation_ids": [str(operation.id)]})
+        assert printed.status_code == 200
+
+        events = session.query(FulfillmentEvent).filter(FulfillmentEvent.order_operation_id == operation.id).all()
+        approval_events = [event for event in events if event.event_type == "zero_value_exception_approved"]
+        assert len(approval_events) == 1
+        assert approval_events[0].actor_ref == "finance@buybetter.ng"
+        assert "replacement" in (approval_events[0].note or "")
+
+
+def test_unapproved_zero_value_order_remains_blocked_from_printing() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.current_status = "needs_printing"
+        operation.payment_state = "cleared"
+        operation.is_actionable = True
+        operation.order_total_amount = Decimal("0")
+        operation.reconciliation_block_reasons = []
+        for line in session.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id):
+            line.unit_price_amount = Decimal("0")
+            line.line_total_amount = Decimal("0")
+        session.commit()
+
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        blocked = processor.post("/orders/print-batches", json={"order_operation_ids": [str(operation.id)]})
+
+        assert blocked.status_code == 409
+        assert blocked.json()["detail"] == "positive line total required before printing"
+
+
+def test_head_ops_can_approve_zero_value_exception() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.current_status = "needs_reconciliation"
+        operation.is_actionable = False
+        operation.order_total_amount = Decimal("0")
+        operation.reconciliation_block_reasons = ["zero_order_total"]
+        session.commit()
+
+        ops = _client_with_seed(session)
+        _login(ops, "ops@buybetter.ng")
+
+        approved = ops.post(
+            f"/orders/{operation.id}/zero-value-exception/approve",
+            json={"reason_code": "goodwill", "note": "Goodwill correction approved by Head Ops."},
+        )
+
+        assert approved.status_code == 200
+        assert approved.json()["approved_by"] == "ops@buybetter.ng"
+        session.refresh(operation)
+        assert operation.approved_zero_value_exception is True
+        assert operation.current_status == "needs_printing"
+
+
+def test_zero_value_exception_approval_requires_real_items_and_reason() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.current_status = "needs_reconciliation"
+        operation.is_actionable = False
+        operation.order_total_amount = Decimal("0")
+        operation.reconciliation_block_reasons = ["missing_line_items", "zero_order_total"]
+        session.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id).delete(
+            synchronize_session=False
+        )
+        session.commit()
+
+        finance = _client_with_seed(session)
+        _login(finance, "finance@buybetter.ng")
+
+        missing_reason = finance.post(
+            f"/orders/{operation.id}/zero-value-exception/approve",
+            json={"reason_code": "unknown", "note": "Trying invalid reason."},
+        )
+        assert missing_reason.status_code == 422
+
+        missing_lines = finance.post(
+            f"/orders/{operation.id}/zero-value-exception/approve",
+            json={"reason_code": "correction", "note": "Correction but no items are attached."},
+        )
+
+        assert missing_lines.status_code == 409
+        assert missing_lines.json()["detail"] == "line items are required before zero-value approval"
+        session.refresh(operation)
+        assert operation.approved_zero_value_exception is False
+        assert operation.current_status == "needs_reconciliation"
+
+
 def test_pickup_and_locker_orders_do_not_require_delivery_coverage_before_printing() -> None:
     with _build_session() as session:
         operation = _seed_foundation(session)
@@ -1429,6 +1868,9 @@ def test_store_pickup_ready_flow_is_permission_gated_and_completes_without_provi
         assert detail.json()["fulfillment_label"] == "Pickup"
         assert detail.json()["fulfillment_option_label"] == "Lekki Store Pickup"
         assert detail.json()["pickup_location_label"] == "Lekki Store Pickup"
+        assert detail.json()["pickup_readiness_policy"] == "immediate"
+        assert detail.json()["pickup_availability_state"] == "available"
+        assert detail.json()["pickup_available"] is True
 
         options = dispatch.get(f"/deliveries/{operation.id}/assignment-options")
         assert options.status_code == 200
@@ -1454,6 +1896,135 @@ def test_store_pickup_ready_flow_is_permission_gated_and_completes_without_provi
         timeline = dispatch.get(f"/orders/{operation.id}/timeline")
         assert timeline.status_code == 200
         assert [row["event_type"] for row in timeline.json()[:2]] == ["pickup_collected", "pickup_ready_email_requested"]
+
+
+def test_surulere_pickup_waits_for_store_arrival_before_notification_and_collection() -> None:
+    with _build_session() as session:
+        bootstrap_auth(
+            session,
+            settings=RuntimeSettings(
+                bootstrap_users_json="""
+                [
+                  {"email":"processor@buybetter.ng","name":"Processor","password":"secret","role_codes":["order_processor"]},
+                  {"email":"qc@buybetter.ng","name":"QC","password":"secret","role_codes":["qc_operator"]},
+                  {"email":"dispatch@buybetter.ng","name":"Dispatch","password":"secret","role_codes":["logistics_coordinator"]}
+                ]
+                """
+            ),
+        )
+        route = FulfillmentRoute(
+            route_code="pickup_surulere_store",
+            route_name="Surulere Store Pickup",
+            handover_mode="pickup",
+            provider_fulfillment_method_code="store_pickup",
+            pickup_readiness_policy="arrival_required",
+            requires_provider_assignment=False,
+        )
+        operation = OrderOperation(
+            external_order_ref="WOO-SURULERE-PICKUP-1",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="pickup_surulere_store",
+            service_level_code="pickup",
+            pickup_location_code="surulere_store",
+            pickup_location_label="Surulere store",
+            current_status="ready_to_pack",
+            payment_state="cleared",
+            is_actionable=True,
+            customer_ref="pickup@example.com",
+            customer_name_snapshot="Pickup Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("15000.00"),
+            placed_at=datetime.now(UTC) - timedelta(hours=6),
+        )
+        session.add_all([route, operation])
+        session.flush()
+        session.add(
+            OrderOperationLine(
+                order_operation_id=operation.id,
+                external_line_ref="surulere-line-1",
+                product_ref="sku:PICKUP-001",
+                sku="PICKUP-001",
+                product_name_snapshot="Laneige Water Sleeping Mask",
+                variant_name_snapshot="70ML",
+                quantity_ordered=1,
+                unit_price_amount=Decimal("15000.00"),
+                line_total_amount=Decimal("15000.00"),
+            )
+        )
+        session.commit()
+
+        processor = _client_with_seed(session)
+        qc = _client_with_seed(session)
+        dispatch = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+        _login(qc, "qc@buybetter.ng")
+        _login(dispatch, "dispatch@buybetter.ng")
+
+        assert processor.post(f"/orders/{operation.id}/mark-picked", json={"note": "picked"}).status_code == 200
+        marked = qc.post(f"/orders/{operation.id}/mark-ready", json={"qc_note": "ready for transfer"})
+        assert marked.status_code == 200
+
+        detail = dispatch.get(f"/orders/{operation.id}")
+        assert detail.status_code == 200
+        assert detail.json()["current_status"] == "ready"
+        assert detail.json()["pickup_location_code"] == "surulere_store"
+        assert detail.json()["pickup_location_label"] == "Surulere store"
+        assert detail.json()["pickup_readiness_policy"] == "arrival_required"
+        assert detail.json()["pickup_availability_state"] == "arrival_pending"
+        assert detail.json()["pickup_available"] is False
+
+        notified_too_early = dispatch.post(
+            f"/deliveries/{operation.id}/pickup-notification",
+            json={"note": "Pickup ready at Surulere."},
+        )
+        assert notified_too_early.status_code == 409
+        assert "must arrive at Surulere store" in notified_too_early.json()["detail"]
+
+        collected_too_early = dispatch.post(
+            f"/deliveries/{operation.id}/collect",
+            json={"note": "Collected by customer."},
+        )
+        assert collected_too_early.status_code == 409
+
+        lookup_too_early = dispatch.get("/pickup-workspace/orders/lookup?order_reference=WOO-SURULERE-PICKUP-1")
+        assert lookup_too_early.status_code == 409
+
+        arrived = dispatch.post(
+            f"/deliveries/{operation.id}/pickup-arrival",
+            json={"note": "Arrived at Surulere store."},
+        )
+        assert arrived.status_code == 200
+
+        refreshed = dispatch.get(f"/orders/{operation.id}")
+        assert refreshed.status_code == 200
+        assert refreshed.json()["pickup_availability_state"] == "available"
+        assert refreshed.json()["pickup_available"] is True
+
+        lookup = dispatch.get("/pickup-workspace/orders/lookup?order_reference=WOO-SURULERE-PICKUP-1")
+        assert lookup.status_code == 200
+        assert lookup.json()["pickup_location_code"] == "surulere_store"
+        assert lookup.json()["pickup_readiness_policy"] == "arrival_required"
+        assert lookup.json()["pickup_availability_state"] == "available"
+
+        notified = dispatch.post(
+            f"/deliveries/{operation.id}/pickup-notification",
+            json={"note": "Pickup ready at Surulere."},
+        )
+        assert notified.status_code == 200
+
+        collected = dispatch.post(
+            f"/deliveries/{operation.id}/collect",
+            json={"note": "Collected by customer."},
+        )
+        assert collected.status_code == 200
+
+        timeline = dispatch.get(f"/orders/{operation.id}/timeline")
+        assert timeline.status_code == 200
+        event_types = [row["event_type"] for row in timeline.json()]
+        assert "pickup_transfer_required" in event_types
+        assert "pickup_arrived_at_location" in event_types
+        assert "pickup_ready_email_requested" in event_types
 
 
 def test_orders_queue_exposes_fulfillment_labels_and_filters() -> None:
@@ -1545,8 +2116,9 @@ def test_order_detail_exposes_delivery_address_label() -> None:
         assert detail.json()["delivery_city"] == "Lagos"
 
 
-def test_store_pickup_customer_comms_can_be_retried_by_dispatch_role() -> None:
+def test_store_pickup_customer_comms_can_be_retried_by_dispatch_role(monkeypatch) -> None:
     with _build_session() as session:
+        _mock_ymir_customer_comms(monkeypatch, session)
         bootstrap_auth(
             session,
             settings=RuntimeSettings(

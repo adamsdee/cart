@@ -48,7 +48,7 @@ def test_bootstrap_auth_is_idempotent_for_roles_permissions_and_users() -> None:
         assert second["created_role_codes"] == []
         assert second["created_user_emails"] == []
 
-        assert session.query(AuthRole).count() == 10
+        assert session.query(AuthRole).count() == 11
         assert session.query(AuthUser).count() == 2
 
 
@@ -115,12 +115,16 @@ def test_permission_check_allows_expected_actions_and_blocks_forbidden_ones() ->
 
         tracker = session.query(AuthUser).filter(AuthUser.email == "tracker@buybetter.ng").one()
         processor = session.query(AuthUser).filter(AuthUser.email == "processor@buybetter.ng").one()
+        finance_lead = session.query(AuthRole).filter(AuthRole.code == "finance_lead").one()
 
         assert permission_check(tracker, "provider_status.update") is True
         assert permission_check(tracker, "delivery_cost.record") is True
+        assert permission_check(tracker, "order.reconciliation.retry") is False
         assert permission_check(tracker, "provider.assign") is False
         assert permission_check(processor, "order.pack.mark") is True
+        assert permission_check(processor, "order.reconciliation.retry") is False
         assert permission_check(processor, "qc.perform") is False
+        assert "zero_value_exception.approve" in sorted(permission.key for permission in finance_lead.permissions)
 
 
 def test_bootstrap_hashes_password_for_new_user() -> None:

@@ -9,10 +9,12 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_auth_context, get_db, require_permission
 from app.config import get_settings
+from app.repositories.operations import get_order_operation
 from app.schemas.operations import (
-    CustomerCommsResponse,
     OrderDetailResponse,
+    OrderCustomerCommsResponse,
     OrderQueueResponse,
+    OrderSourceReconciliationRetryResponse,
     PackingSlipPdfRequest,
     PaymentSnapshotCreateRequest,
     PrintBatchRequest,
@@ -22,11 +24,14 @@ from app.schemas.operations import (
     StatusNoteRequest,
     TimelineEntry,
     WorkflowMutationResponse,
+    ZeroValueExceptionApprovalRequest,
+    ZeroValueExceptionApprovalResponse,
 )
+from app.services.order_customer_comms import fetch_order_customer_comms
 from app.services.operations import (
     add_finance_note,
+    approve_zero_value_exception,
     create_print_batch_for_orders,
-    get_customer_comms,
     get_order_detail,
     get_timeline,
     list_orders_queue,
@@ -35,6 +40,7 @@ from app.services.operations import (
     open_resolution_case,
     override_order_status,
     record_payment_snapshot,
+    retry_order_source_reconciliation,
     retry_customer_comm,
     return_for_rework,
     send_to_finance_review,
@@ -152,13 +158,16 @@ def order_timeline(
     return get_timeline(db, order_operation_id)
 
 
-@router.get("/{order_operation_id}/customer-comms", response_model=CustomerCommsResponse)
+@router.get("/{order_operation_id}/customer-comms", response_model=OrderCustomerCommsResponse)
 def order_customer_comms(
     order_operation_id: UUID,
     db: Session = Depends(get_db),
-    _: AuthContext = Depends(require_permission("order.read")),
-) -> CustomerCommsResponse:
-    return get_customer_comms(db, order_operation_id=order_operation_id)
+    auth: AuthContext = Depends(require_permission("order.read")),
+) -> OrderCustomerCommsResponse:
+    operation = get_order_operation(db, order_operation_id)
+    if operation is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="order operation not found")
+    return fetch_order_customer_comms(operation=operation, auth=auth)
 
 
 @router.post("/{order_operation_id}/customer-comms/{notification_id}/retry", response_model=WorkflowMutationResponse)
@@ -253,6 +262,31 @@ def order_override_status(
         note=payload.note,
     )
     return WorkflowMutationResponse(status=f"override:{payload.target_status}", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/source-reconciliation/retry", response_model=OrderSourceReconciliationRetryResponse)
+def order_retry_source_reconciliation(
+    order_operation_id: UUID,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("order.reconciliation.retry")),
+) -> OrderSourceReconciliationRetryResponse:
+    return retry_order_source_reconciliation(db, auth=auth, order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/zero-value-exception/approve", response_model=ZeroValueExceptionApprovalResponse)
+def order_approve_zero_value_exception(
+    order_operation_id: UUID,
+    payload: ZeroValueExceptionApprovalRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("zero_value_exception.approve")),
+) -> ZeroValueExceptionApprovalResponse:
+    return approve_zero_value_exception(
+        db,
+        auth=auth,
+        order_operation_id=order_operation_id,
+        reason_code=payload.reason_code,
+        note=payload.note,
+    )
 
 
 @router.post("/{order_operation_id}/send-to-finance-review", response_model=WorkflowMutationResponse)

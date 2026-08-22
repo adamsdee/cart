@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
@@ -9,6 +12,19 @@ from sqlalchemy.orm import Session
 from app.models.operations import DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation, OrderOperationLine
 from app.repositories.operations import get_order_operation_by_source
 from app.services.service_levels import canonical_service_level_code
+from app.services.source_reconciliation import fetch_source_reconciliation_envelope
+
+
+class YmirOrderIngestValidationError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class YmirSourceReconciliationRetryResult:
+    status: str
+    source_ref: str | None
+    message: str | None
+    block_reasons: list[str]
 
 
 def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, bool]:
@@ -23,9 +39,18 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     route_code = _text_or_none(payload.get("route_code")) or "standard_delivery"
     route_name = _text_or_none(payload.get("route_name"))
     fulfillment_method_code = _text_or_none(payload.get("fulfillment_method_code"))
-    _ensure_route(db, route_code=route_code, route_name=route_name, fulfillment_method_code=fulfillment_method_code)
+    pickup_location_code = _text_or_none(payload.get("pickup_location_code") or payload.get("locker_location_code"))
+    pickup_location_label = _text_or_none(payload.get("pickup_location_label") or payload.get("locker_location_label"))
+    _ensure_route(
+        db,
+        route_code=route_code,
+        route_name=route_name,
+        fulfillment_method_code=fulfillment_method_code,
+        pickup_location_code=pickup_location_code,
+    )
     customer = payload.get("customer") or {}
-    line_items = payload.get("line_items") or []
+    raw_line_items = _normalize_line_items(payload.get("line_items"))
+    line_items = _positive_quantity_line_items(raw_line_items)
     store_code = _text_or_none(payload.get("store_code")) or _text_or_none(envelope.get("store_code")) or storefront_code
     checkout_delivery_charge = _decimal_or_none(payload.get("checkout_delivery_charge_amount"))
     service_level_code = canonical_service_level_code(payload.get("service_level_code"))
@@ -35,7 +60,15 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     explicit_coverage_code = _text_or_none(payload.get("coverage_code"))
     same_day_policy_version_used = _uuid_or_none(payload.get("same_day_policy_version_used"))
     line_total = sum((_decimal_or_zero(row.get("unit_price")) * _decimal_or_zero(row.get("quantity"))) for row in line_items)
-    order_total = line_total + (checkout_delivery_charge or Decimal("0"))
+    explicit_order_total = _decimal_or_none(payload.get("total"))
+    order_total = explicit_order_total if explicit_order_total is not None else line_total + (checkout_delivery_charge or Decimal("0"))
+    reconciliation_block_reasons = _commercial_reconciliation_block_reasons(
+        raw_line_items=raw_line_items,
+        line_items=line_items,
+        line_total=line_total,
+        order_total=order_total,
+    )
+    current_status = "needs_reconciliation" if reconciliation_block_reasons else "needs_printing"
     occurred_at = _parse_datetime(payload.get("occurred_at") or envelope.get("occurred_at"))
     payment_state = _normalize_payment_state(payload.get("payment_state")) or "cleared"
     area = _resolve_delivery_area(db, store_code=store_code, delivery_area_code=delivery_area_code)
@@ -52,10 +85,14 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         coverage_code=coverage_code,
         delivery_area_code=delivery_area_code,
         state_code=state_code,
+        pickup_location_code=pickup_location_code,
+        pickup_location_label=pickup_location_label,
         same_day_policy_version_used=same_day_policy_version_used,
-        current_status="needs_printing",
+        current_status=current_status,
         payment_state=payment_state,
-        is_actionable=_derive_is_actionable(payload.get("is_actionable"), payment_state=payment_state),
+        is_actionable=False
+        if reconciliation_block_reasons
+        else _derive_is_actionable(payload.get("is_actionable"), payment_state=payment_state),
         customer_ref=customer.get("email") or customer.get("phone"),
         customer_name_snapshot=customer.get("name") or "Customer",
         delivery_address_line_1=delivery_address.get("address_1"),
@@ -67,6 +104,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         currency_code=str(payload.get("currency_code") or "NGN"),
         order_total_amount=order_total,
         checkout_delivery_charge_amount=checkout_delivery_charge,
+        reconciliation_block_reasons=reconciliation_block_reasons,
         odoo_sale_order_ref=_text_or_none(payload.get("odoo_sale_order_ref")),
         odoo_delivery_ref=_text_or_none(payload.get("odoo_delivery_ref")),
         placed_at=occurred_at,
@@ -87,10 +125,301 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
                 occurred_at=occurred_at or datetime.now(UTC),
             )
         )
+    if reconciliation_block_reasons:
+        db.add(
+            FulfillmentEvent(
+                order_operation_id=operation.id,
+                event_type="source_reconciliation_required",
+                actor_type="system",
+                actor_ref="ymir_ingest",
+                note=", ".join(reconciliation_block_reasons),
+                occurred_at=occurred_at or datetime.now(UTC),
+            )
+        )
+    _replace_operation_lines(db, operation=operation, line_items=line_items)
+    if reconciliation_block_reasons:
+        _attempt_auto_source_reconciliation(db, operation=operation, occurred_at=occurred_at)
+    db.commit()
+    return operation.id, True
+
+
+def _update_existing_operation_from_ymir(
+    db: Session,
+    *,
+    operation: OrderOperation,
+    payload: dict,
+    envelope: dict,
+    allow_auto_reconcile: bool = True,
+) -> None:
+    updated = False
+    occurred_at = _parse_datetime(payload.get("occurred_at") or envelope.get("occurred_at"))
+    raw_line_items = _normalize_line_items(payload.get("line_items"))
+    line_items = _positive_quantity_line_items(raw_line_items)
+
+    odoo_sale_order_ref = _text_or_none(payload.get("odoo_sale_order_ref"))
+    odoo_delivery_ref = _text_or_none(payload.get("odoo_delivery_ref"))
+    if odoo_sale_order_ref and operation.odoo_sale_order_ref != odoo_sale_order_ref:
+        operation.odoo_sale_order_ref = odoo_sale_order_ref
+        updated = True
+    if odoo_delivery_ref and operation.odoo_delivery_ref != odoo_delivery_ref:
+        operation.odoo_delivery_ref = odoo_delivery_ref
+        updated = True
+
+    payment_state = _normalize_payment_state(payload.get("payment_state"))
+    existing_has_valid_snapshot = _operation_has_valid_commercial_snapshot(db, operation)
+    incoming_line_total = sum((_decimal_or_zero(row.get("unit_price")) * _decimal_or_zero(row.get("quantity"))) for row in line_items)
+    incoming_order_total = _decimal_or_none(payload.get("total"))
+    incoming_checkout_delivery_charge = _decimal_or_none(payload.get("checkout_delivery_charge_amount"))
+    incoming_reasons = _commercial_reconciliation_block_reasons(
+        raw_line_items=raw_line_items,
+        line_items=line_items,
+        line_total=incoming_line_total,
+        order_total=(
+            incoming_order_total
+            if incoming_order_total is not None
+            else incoming_line_total + (incoming_checkout_delivery_charge or operation.checkout_delivery_charge_amount or Decimal("0"))
+        ),
+    )
+    if incoming_reasons and not existing_has_valid_snapshot:
+        _hold_for_source_reconciliation(
+            db,
+            operation=operation,
+            reasons=incoming_reasons,
+            occurred_at=occurred_at,
+        )
+        updated = True
+    if payment_state is not None and operation.payment_state != payment_state:
+        operation.payment_state = payment_state
+        updated = True
+    if payment_state == "cleared":
+        if not operation.reconciliation_block_reasons and not operation.is_actionable:
+            operation.is_actionable = True
+            updated = True
+        if operation.payment_cleared_at is None:
+            operation.payment_cleared_at = occurred_at or datetime.now(UTC)
+            updated = True
+    elif payment_state is not None:
+        is_actionable = _bool_or_none(payload.get("is_actionable"))
+        next_actionable = bool(is_actionable) if is_actionable is not None else False
+        if operation.is_actionable != next_actionable:
+            operation.is_actionable = next_actionable
+            updated = True
+
+    route_code = _text_or_none(payload.get("route_code"))
+    route_name = _text_or_none(payload.get("route_name"))
+    fulfillment_method_code = _text_or_none(payload.get("fulfillment_method_code"))
+    pickup_location_code = _text_or_none(payload.get("pickup_location_code") or payload.get("locker_location_code"))
+    pickup_location_label = _text_or_none(payload.get("pickup_location_label") or payload.get("locker_location_label"))
+    if route_code:
+        _ensure_route(
+            db,
+            route_code=route_code,
+            route_name=route_name,
+            fulfillment_method_code=fulfillment_method_code,
+            pickup_location_code=pickup_location_code,
+        )
+        if operation.route_code != route_code:
+            operation.route_code = route_code
+            updated = True
+    if pickup_location_code and operation.pickup_location_code != pickup_location_code:
+        operation.pickup_location_code = pickup_location_code
+        updated = True
+    if pickup_location_label and operation.pickup_location_label != pickup_location_label:
+        operation.pickup_location_label = pickup_location_label
+        updated = True
+
+    service_level_code = canonical_service_level_code(payload.get("service_level_code"))
+    if service_level_code and operation.service_level_code != service_level_code:
+        operation.service_level_code = service_level_code
+        updated = True
+    delivery_area_code = _text_or_none(payload.get("delivery_area_code"))
+    if delivery_area_code and operation.delivery_area_code != delivery_area_code:
+        operation.delivery_area_code = delivery_area_code
+        updated = True
+    state_code = _text_or_none(payload.get("state_code"))
+    area = _resolve_delivery_area(db, store_code=operation.storefront_code, delivery_area_code=delivery_area_code)
+    resolved_state_code = state_code or (area.state_code if area is not None else None)
+    if resolved_state_code and operation.state_code != resolved_state_code:
+        operation.state_code = resolved_state_code
+        updated = True
+    coverage_code = _text_or_none(payload.get("coverage_code")) or _infer_coverage_code(area)
+    if coverage_code and operation.coverage_code != coverage_code:
+        operation.coverage_code = coverage_code
+        updated = True
+
+    customer = payload.get("customer") if isinstance(payload.get("customer"), Mapping) else {}
+    customer_ref = customer.get("email") or customer.get("phone")
+    customer_name = customer.get("name")
+    if customer_ref and operation.customer_ref != customer_ref:
+        operation.customer_ref = str(customer_ref)
+        updated = True
+    if customer_name and operation.customer_name_snapshot != customer_name:
+        operation.customer_name_snapshot = str(customer_name)
+        updated = True
+
+    delivery_address = _resolve_delivery_address_snapshot(payload)
+    for field_name, value in {
+        "delivery_address_line_1": delivery_address.get("address_1"),
+        "delivery_address_line_2": delivery_address.get("address_2"),
+        "delivery_city": delivery_address.get("city"),
+        "delivery_state": delivery_address.get("state"),
+        "delivery_postcode": delivery_address.get("postcode"),
+        "delivery_country": delivery_address.get("country"),
+    }.items():
+        if value and getattr(operation, field_name) != value:
+            setattr(operation, field_name, value)
+            updated = True
+
+    currency_code = _text_or_none(payload.get("currency_code"))
+    if currency_code and operation.currency_code != currency_code:
+        operation.currency_code = currency_code
+        updated = True
+
+    if occurred_at is not None and operation.latest_operational_event_at != occurred_at:
+        operation.latest_operational_event_at = occurred_at
+        updated = True
+
+    if line_items:
+        line_total = _replace_operation_lines(db, operation=operation, line_items=line_items)
+        operation.order_total_amount = (
+            incoming_order_total
+            if incoming_order_total is not None
+            else line_total + (incoming_checkout_delivery_charge or operation.checkout_delivery_charge_amount or Decimal("0"))
+        )
+        if incoming_checkout_delivery_charge is not None:
+            operation.checkout_delivery_charge_amount = incoming_checkout_delivery_charge
+        next_reasons = _commercial_reconciliation_block_reasons(
+            raw_line_items=line_items,
+            line_items=line_items,
+            line_total=line_total,
+            order_total=operation.order_total_amount,
+        )
+        operation.reconciliation_block_reasons = next_reasons
+        if next_reasons:
+            _hold_for_source_reconciliation(
+                db,
+                operation=operation,
+                reasons=next_reasons,
+                occurred_at=occurred_at,
+            )
+        else:
+            if operation.current_status == "needs_reconciliation":
+                operation.current_status = "needs_printing"
+                db.add(
+                    FulfillmentEvent(
+                        order_operation_id=operation.id,
+                        event_type="source_reconciliation_resolved",
+                        actor_type="system",
+                        actor_ref="ymir_ingest",
+                        note="Commercial snapshot is now valid.",
+                        occurred_at=occurred_at or datetime.now(UTC),
+                    )
+                )
+            operation.is_actionable = operation.payment_state == "cleared"
+        updated = True
+
+    if updated:
+        db.commit()
+    if allow_auto_reconcile and operation.current_status == "needs_reconciliation":
+        _attempt_auto_source_reconciliation(db, operation=operation, occurred_at=occurred_at)
+
+
+def retry_ymir_source_reconciliation(
+    db: Session,
+    *,
+    operation: OrderOperation,
+    actor_type: str,
+    actor_ref: str,
+    occurred_at: datetime | None = None,
+) -> YmirSourceReconciliationRetryResult:
+    if operation.current_status != "needs_reconciliation":
+        return YmirSourceReconciliationRetryResult(
+            status="not_held",
+            source_ref=None,
+            message="Order is not held for source reconciliation.",
+            block_reasons=list(operation.reconciliation_block_reasons or []),
+        )
+
+    event_at = occurred_at or datetime.now(UTC)
+    db.add(
+        FulfillmentEvent(
+            order_operation_id=operation.id,
+            event_type="source_reconciliation_attempted",
+            actor_type=actor_type,
+            actor_ref=actor_ref,
+            note="Attempting to refresh commercial snapshot from source Woo order.",
+            occurred_at=event_at,
+        )
+    )
+    result = fetch_source_reconciliation_envelope(operation)
+    if not result.available:
+        db.add(
+            FulfillmentEvent(
+                order_operation_id=operation.id,
+                event_type="source_reconciliation_failed",
+                actor_type=actor_type,
+                actor_ref=actor_ref,
+                note=result.reason or result.status,
+                occurred_at=event_at,
+            )
+        )
+        db.commit()
+        return YmirSourceReconciliationRetryResult(
+            status=result.status,
+            source_ref=result.source_ref,
+            message=result.reason,
+            block_reasons=list(operation.reconciliation_block_reasons or []),
+        )
+
+    envelope = dict(result.envelope or {})
+    payload = envelope.get("payload") if isinstance(envelope.get("payload"), dict) else {}
+    _update_existing_operation_from_ymir(
+        db,
+        operation=operation,
+        payload=payload,
+        envelope=envelope,
+        allow_auto_reconcile=False,
+    )
+    db.refresh(operation)
+
+    if operation.current_status != "needs_reconciliation":
+        return YmirSourceReconciliationRetryResult(
+            status="fixed",
+            source_ref=result.source_ref,
+            message="Source order snapshot repaired the held Cart Titan order.",
+            block_reasons=[],
+        )
+
+    block_reasons = list(operation.reconciliation_block_reasons or [])
+    db.add(
+        FulfillmentEvent(
+            order_operation_id=operation.id,
+            event_type="source_reconciliation_still_blocked",
+            actor_type=actor_type,
+            actor_ref=actor_ref,
+            note=", ".join(block_reasons) or "Source order snapshot still fails commercial validation.",
+            occurred_at=event_at,
+        )
+    )
+    db.commit()
+    return YmirSourceReconciliationRetryResult(
+        status="still_blocked",
+        source_ref=result.source_ref,
+        message="Source order snapshot still fails commercial validation.",
+        block_reasons=block_reasons,
+    )
+
+
+def _replace_operation_lines(db: Session, *, operation: OrderOperation, line_items: list[dict]) -> Decimal:
+    db.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id).delete(
+        synchronize_session=False
+    )
+    line_total = Decimal("0")
     for index, row in enumerate(line_items, start=1):
         quantity = int(_decimal_or_zero(row.get("quantity")))
         unit_price = _decimal_or_zero(row.get("unit_price"))
         sku = str(row.get("sku") or f"unknown-{index}")
+        line_total += unit_price * Decimal(quantity)
         db.add(
             OrderOperationLine(
                 order_operation_id=operation.id,
@@ -104,53 +433,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
                 line_total_amount=unit_price * Decimal(quantity),
             )
         )
-    db.commit()
-    return operation.id, True
-
-
-def _update_existing_operation_from_ymir(
-    db: Session,
-    *,
-    operation: OrderOperation,
-    payload: dict,
-    envelope: dict,
-) -> None:
-    updated = False
-    occurred_at = _parse_datetime(payload.get("occurred_at") or envelope.get("occurred_at"))
-
-    odoo_sale_order_ref = _text_or_none(payload.get("odoo_sale_order_ref"))
-    odoo_delivery_ref = _text_or_none(payload.get("odoo_delivery_ref"))
-    if odoo_sale_order_ref and operation.odoo_sale_order_ref != odoo_sale_order_ref:
-        operation.odoo_sale_order_ref = odoo_sale_order_ref
-        updated = True
-    if odoo_delivery_ref and operation.odoo_delivery_ref != odoo_delivery_ref:
-        operation.odoo_delivery_ref = odoo_delivery_ref
-        updated = True
-
-    payment_state = _normalize_payment_state(payload.get("payment_state"))
-    if payment_state is not None and operation.payment_state != payment_state:
-        operation.payment_state = payment_state
-        updated = True
-    if payment_state == "cleared":
-        if not operation.is_actionable:
-            operation.is_actionable = True
-            updated = True
-        if operation.payment_cleared_at is None:
-            operation.payment_cleared_at = occurred_at or datetime.now(UTC)
-            updated = True
-    elif payment_state is not None:
-        is_actionable = _bool_or_none(payload.get("is_actionable"))
-        next_actionable = bool(is_actionable) if is_actionable is not None else False
-        if operation.is_actionable != next_actionable:
-            operation.is_actionable = next_actionable
-            updated = True
-
-    if occurred_at is not None and operation.latest_operational_event_at != occurred_at:
-        operation.latest_operational_event_at = occurred_at
-        updated = True
-
-    if updated:
-        db.commit()
+    return line_total
 
 
 def _ensure_route(
@@ -159,6 +442,7 @@ def _ensure_route(
     route_code: str,
     route_name: str | None,
     fulfillment_method_code: str | None,
+    pickup_location_code: str | None = None,
 ) -> None:
     if db.get(FulfillmentRoute, route_code) is not None:
         return
@@ -171,6 +455,18 @@ def _ensure_route(
                 route_name=route_name or "Store pickup",
                 handover_mode="pickup",
                 provider_fulfillment_method_code="store_pickup",
+                pickup_readiness_policy=_pickup_readiness_policy_for_location(pickup_location_code, route_code, route_name),
+                requires_provider_assignment=False,
+            )
+        )
+    elif normalized_method == "locker_pickup":
+        db.add(
+            FulfillmentRoute(
+                route_code=route_code,
+                route_name=route_name or "Locker pickup",
+                handover_mode="pickup",
+                provider_fulfillment_method_code="locker_pickup",
+                pickup_readiness_policy="deposit_required",
                 requires_provider_assignment=False,
             )
         )
@@ -181,16 +477,158 @@ def _ensure_route(
                 route_name=route_name or "Standard delivery",
                 handover_mode="provider_dispatch",
                 provider_fulfillment_method_code=normalized_method or "provider_delivery",
+                pickup_readiness_policy="immediate",
                 requires_provider_assignment=True,
             )
         )
     db.flush()
 
 
+def _pickup_readiness_policy_for_location(*values: str | None) -> str:
+    haystack = " ".join(value or "" for value in values).lower()
+    if "locker" in haystack:
+        return "deposit_required"
+    if "surulere" in haystack:
+        return "arrival_required"
+    return "immediate"
+
+
 def _decimal_or_none(value: object) -> Decimal | None:
     if value is None or value == "":
         return None
     return Decimal(str(value))
+
+
+def _normalize_line_items(value: object) -> list[dict]:
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        try:
+            return _normalize_line_items(json.loads(value))
+        except json.JSONDecodeError:
+            return []
+    if isinstance(value, Mapping):
+        return [dict(value)]
+    if isinstance(value, list):
+        normalized: list[dict] = []
+        for row in value:
+            if isinstance(row, str):
+                try:
+                    row = json.loads(row)
+                except json.JSONDecodeError:
+                    continue
+            if isinstance(row, Mapping):
+                normalized.append(dict(row))
+        return normalized
+    return []
+
+
+def _positive_quantity_line_items(line_items: list[dict]) -> list[dict]:
+    return [row for row in line_items if _decimal_or_zero(row.get("quantity")) > 0]
+
+
+def _has_positive_quantity_line(line_items: list[dict]) -> bool:
+    return any(_decimal_or_zero(row.get("quantity")) > 0 for row in line_items)
+
+
+def _operation_has_positive_quantity_line(db: Session, operation: OrderOperation) -> bool:
+    return (
+        db.query(OrderOperationLine)
+        .filter(OrderOperationLine.order_operation_id == operation.id, OrderOperationLine.quantity_ordered > 0)
+        .first()
+        is not None
+    )
+
+
+def _operation_has_valid_commercial_snapshot(db: Session, operation: OrderOperation) -> bool:
+    if operation.order_total_amount <= 0:
+        return False
+    return (
+        db.query(OrderOperationLine)
+        .filter(OrderOperationLine.order_operation_id == operation.id)
+        .filter(OrderOperationLine.quantity_ordered > 0)
+        .filter(OrderOperationLine.line_total_amount > 0)
+        .first()
+        is not None
+    )
+
+
+def _operation_commercial_reconciliation_block_reasons(db: Session, operation: OrderOperation) -> list[str]:
+    lines = (
+        db.query(OrderOperationLine)
+        .filter(OrderOperationLine.order_operation_id == operation.id)
+        .all()
+    )
+    reasons: list[str] = []
+    if not lines:
+        reasons.append("missing_line_items")
+    if not any(line.quantity_ordered > 0 for line in lines):
+        reasons.append("missing_positive_quantity_line_items")
+    if not any(line.line_total_amount > 0 for line in lines):
+        reasons.append("missing_positive_line_total")
+    if operation.order_total_amount <= 0:
+        reasons.append("zero_order_total")
+    return reasons
+
+
+def _commercial_reconciliation_block_reasons(
+    *,
+    raw_line_items: list[dict],
+    line_items: list[dict],
+    line_total: Decimal,
+    order_total: Decimal,
+) -> list[str]:
+    reasons: list[str] = []
+    if not raw_line_items:
+        reasons.append("missing_line_items")
+    if not _has_positive_quantity_line(line_items):
+        reasons.append("missing_positive_quantity_line_items")
+    if line_total <= 0:
+        reasons.append("missing_positive_line_total")
+    if order_total <= 0:
+        reasons.append("zero_order_total")
+    return reasons
+
+
+def _hold_for_source_reconciliation(
+    db: Session,
+    *,
+    operation: OrderOperation,
+    reasons: list[str],
+    occurred_at: datetime | None,
+) -> None:
+    if operation.current_status != "needs_reconciliation" or operation.reconciliation_block_reasons != reasons:
+        db.add(
+            FulfillmentEvent(
+                order_operation_id=operation.id,
+                event_type="source_reconciliation_required",
+                actor_type="system",
+                actor_ref="ymir_ingest",
+                note=", ".join(reasons),
+                occurred_at=occurred_at or datetime.now(UTC),
+            )
+        )
+    operation.current_status = "needs_reconciliation"
+    operation.is_actionable = False
+    operation.reconciliation_block_reasons = reasons
+    operation.latest_operational_event_at = occurred_at or datetime.now(UTC)
+
+
+def _attempt_auto_source_reconciliation(
+    db: Session,
+    *,
+    operation: OrderOperation,
+    occurred_at: datetime | None,
+) -> None:
+    if operation.current_status != "needs_reconciliation":
+        return
+    retry_ymir_source_reconciliation(
+        db,
+        operation=operation,
+        actor_type="system",
+        actor_ref="ymir_ingest",
+        occurred_at=occurred_at,
+    )
 
 
 def _decimal_or_zero(value: object) -> Decimal:

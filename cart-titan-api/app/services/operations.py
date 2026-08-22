@@ -62,6 +62,7 @@ from app.schemas.operations import (
     OrderDetailResponse,
     OrderLineResponse,
     OrderQueueItem,
+    OrderSourceReconciliationRetryResponse,
     PaymentSnapshotResponse,
     PickupWorkspaceLookupResponse,
     ProviderWorkspaceOrderResponse,
@@ -69,9 +70,11 @@ from app.schemas.operations import (
     QueueBucketSummary,
     ResolutionCaseResponse,
     TimelineEntry,
+    ZeroValueExceptionApprovalResponse,
 )
 from app.services.token_auth import AuthContext
 from app.services.provider_directory import provider_supports_assignment
+from app.services.ymir_ingest import retry_ymir_source_reconciliation
 
 logger = logging.getLogger(__name__)
 
@@ -83,6 +86,7 @@ QUEUE_LABELS = {
     "pending_settlement": "Pending Settlement",
     "settlement_exception": "Settlement Exception",
     "refund_ready": "Refund Ready",
+    "needs_reconciliation": "Needs Reconciliation",
     "needs_printing": "Needs Printing",
     "ready_to_pack": "Ready to Pack",
     "picked": "Picked",
@@ -100,6 +104,7 @@ ORDER_WORKSPACE_ROLE_CODES = frozenset(
         "order_processor",
         "order_processing_lead",
         "qc_operator",
+        "customer_service",
         "finance_officer",
         "finance_lead",
         "head_ops",
@@ -167,6 +172,9 @@ FULFILLMENT_GROUP_LABELS = {
     "pickup": "Pickup",
     "locker": "Locker",
 }
+
+PICKUP_READINESS_POLICIES = frozenset({"immediate", "arrival_required", "deposit_required"})
+PICKUP_AVAILABILITY_EVENT_TYPES = frozenset({"pickup_available", "pickup_arrived_at_location", "locker_deposited"})
 
 
 @dataclass(frozen=True)
@@ -449,13 +457,17 @@ def lookup_pickup_workspace_order(db: Session, *, order_reference: str) -> Picku
     if operation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="pickup order not found")
     context = _require_operation_context(db, operation.id)
-    _require_store_pickup_ready(context.operation, db)
     route = db.get(FulfillmentRoute, context.operation.route_code)
+    _require_pickup_available(context.operation, route, db)
+    availability_state = _pickup_availability_state(context.operation, route, list_fulfillment_events(db, context.operation.id))
     return PickupWorkspaceLookupResponse(
         id=context.operation.id,
         external_order_ref=context.operation.external_order_ref,
         customer_name=context.operation.customer_name_snapshot,
-        pickup_location_label=route.route_name if route is not None else context.operation.route_code,
+        pickup_location_code=_pickup_location_code(context.operation, route),
+        pickup_location_label=_pickup_location_label(context.operation, route),
+        pickup_readiness_policy=_pickup_readiness_policy(context.operation, route),
+        pickup_availability_state=availability_state,
         item_count=sum(line.quantity_ordered for line in context.lines),
         current_status=context.operation.current_status,
     )
@@ -512,6 +524,10 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
         area_cache={(operation.storefront_code, operation.delivery_area_code): area} if operation.delivery_area_code else {},
     )
     fulfillment_method_code = _resolve_required_fulfillment_method_code(route)
+    pickup_events = list_fulfillment_events(db, operation.id)
+    pickup_availability_state = _pickup_availability_state(operation, route, pickup_events)
+    pickup_readiness_policy = _pickup_readiness_policy(operation, route) if _is_pickup_fulfillment_method(fulfillment_method_code) else None
+    pickup_available = pickup_availability_state == "available"
     return OrderDetailResponse(
         id=operation.id,
         external_order_ref=operation.external_order_ref,
@@ -525,8 +541,11 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
         delivery_area_code=operation.delivery_area_code,
         delivery_area_label=fulfillment_display.delivery_area_label,
         state_code=operation.state_code,
-        pickup_location_code=operation.route_code if fulfillment_method_code == "store_pickup" else None,
+        pickup_location_code=_pickup_location_code(operation, route) if _is_pickup_fulfillment_method(fulfillment_method_code) else None,
         pickup_location_label=fulfillment_display.pickup_location_label,
+        pickup_readiness_policy=pickup_readiness_policy,
+        pickup_availability_state=pickup_availability_state,
+        pickup_available=pickup_available,
         fulfillment_label=fulfillment_display.group_label,
         fulfillment_option_label=fulfillment_display.option_label,
         destination_label=fulfillment_display.destination_label,
@@ -545,10 +564,17 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
         currency_code=operation.currency_code,
         order_total_amount=operation.order_total_amount,
         checkout_delivery_charge_amount=operation.checkout_delivery_charge_amount,
+        reconciliation_block_reasons=operation.reconciliation_block_reasons or [],
+        approved_zero_value_exception=operation.approved_zero_value_exception,
+        zero_value_exception_reason_code=operation.zero_value_exception_reason_code,
+        zero_value_exception_note=operation.zero_value_exception_note,
+        zero_value_exception_approved_by=operation.zero_value_exception_approved_by,
+        zero_value_exception_approved_at=operation.zero_value_exception_approved_at,
         odoo_sale_order_ref=operation.odoo_sale_order_ref,
         odoo_delivery_ref=operation.odoo_delivery_ref,
         placed_at=operation.placed_at,
         created_at=operation.created_at,
+        is_actionable=operation.is_actionable,
         lines=[
             OrderLineResponse(
                 id=line.id,
@@ -774,20 +800,34 @@ def create_print_batch_for_orders(db: Session, *, auth: AuthContext, order_opera
     contexts = _require_operations(db, order_operation_ids)
     for context in contexts:
         classified = classify_order_bucket(context)
-        if classified.bucket != "needs_printing":
+        has_printed_before = bool(context.print_batch_ids)
+        can_reprint = has_printed_before and context.operation.current_status not in TERMINAL_ORDER_STATUSES
+        if classified.bucket != "needs_printing" and not can_reprint:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="only needs-printing orders can be printed")
-        if classified.blocked_reason:
+        if classified.bucket == "needs_printing" and classified.blocked_reason:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=classified.blocked_reason)
         _require_actionable(context.operation)
+        _require_printable_commercial_snapshot(context)
 
+    is_reprint_run = all(context.print_batch_ids for context in contexts)
     batch = PrintBatch(
-        batch_type="daily_slip_run" if len(order_operation_ids) > 1 else "single_order_slip",
+        batch_type="reprint_run" if is_reprint_run else "daily_slip_run" if len(order_operation_ids) > 1 else "single_order_slip",
         printed_by=auth.email,
         document_count=len(order_operation_ids),
         note=note,
     )
     create_print_batch(db, batch, [context.operation.id for context in contexts])
     for context in contexts:
+        if context.print_batch_ids:
+            _transition_operation(
+                db,
+                context.operation,
+                to_status=context.operation.current_status,
+                event_type="slip_reprinted",
+                actor_ref=auth.email,
+                note=note,
+            )
+            continue
         _transition_operation(
             db,
             context.operation,
@@ -825,8 +865,26 @@ def mark_ready(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_r
         ),
     )
     _transition_operation(db, context.operation, "ready", "qc_passed", auth.email, qc_note)
-    if _resolve_required_fulfillment_method_code(route) == "store_pickup":
-        send_pickup_ready_notification(db, auth=auth, order_operation_id=order_operation_id, note=qc_note)
+    if _is_pickup_fulfillment_method(_resolve_required_fulfillment_method_code(route)):
+        readiness_policy = _pickup_readiness_policy(context.operation, route)
+        if readiness_policy == "immediate":
+            _record_pickup_availability_event(
+                db,
+                context.operation,
+                event_type="pickup_available",
+                actor_ref=auth.email,
+                note=qc_note or f"Pickup available at {_pickup_location_label(context.operation, route)}",
+            )
+            send_pickup_ready_notification(db, auth=auth, order_operation_id=order_operation_id, note=qc_note)
+            return
+        event_type = "locker_deposit_required" if readiness_policy == "deposit_required" else "pickup_transfer_required"
+        _record_pickup_availability_event(
+            db,
+            context.operation,
+            event_type=event_type,
+            actor_ref=auth.email,
+            note=qc_note or _pickup_pending_note(context.operation, route),
+        )
         return
     db.commit()
 
@@ -868,6 +926,124 @@ def override_order_status(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="override target must move the order backward")
     _transition_operation(db, context.operation, target_status, "status_overridden", auth.email, note)
     db.commit()
+
+
+def retry_order_source_reconciliation(
+    db: Session,
+    *,
+    auth: AuthContext,
+    order_operation_id: UUID,
+) -> OrderSourceReconciliationRetryResponse:
+    context = _require_operation_context(db, order_operation_id)
+    if "order.reconciliation.retry" not in auth.permissions:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+    if context.operation.current_status != "needs_reconciliation":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="order is not held for source reconciliation")
+
+    result = retry_ymir_source_reconciliation(
+        db,
+        operation=context.operation,
+        actor_type="user",
+        actor_ref=auth.email,
+    )
+    db.refresh(context.operation)
+    return OrderSourceReconciliationRetryResponse(
+        status=result.status,
+        order_operation_id=context.operation.id,
+        source_ref=result.source_ref,
+        current_status=context.operation.current_status,
+        is_actionable=context.operation.is_actionable,
+        block_reasons=list(context.operation.reconciliation_block_reasons or result.block_reasons),
+        message=result.message,
+    )
+
+
+ZERO_VALUE_EXCEPTION_REASONS = {
+    "replacement",
+    "exchange",
+    "goodwill",
+    "correction",
+}
+
+ZERO_VALUE_RECONCILIATION_REASONS = {
+    "missing_positive_line_total",
+    "zero_order_total",
+}
+
+
+def approve_zero_value_exception(
+    db: Session,
+    *,
+    auth: AuthContext,
+    order_operation_id: UUID,
+    reason_code: str,
+    note: str,
+) -> ZeroValueExceptionApprovalResponse:
+    context = _require_operation_context(db, order_operation_id)
+    if "zero_value_exception.approve" not in auth.permissions:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+
+    normalized_reason = str(reason_code or "").strip().lower()
+    normalized_note = str(note or "").strip()
+    if normalized_reason not in ZERO_VALUE_EXCEPTION_REASONS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"reason_code must be one of: {', '.join(sorted(ZERO_VALUE_EXCEPTION_REASONS))}",
+        )
+    if not normalized_note:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="note is required")
+
+    operation = context.operation
+    previous_status = operation.current_status
+    if operation.order_total_amount > 0:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="order is not zero-value")
+    if not context.lines:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="line items are required before zero-value approval")
+    if not any(line.quantity_ordered > 0 for line in context.lines):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="positive item quantity is required before zero-value approval")
+
+    remaining_reasons = [
+        reason
+        for reason in (operation.reconciliation_block_reasons or [])
+        if reason not in ZERO_VALUE_RECONCILIATION_REASONS
+    ]
+    approved_at = datetime.now(UTC)
+    operation.approved_zero_value_exception = True
+    operation.zero_value_exception_reason_code = normalized_reason
+    operation.zero_value_exception_note = normalized_note
+    operation.zero_value_exception_approved_by = auth.email
+    operation.zero_value_exception_approved_at = approved_at
+    operation.reconciliation_block_reasons = remaining_reasons
+    operation.is_actionable = not remaining_reasons
+    if operation.current_status == "needs_reconciliation" and not remaining_reasons:
+        operation.current_status = "needs_printing"
+    create_fulfillment_event(
+        db,
+        FulfillmentEvent(
+            order_operation_id=operation.id,
+            event_type="zero_value_exception_approved",
+            from_status=previous_status,
+            to_status=operation.current_status,
+            actor_type="user",
+            actor_ref=auth.email,
+            note=f"{normalized_reason}: {normalized_note}",
+        ),
+    )
+    operation.latest_operational_event_at = approved_at
+    db.commit()
+    db.refresh(operation)
+    return ZeroValueExceptionApprovalResponse(
+        status="approved",
+        order_operation_id=operation.id,
+        current_status=operation.current_status,
+        is_actionable=operation.is_actionable,
+        approved_zero_value_exception=operation.approved_zero_value_exception,
+        reason_code=operation.zero_value_exception_reason_code or normalized_reason,
+        note=operation.zero_value_exception_note or normalized_note,
+        approved_by=operation.zero_value_exception_approved_by or auth.email,
+        approved_at=operation.zero_value_exception_approved_at or approved_at,
+        remaining_block_reasons=list(operation.reconciliation_block_reasons or []),
+    )
 
 
 def send_to_finance_review(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None) -> None:
@@ -1300,10 +1476,38 @@ def record_actual_delivery_cost(
     db.commit()
 
 
+def record_pickup_arrival(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None) -> None:
+    context = _require_operation_context(db, order_operation_id)
+    route = db.get(FulfillmentRoute, context.operation.route_code)
+    _require_pickup_pending_availability(context.operation, route, expected_policy="arrival_required")
+    _record_pickup_availability_event(
+        db,
+        context.operation,
+        event_type="pickup_arrived_at_location",
+        actor_ref=auth.email,
+        note=note or f"Pickup arrived at {_pickup_location_label(context.operation, route)}",
+    )
+    db.commit()
+
+
+def record_locker_deposit(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None) -> None:
+    context = _require_operation_context(db, order_operation_id)
+    route = db.get(FulfillmentRoute, context.operation.route_code)
+    _require_pickup_pending_availability(context.operation, route, expected_policy="deposit_required")
+    _record_pickup_availability_event(
+        db,
+        context.operation,
+        event_type="locker_deposited",
+        actor_ref=auth.email,
+        note=note or f"Order deposited at {_pickup_location_label(context.operation, route)}",
+    )
+    db.commit()
+
+
 def send_pickup_ready_notification(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None) -> None:
     context = _require_operation_context(db, order_operation_id)
-    _require_store_pickup_ready(context.operation, db)
     route = db.get(FulfillmentRoute, context.operation.route_code)
+    _require_pickup_available(context.operation, route, db)
     _emit_fulfillment_notification_to_ymir(
         context=context,
         route=route,
@@ -1329,7 +1533,8 @@ def send_pickup_ready_notification(db: Session, *, auth: AuthContext, order_oper
 
 def mark_collected(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None) -> None:
     context = _require_operation_context(db, order_operation_id)
-    _require_store_pickup_ready(context.operation, db)
+    route = db.get(FulfillmentRoute, context.operation.route_code)
+    _require_pickup_available(context.operation, route, db)
     _transition_operation(db, context.operation, "delivered", "pickup_collected", auth.email, note)
     db.commit()
 
@@ -1337,6 +1542,8 @@ def mark_collected(db: Session, *, auth: AuthContext, order_operation_id: UUID, 
 def classify_order_bucket(context: OrderOperationContext) -> ClassifiedOperation:
     operation = context.operation
     open_resolutions = [row for row in context.resolutions if row.current_status not in {"closed", "rejected"}]
+    if operation.current_status == "needs_reconciliation":
+        return ClassifiedOperation("needs_reconciliation", _reconciliation_blocked_reason(operation))
     if operation.current_status == "finance_review":
         return ClassifiedOperation("finance_review", "Only finance can complete the next step on this order.")
     if open_resolutions or operation.current_status == "needs_resolution":
@@ -1350,7 +1557,7 @@ def classify_order_bucket(context: OrderOperationContext) -> ClassifiedOperation
     if operation.current_status == "ready_to_pack":
         return ClassifiedOperation("ready_to_pack", None)
     blocked_reason = _delivery_mapping_blocked_reason(operation)
-    if not operation.is_actionable or operation.payment_state != "cleared":
+    if not _has_approved_zero_value_exception(operation) and (not operation.is_actionable or operation.payment_state != "cleared"):
         blocked_reason = "This order cannot move forward because payment is still on hold."
     return ClassifiedOperation("needs_printing", blocked_reason)
 
@@ -1435,7 +1642,7 @@ def _build_fulfillment_display_context(
     group_code = _fulfillment_group_code(method_code)
     group_label = _fulfillment_group_label(group_code)
     delivery_area_label = area.city_label if area is not None else None
-    pickup_location_label = route.route_name if route is not None and group_code in {"pickup", "locker"} else None
+    pickup_location_label = _pickup_location_label(operation, route) if group_code in {"pickup", "locker"} else None
 
     if group_code == "delivery":
         option_label = _service_level_label(operation.service_level_code) if operation.service_level_code else group_label
@@ -1548,11 +1755,11 @@ def _title_case(value: str) -> str:
 
 def _visible_order_buckets(auth: AuthContext) -> list[str]:
     if "order.status.override" in auth.permissions or "override.reopen" in auth.permissions:
-        buckets = ["needs_printing", "ready_to_pack", "picked", "ready", "needs_resolution", "closed"]
+        buckets = ["needs_reconciliation", "needs_printing", "ready_to_pack", "picked", "ready", "needs_resolution", "closed"]
     elif "qc.perform" in auth.permissions and "order.pack.mark" not in auth.permissions:
-        buckets = ["picked", "needs_resolution", "closed"]
+        buckets = ["needs_reconciliation", "picked", "needs_resolution", "closed"]
     else:
-        buckets = ["needs_printing", "ready_to_pack", "needs_resolution", "closed"]
+        buckets = ["needs_reconciliation", "needs_printing", "ready_to_pack", "needs_resolution", "closed"]
     if _can_view_finance_lane(auth):
         buckets.append("finance_review")
     return buckets
@@ -2057,6 +2264,15 @@ def _build_ymir_fulfillment_payload(
     operation = context.operation
     route_name = route.route_name if route is not None else "BuyBetter Fulfillment"
     support_phone = (provider.contact_phone if provider is not None else None) or "+234 800 BUYBETTER"
+    store = {
+        "name": route_name,
+        "short_name": route_name,
+        "address_line_1": "12 Admiralty Way",
+        "address_line_2": "Lekki Phase 1, Lagos",
+        "hours": "Please contact support for opening hours.",
+        "support_phone": support_phone,
+        "support_phone_e164": support_phone,
+    }
     payload: dict[str, object] = {
         "brand": {
             "company_name": "BuyBetter",
@@ -2067,14 +2283,26 @@ def _build_ymir_fulfillment_payload(
         "order": {
             "number": operation.external_order_ref,
             "placed_at": _format_notification_datetime(operation.placed_at),
+            "purchased_at": _format_notification_datetime(operation.placed_at),
+            "subtotal_amount": _format_money(operation.currency_code, operation.order_total_amount),
+            "tax_amount": _format_money(operation.currency_code, Decimal("0")),
+            "tax_rate": None,
             "total_amount": _format_money(operation.currency_code, operation.order_total_amount),
+            "payment_method": None,
+            "receipt_url": None,
         },
+        "store": store,
+        "booking_url": "https://consult.buybetter.ng/",
+        "returns_window_days": 30,
+        "reply_to_is_monitored": False,
         "items": [
             {
                 "name": _line_display_name(line.product_name_snapshot, line.variant_name_snapshot),
                 "quantity": line.quantity_ordered,
                 "price": _format_money(operation.currency_code, line.unit_price_amount),
                 "total": _format_money(operation.currency_code, line.line_total_amount),
+                "unit_price": _format_money(operation.currency_code, line.unit_price_amount),
+                "size": None,
             }
             for line in context.lines
         ],
@@ -2084,13 +2312,13 @@ def _build_ymir_fulfillment_payload(
             **payload["order"],
             "pickup_code": operation.external_order_ref,
             "pickup_window": "Please collect during the confirmed pickup window.",
+            "ready_at": _format_notification_datetime(datetime.now(UTC)),
         }
         payload["store"] = {
-            "name": route_name,
-            "address_line_1": route_name,
-            "address_line_2": None,
+            **store,
+            "name": "Lekki Store" if route_name == "BuyBetter Fulfillment" else route_name,
+            "short_name": "Lekki Store" if route_name == "BuyBetter Fulfillment" else route_name,
             "hours": "Please contact support for pickup hours.",
-            "support_phone": support_phone,
         }
         payload["fulfillment"] = {
             "pickup_store": route_name,
@@ -2115,6 +2343,7 @@ def _build_ymir_fulfillment_payload(
     }
     payload["fulfillment"] = {
         "carrier": provider_name,
+        "service": "standard",
         "destination": "your saved delivery address",
         "eta": "Your delivery is now in progress.",
         "dispatched_at": _format_notification_datetime(handover.handed_over_at if handover is not None else None),
@@ -2197,12 +2426,114 @@ def _resolve_required_fulfillment_method_code(route: FulfillmentRoute | None) ->
     return "provider_delivery"
 
 
-def _require_store_pickup_ready(operation: OrderOperation, db: Session) -> None:
-    route = db.get(FulfillmentRoute, operation.route_code)
-    if _resolve_required_fulfillment_method_code(route) != "store_pickup":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="this order is not a store-pickup order")
+def _is_pickup_fulfillment_method(method_code: str | None) -> bool:
+    return method_code in {"store_pickup", "locker_pickup"}
+
+
+def _pickup_location_code(operation: OrderOperation, route: FulfillmentRoute | None) -> str:
+    return operation.pickup_location_code or (route.route_code if route is not None else operation.route_code)
+
+
+def _pickup_location_label(operation: OrderOperation, route: FulfillmentRoute | None) -> str:
+    return operation.pickup_location_label or (route.route_name if route is not None else operation.route_code)
+
+
+def _pickup_readiness_policy(operation: OrderOperation, route: FulfillmentRoute | None) -> str:
+    route_policy = getattr(route, "pickup_readiness_policy", None) if route is not None else None
+    if route_policy in PICKUP_READINESS_POLICIES:
+        return str(route_policy)
+    haystack = " ".join(
+        value or ""
+        for value in (
+            operation.pickup_location_code,
+            operation.pickup_location_label,
+            route.route_code if route is not None else None,
+            route.route_name if route is not None else None,
+        )
+    ).lower()
+    if "locker" in haystack:
+        return "deposit_required"
+    if "surulere" in haystack:
+        return "arrival_required"
+    return "immediate"
+
+
+def _pickup_availability_state(operation: OrderOperation, route: FulfillmentRoute | None, events: list[FulfillmentEvent]) -> str | None:
+    method_code = _resolve_required_fulfillment_method_code(route)
+    if not _is_pickup_fulfillment_method(method_code):
+        return None
+    if operation.current_status != "ready":
+        return "not_ready"
+    policy = _pickup_readiness_policy(operation, route)
+    if policy == "immediate":
+        return "available"
+    event_types = {event.event_type for event in events}
+    if policy == "arrival_required":
+        return "available" if "pickup_arrived_at_location" in event_types else "arrival_pending"
+    if policy == "deposit_required":
+        return "available" if "locker_deposited" in event_types else "deposit_pending"
+    return "available"
+
+
+def _pickup_pending_note(operation: OrderOperation, route: FulfillmentRoute | None) -> str:
+    policy = _pickup_readiness_policy(operation, route)
+    location_label = _pickup_location_label(operation, route)
+    if policy == "deposit_required":
+        return f"Order must be deposited at {location_label} before customer pickup notification or collection."
+    return f"Order must arrive at {location_label} before customer pickup notification or collection."
+
+
+def _record_pickup_availability_event(
+    db: Session,
+    operation: OrderOperation,
+    *,
+    event_type: str,
+    actor_ref: str,
+    note: str | None,
+) -> None:
+    create_fulfillment_event(
+        db,
+        FulfillmentEvent(
+            order_operation_id=operation.id,
+            event_type=event_type,
+            from_status=operation.current_status,
+            to_status=operation.current_status,
+            actor_type="user",
+            actor_ref=actor_ref,
+            note=note,
+        ),
+    )
+    operation.latest_operational_event_at = datetime.now(UTC)
+
+
+def _require_pickup_order(operation: OrderOperation, route: FulfillmentRoute | None) -> None:
+    if not _is_pickup_fulfillment_method(_resolve_required_fulfillment_method_code(route)):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="this order is not a pickup order")
+
+
+def _require_pickup_pending_availability(
+    operation: OrderOperation,
+    route: FulfillmentRoute | None,
+    *,
+    expected_policy: str,
+) -> None:
+    _require_pickup_order(operation, route)
     if operation.current_status != "ready":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="only ready pickup orders can use this action")
+    policy = _pickup_readiness_policy(operation, route)
+    if policy != expected_policy:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="this pickup route does not require that readiness step")
+
+
+def _require_pickup_available(operation: OrderOperation, route: FulfillmentRoute | None, db: Session) -> None:
+    _require_pickup_order(operation, route)
+    if operation.current_status != "ready":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="only ready pickup orders can use this action")
+    events = list_fulfillment_events(db, operation.id)
+    availability_state = _pickup_availability_state(operation, route, events)
+    if availability_state == "available":
+        return
+    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_pickup_pending_note(operation, route))
 
 
 def _require_resolution_approval_permission(auth: AuthContext, case: ResolutionCase) -> None:
@@ -2217,8 +2548,37 @@ def _require_resolution_approval_permission(auth: AuthContext, case: ResolutionC
 
 
 def _require_actionable(operation: OrderOperation) -> None:
+    if operation.current_status == "needs_reconciliation":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_reconciliation_blocked_reason(operation))
+    if _has_approved_zero_value_exception(operation) and operation.is_actionable:
+        return
     if not operation.is_actionable or operation.payment_state != "cleared":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="payment is still on hold")
+
+
+def _require_printable_commercial_snapshot(context: OrderOperationContext) -> None:
+    if context.operation.current_status == "needs_reconciliation":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_reconciliation_blocked_reason(context.operation))
+    if not context.lines:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="commercial snapshot required before printing")
+    if not any(line.quantity_ordered > 0 for line in context.lines):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="positive item quantity required before printing")
+    if not _has_approved_zero_value_exception(context.operation):
+        if not any(line.line_total_amount > 0 for line in context.lines):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="positive line total required before printing")
+        if context.operation.order_total_amount <= 0:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="positive order total required before printing")
+
+
+def _has_approved_zero_value_exception(operation: OrderOperation) -> bool:
+    return bool(operation.approved_zero_value_exception and operation.order_total_amount <= 0)
+
+
+def _reconciliation_blocked_reason(operation: OrderOperation) -> str:
+    reasons = [str(reason).replace("_", " ") for reason in (operation.reconciliation_block_reasons or [])]
+    if not reasons:
+        return "This order needs source reconciliation before fulfillment."
+    return "This order needs source reconciliation before fulfillment: " + ", ".join(reasons)
 
 
 def _transition_operation(

@@ -22,6 +22,7 @@ class FulfillmentRoute(Base):
     route_name: Mapped[str] = mapped_column(String(255), nullable=False)
     handover_mode: Mapped[str] = mapped_column(String(64), nullable=False)
     provider_fulfillment_method_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    pickup_readiness_policy: Mapped[str] = mapped_column(String(80), nullable=False, default="immediate")
     requires_provider_assignment: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     requires_pickup_proof: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     requires_dispatch_proof: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -370,6 +371,8 @@ class OrderOperation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     coverage_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
     delivery_area_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
     state_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    pickup_location_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    pickup_location_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     same_day_policy_version_used: Mapped[UUID | None] = mapped_column(
         ForeignKey("same_day_eligibility_policy.id"),
         nullable=True,
@@ -388,6 +391,12 @@ class OrderOperation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     currency_code: Mapped[str] = mapped_column(String(16), nullable=False)
     order_total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     checkout_delivery_charge_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    reconciliation_block_reasons: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=json_column_default_list)
+    approved_zero_value_exception: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    zero_value_exception_reason_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    zero_value_exception_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    zero_value_exception_approved_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    zero_value_exception_approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     placed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     payment_cleared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     latest_operational_event_at: Mapped[datetime] = mapped_column(

@@ -41,6 +41,10 @@ The child tickets are the implementation units.
   - status: done; detail drawer shows real order, payment, item, and timeline data
 - `CT-003.4` Real API wiring for `Orders` / `Deliveries` / detail
   - status: done; login/auth, queues, detail, batch print, QC, dispatch, and resolution actions are API-backed
+- `CT-003.5` Cart Titan role-shaped order and logistics queues
+- `CT-003.6` Cart Titan overdue SLA overlay for ops queues
+- `CT-003.7` Cart Titan workspace-scoped overdue counters
+- `CT-003.8` Cart Titan single active overdue and detail history
 
 ### `CT-004` Cart Titan QC Workflow
 
@@ -65,6 +69,10 @@ The child tickets are the implementation units.
   - status: capture done; Odoo reflection call remains a deployment integration follow-up
 - `CT-005.5` Real logistics dispatch and provider update UX
   - status: deployed on staging on `Monday, July 20, 2026`; drawer flow now uses approved provider options, handover, delivered/issue updates, and final-cost capture
+- `CT-005.6` Cart Titan provider capability split and eligibility enforcement
+- `CT-005.7` Cart Titan post-ready fulfillment branching
+- `CT-005.8` Cart Titan post-ready permission and notification gating
+- `CT-005.9` Cart Titan delivery start and pickup collection actions
 
 ### `CT-006` Cart Titan Woo Checkout And Fulfillment Adapter
 
@@ -72,6 +80,7 @@ The child tickets are the implementation units.
 - `CT-006.2` Woo plugin scaffold and settings
 - `CT-006.3` Woo checkout UI and session state
 - `CT-006.3.1` Quote expiry, session persistence, and pre-place-order revalidation
+- `CT-006.3.4` Cart Titan fulfillment SLA vocabulary and overdue thresholds
 - `CT-006.4` Woo order meta persistence
 - `CT-006.4.1` Immutable normalized quote facts on Woo order meta
 - `CT-006.5` Woo post-order ingest
@@ -119,6 +128,19 @@ The child tickets are the implementation units.
 - `CT-009.2.1` Build merged delivery rules read model
 - `CT-009.2.2` Build merged delivery rules write facade
 - `CT-009.2.3` Expose delivery rules admin API
+
+### `CT-014` Cart Titan pickup readiness and location transfer
+
+- `CT-014.1` Lock pickup readiness policy vocabulary and route config
+  - status: planned; defines `immediate`, `arrival_required`, and `deposit_required`
+- `CT-014.2` Persist selected pickup location as operational truth
+  - status: planned; keeps the customer-selected pickup point stable from quote/order meta through ingest and detail
+- `CT-014.3` Add pickup availability gate and location-arrival events
+  - status: planned; keeps `ready` as QC-complete while adding pickup availability by policy
+- `CT-014.4` Gate pickup notifications and collection by availability
+  - status: planned; prevents Surulere pickup emails or collection before physical arrival
+- `CT-014.5` Update pickup operations UI for transfer-required locations
+  - status: planned; shows the correct next action for Lekki, Surulere, and locker pickup
 - `CT-009.3.1` Add delivery rules page and table scaffold
 - `CT-009.3.2` Add inline editing for merged delivery rule rows
 - `CT-009.4.1` Add fallback rule controls
@@ -138,6 +160,48 @@ The child tickets are the implementation units.
   - status: done in UI on `2026-07-15`; low-risk page-scoped finance selection and CSV export added
 - `CT-010.4.2` Finance drawer sensitive actions
   - status: done in first slice on `2026-07-15`; finance note capture and drawer-level payment review added, while refund approval/effect reuse the existing drawer-only seams
+- `CT-010.5` Cart Titan dispatch cost hints and manual choice guardrails
+
+### `CT-011` Cart Titan serviceable location coverage and checkout vocabulary
+
+- `CT-011.1` Add storefront areas endpoint and Woo city override
+- `CT-011.2` Add reference geography ingest and LGA coverage mapping
+- `CT-011.3` Add coverage settings page and frontend visibility
+- `CT-011.4` Add zone fallback resolution
+- `CT-011.5` Fix channel-scoped storefront cache and add coverage observability
+
+### `CT-012` Cart Titan workspace boundary hardening
+
+- status: ready
+
+Child tickets:
+
+- `CT-012.1` Lock final workspace visibility rule
+- `CT-012.2` Harden workspace page gates and bucket visibility
+- `CT-012.3` Add route-specific delivery-ready and dispatch messaging
+- `CT-012.4` Harden export access boundary
+
+### `CT-013` Cart Titan free delivery threshold enforcement
+
+- status: implemented locally on `2026-08-07`; pending deployment and live cache invalidation
+- [CT-013 Cart Titan free delivery threshold enforcement](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-013-cart-titan-free-delivery-threshold-enforcement.md:1)
+- [CT-013.1 Apply free delivery in storefront quote output](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-013.1-apply-free-delivery-in-storefront-quote-output.md:1)
+- [CT-013.2 Harden Woo checkout revalidation and order meta](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-013.2-harden-woo-checkout-revalidation-and-order-meta.md:1)
+- [CT-013.3 Add ingest audit for zero delivery charge anomalies](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-013.3-add-ingest-audit-for-zero-delivery-charge-anomalies.md:1)
+
+### `CT-017` Cart Titan handover readiness and CS operating surface
+
+- status: planned on `2026-08-22`; first implementation slice should start with commercial reconciliation holds
+- [CT-017 Cart Titan handover readiness and CS operating surface](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-017-cart-titan-handover-readiness-and-cs-operating-surface.md:1)
+- [CT-017.1 Add commercial reconciliation hold for bad source-order shells](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-017.1-add-commercial-reconciliation-hold-for-bad-source-order-shells.md:1)
+  - status: implemented locally on `2026-08-22`; bad shells now persist as `needs_reconciliation` with durable block reasons
+- [CT-017.2 Add automatic source reconciliation from Woo through Ymir](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-017.2-add-automatic-source-reconciliation-from-woo-through-ymir.md:1)
+- [CT-017.3 Add CS manual Reconcile from Woo action](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-017.3-add-cs-manual-reconcile-from-woo-action.md:1)
+- [CT-017.4 Add Ops and Finance zero-value exception approval](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-017.4-add-ops-and-finance-zero-value-exception-approval.md:1)
+- [CT-017.5 Add Woo to Cart Titan parity monitor](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-017.5-add-woo-to-cart-titan-parity-monitor.md:1)
+  - status: implemented locally on `2026-08-22`; live diagnostics endpoint compares recent paid Woo orders against Cart Titan operations and auto-replays missing Cart Titan relay jobs by default
+- [CT-017.6 Repair customer comms retry and replay bridge](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-017.6-repair-customer-comms-retry-and-replay-bridge.md:1)
+- [CT-017.7 Add customer-service order summary surface](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-017.7-add-customer-service-order-summary-surface.md:1)
 
 Important Phase 1 resolution posture:
 
@@ -211,6 +275,11 @@ Recommended execution order:
 58. `CT-010.2`
 59. `CT-010.3`
 60. `CT-010.4`
+61. `CT-012`
+62. `CT-012.1`
+63. `CT-012.2`
+64. `CT-012.3`
+65. `CT-012.4`
 
 ## When You First Get A Localhost URL
 

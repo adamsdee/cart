@@ -4,8 +4,10 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_db, require_permission
+from app.schemas.operations import WooCartTitanParityResponse
 from app.services.quote_audit_workspace import get_quote_audit_detail, list_quote_audits
 from app.services.token_auth import AuthContext
+from app.services.woo_cart_titan_parity import build_woo_cart_titan_parity_report
 
 router = APIRouter(prefix="/diagnostics", tags=["diagnostics"])
 
@@ -37,3 +39,19 @@ def diagnostics_get_quote_audit(
     _: AuthContext = Depends(require_permission("view_cart_titan_diagnostics")),
 ) -> dict:
     return get_quote_audit_detail(db, audit_id)
+
+
+@router.get("/woo-cart-titan-parity", response_model=WooCartTitanParityResponse)
+def diagnostics_get_woo_cart_titan_parity(
+    lookback_hours: int = Query(default=24, ge=1, le=168),
+    limit: int = Query(default=200, ge=1, le=1000),
+    auto_replay_missing: bool = Query(default=True),
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("view_cart_titan_diagnostics")),
+) -> WooCartTitanParityResponse:
+    return build_woo_cart_titan_parity_report(
+        db,
+        lookback_hours=lookback_hours,
+        limit=limit,
+        auto_replay_missing=auto_replay_missing,
+    )

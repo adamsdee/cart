@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 ORDER_QUEUE_BUCKETS: tuple[str, ...] = (
+    "needs_reconciliation",
     "needs_printing",
     "ready_to_pack",
     "picked",
