@@ -436,6 +436,12 @@ const filterOrderRailQueue = (queue) => {
     buckets: (queue.buckets || []).filter((bucket) => !isFinanceQueueKey(bucket.key)),
   };
 };
+const activeOrderReturnLabel = () => {
+  if (state.page === "reports") return "Finance review";
+  if (state.page === "deliveries") return "Logistics";
+  const bucket = filterOrderRailQueue(state.orderQueue)?.buckets?.find((item) => item.key === state.orderBucket);
+  return bucket?.label || "Orders";
+};
 
 const getPrintBlockReason = (order) => {
   if (!order) return "";
@@ -1972,7 +1978,7 @@ const renderQuickPickDrawer = () => `
       <div>
         <p class="eyebrow">Orders</p>
         <h2>Quick pick scan</h2>
-        <p class="muted">Scan once to move a ready-to-pack order into picked without opening the full order drawer.</p>
+        <p class="muted">Scan once to move a ready-to-pack order into picked without opening the full order detail page.</p>
       </div>
       <button class="icon-btn" data-close-quick-pick>×</button>
     </div>
@@ -2109,7 +2115,7 @@ const renderFinanceReview = () => {
       title: "Finance-sensitive review across all orders.",
       titleClass: "dub-display-wide",
       copy:
-        "Use one restricted workspace to scan finance-relevant orders, then open the shared order drawer for payment evidence, settlement posture, refund context, and notes.",
+        "Use one restricted workspace to scan finance-relevant orders, then open the shared order detail page for payment evidence, settlement posture, refund context, and notes.",
       actions: selectedCount ? `<button class="dub-button dub-button-outline" data-finance-export-selected>Export selected (${selectedCount})</button>` : "",
     })}
     ${renderSearch("Search order, customer, or payment reference")}
@@ -3919,7 +3925,7 @@ const financeRefundReadinessCopy = (detail) => {
   if (!verifiedTargetReady) {
     return "Refund execution stays blocked until a verified payment target with provider reference is captured.";
   }
-  return "Refund target is verified. Finance can record the refund effect from this drawer.";
+  return "Refund target is verified. Finance can record the refund effect from this order detail page.";
 };
 
 const needsManualFinancePaymentReview = (detail) => {
@@ -4440,7 +4446,7 @@ const renderCustomerCommsPage = () => {
   if (!state.customerCommsPageOrderId) {
     return renderStaticPage(
       "Customer messages",
-      "Open an order drawer first, then jump into the full message history for that order.",
+      "Open an order detail page first, then jump into the full message history for that order.",
     );
   }
   if (!detail || !comms) {
@@ -4544,7 +4550,7 @@ const renderCustomerCommsPage = () => {
       actions: `
         <button class="dub-button dub-button-outline" data-page="orders">Back to orders</button>
         <button class="dub-button dub-button-outline" data-replay-customer-comms>Replay missing email</button>
-        <button class="dub-button dub-button-primary" data-open-order="${detail.id}">Open order drawer</button>
+        <button class="dub-button dub-button-primary" data-open-order="${detail.id}">Open order detail</button>
       `,
     })}
     <section class="dub-main-grid customer-comms-page-grid">
@@ -4606,6 +4612,235 @@ const renderCustomerCommsPage = () => {
         </div>
       </div>
       <div class="customer-comm-list customer-comm-list-page">${itemsHtml}</div>
+    </section>
+  `;
+};
+
+const renderOrderDetailPage = () => {
+  const detail = state.activeDetail;
+  if (!detail) return "";
+  const caseId = detail.resolutions?.[0]?.id;
+  const canFinance = can("payment_verification.review") || can("refund.approve");
+  const latestPayment = detail.payment_snapshots?.[0] || null;
+  const showManualReview = canFinanceLane() && needsManualFinancePaymentReview(detail);
+  const printCount = detail.print_batch_ids?.length || 0;
+  const printReadiness = getPrintReadiness(detail);
+  const printDisabled = printReadiness.state === "blocked";
+  const printButtonAttrs = printDisabled ? `disabled aria-disabled="true" title="${escapeHtml(printReadiness.reason)}"` : "";
+  const workflowActions = [
+    detail.current_status === "ready_to_pack" && can("order.pack.mark") ? `<button class="dub-button dub-button-primary order-detail-menu-action" data-action="mark-picked">Mark picked</button>` : "",
+    detail.current_status === "picked" && can("qc.perform") ? `<button class="dub-button dub-button-primary order-detail-menu-action" data-action="mark-ready">Mark ready</button>` : "",
+    detail.current_status === "picked" && can("qc.perform") ? `<button class="dub-button dub-button-outline order-detail-menu-action" data-action="rework">Return for rework</button>` : "",
+  ].filter(Boolean);
+  const secondaryActions = [
+    can("resolution.case.create")
+      ? `<button class="dub-button dub-button-outline order-detail-menu-action" data-action="cancel-case">Open cancellation case</button>`
+      : "",
+    canFinanceLane() && detail.current_status !== "finance_review"
+      ? `<button class="dub-button dub-button-outline order-detail-menu-action" data-action="send-finance-review">Send to finance review</button>`
+      : "",
+    caseId && canFinance
+      ? `<button class="dub-button dub-button-outline order-detail-menu-action" data-action="approve-case" data-case-id="${caseId}">Approve case</button><button class="dub-button dub-button-outline order-detail-menu-action" data-action="refund-effect" data-case-id="${caseId}">Record refund</button>`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("");
+  const orderActionMenu = [
+    workflowActions.length
+      ? `
+        <div class="order-detail-menu-group">
+          <p class="order-detail-menu-label">Workflow actions</p>
+          <div class="order-detail-menu-stack">
+            ${workflowActions.join("")}
+          </div>
+        </div>
+      `
+      : "",
+    secondaryActions
+      ? `
+        <div class="order-detail-menu-group">
+          <p class="order-detail-menu-label">Cases and exceptions</p>
+          <div class="order-detail-menu-stack">
+            ${secondaryActions}
+          </div>
+        </div>
+      `
+      : "",
+    can("print_batch.create") && printCount
+      ? `
+        <details class="order-detail-menu-disclosure" data-slip-tools>
+          <summary>Packing slip tools</summary>
+          <div class="order-detail-menu-copy">View the latest printed slip from here.</div>
+          <div class="order-detail-menu-stack">
+            <button class="dub-button dub-button-outline order-detail-menu-action" data-action="view-slip">View slip</button>
+          </div>
+        </details>
+      `
+      : "",
+    canFinanceLane()
+      ? `
+        <details class="order-detail-menu-disclosure" data-finance-note-panel>
+          <summary>Finance note</summary>
+          <form class="detail-note-form order-detail-note-form order-detail-menu-form" data-finance-note-form>
+            <label>Finance note<textarea name="note" rows="4" maxlength="500" placeholder="Add a note explaining this finance step..." data-finance-note-input></textarea></label>
+            <div class="detail-note-meta"><span class="detail-note-counter" data-finance-note-counter>0 / 500</span></div>
+            <div class="detail-form-actions">
+              <button class="dub-button dub-button-outline" type="submit">Save finance note</button>
+            </div>
+          </form>
+        </details>
+      `
+      : "",
+    showManualReview
+      ? `
+        <details class="order-detail-menu-disclosure" data-finance-tools>
+          <summary>Manual payment review exception</summary>
+          <div class="order-detail-menu-copy">Use this only when Ymir or the payment relay has not yet populated the right payment or settlement truth.</div>
+          <form class="detail-form-grid order-detail-menu-form" data-finance-payment-form>
+            <div class="detail-system-copy detail-form-span">
+              <strong>Provider source</strong>
+              <span>Manual review is inferred by Cart Titan for this tool. Provider code is not operator-editable here.</span>
+            </div>
+            <label>Payment method
+              <select name="payment_method_code">
+                ${renderOptions(financePaymentMethodOptions, latestPayment?.payment_method_code || "card")}
+              </select>
+            </label>
+            <label>Provider reference<input name="provider_transaction_ref" value="${latestPayment?.provider_transaction_ref || ""}" /></label>
+            <label class="detail-form-span">Captured amount
+              <div class="money-input-row">
+                <select name="currency_code">
+                  ${renderOptions(financeCurrencyOptions.map((value) => ({ value, label: value })), detail.currency_code || latestPayment?.currency_code || "NGN")}
+                </select>
+                <input name="amount_captured" type="number" inputmode="decimal" min="0" step="0.01" value="${latestPayment?.amount_captured || ""}" placeholder="0.00" />
+              </div>
+            </label>
+            <label>Verification
+              <select name="verification_status">
+                <option value="verified" ${selectedAttr(latestPayment?.verification_status || "verified", "verified")}>Verified</option>
+                <option value="mismatch" ${selectedAttr(latestPayment?.verification_status, "mismatch")}>Mismatch</option>
+                <option value="missing_reference" ${selectedAttr(latestPayment?.verification_status, "missing_reference")}>Missing reference</option>
+              </select>
+            </label>
+            <label>Payment state
+              <select name="payment_status">
+                ${renderOptions(financePaymentStatusOptions, latestPayment?.payment_status || "success")}
+              </select>
+            </label>
+            <label>Settlement state
+              <select name="settlement_status">
+                ${renderOptions(financeSettlementStatusOptions, latestPayment?.settlement_status || "")}
+              </select>
+            </label>
+            <div class="detail-form-actions">
+              <button class="dub-button dub-button-primary" type="submit">Record payment review</button>
+            </div>
+          </form>
+        </details>
+      `
+      : "",
+  ]
+    .filter(Boolean)
+    .join("");
+  const createdAt = getOrderCreatedAt(detail, state.activeTimeline);
+  const lineSubtotal = (detail.lines || []).reduce((sum, line) => sum + Number(line.line_total_amount || 0), 0);
+  const fulfillmentGroup = fulfillmentMethodGroup(detail.fulfillment_method_code);
+  const placedAt = detail.placed_at || createdAt;
+  const destination = fulfillmentDestinationLabel(detail);
+
+  return `
+    <section class="ct-order-detail-page">
+      <div class="ct-order-detail-topbar">
+        <button class="ct-back-link" data-close-detail>
+          <span aria-hidden="true">‹</span>
+          Back to ${escapeHtml(activeOrderReturnLabel())}
+        </button>
+        <div class="ct-detail-crumb">Orders / <b>${escapeHtml(detail.external_order_ref)}</b></div>
+      </div>
+      <div class="ct-id-band">
+        <div class="ct-id-top">
+          <div class="ct-chip-strip">
+            <span class="ct-chip ct-chip-muted">${detail.external_order_ref}</span>
+            <span class="ct-chip ct-chip-status">${titleCase(detail.current_status)}</span>
+            <span class="ct-chip ct-chip-${fulfillmentGroup}">${escapeHtml(fulfillmentLabel(detail))}</span>
+          </div>
+          <div class="ct-id-actions">
+            ${
+              can("print_batch.create")
+                ? `<button class="dub-button dub-button-outline compact-btn ct-id-print-btn ${printDisabled ? "ct-id-print-btn-blocked" : ""}" data-action="print-one" ${printButtonAttrs}>${printDisabled ? "Printing blocked" : printCount ? "Reprint slip" : "Print slip"}</button>`
+                : ""
+            }
+            ${
+              orderActionMenu
+                ? `
+                  <details class="order-detail-menu" data-order-action-menu>
+                    <summary class="icon-btn" aria-label="More actions">⋯</summary>
+                    <div class="order-detail-menu-panel">
+                      ${orderActionMenu}
+                    </div>
+                  </details>
+                `
+                : ""
+            }
+            <button class="icon-btn" data-close-detail>×</button>
+          </div>
+        </div>
+        <div class="ct-id-customer">${escapeHtml(detail.customer_name_snapshot)}</div>
+        <div class="ct-id-meta">
+          <span><b>Total</b> ${money(detail.order_total_amount)}</span>
+          <span><b>Placed</b> ${formatDateTime(placedAt)}</span>
+          <span><b>Channel</b> ${escapeHtml(titleCase(detail.channel_code))}</span>
+          ${
+            destination
+              ? `<span><b>${fulfillmentGroup === "delivery" ? "Destination" : "Pickup point"}</b> ${escapeHtml(destination)}</span>`
+              : ""
+          }
+          ${
+            detail.odoo_sale_order_ref
+              ? `<span><b>Odoo sale</b> ${escapeHtml(detail.odoo_sale_order_ref)}</span>`
+              : ""
+          }
+          <span><b>Cart Titan ID</b> <span class="ct-mono">${detail.id}</span></span>
+          <button class="icon-btn order-detail-copy-btn" data-copy-order-id aria-label="Copy Cart Titan ID">⧉</button>
+        </div>
+      </div>
+      <nav class="ct-order-detail-tabs" aria-label="Order detail sections">
+        <a href="#sec-workflow">Workflow</a>
+        <a href="#sec-items">Items</a>
+        <a href="#sec-payment">Payment</a>
+        <a href="#sec-comms">Customer comms</a>
+        <a href="#sec-finance">Finance review</a>
+        <a href="#sec-resolution">Resolution cases</a>
+        <a href="#sec-feedback">Feedback</a>
+        <a href="#sec-slip">Packing slip</a>
+        <a href="#sec-audit">Audit history</a>
+      </nav>
+      <div class="ct-order-detail-page-body">
+        <main class="ct-order-detail-main">
+          <div id="sec-workflow">${renderWorkflowDrawerCard(detail)}</div>
+          <div id="sec-items">${renderItemsDrawerCard(detail, lineSubtotal)}</div>
+          <div id="sec-payment">${renderPaymentEvidenceCard(detail, latestPayment)}</div>
+          ${renderDeliveryWorkspace(detail)}
+          <div id="sec-comms">${renderCustomerCommsSection()}</div>
+          <div id="sec-feedback">${renderOrderFeedbackSection(detail)}</div>
+          <div id="sec-finance">${renderFinanceDrawerWorkspace(detail, caseId)}</div>
+        </main>
+        <aside class="ct-order-detail-side">
+          <div id="sec-slip">${renderSlipWorkspace(detail)}</div>
+          ${renderFulfillmentDrawerCard(detail)}
+          <div id="sec-audit">
+            <section class="order-detail-card">
+              <div class="order-detail-card-head">
+                <div class="order-detail-title-row">
+                  <span class="order-detail-icon order-detail-icon-blue">◌</span>
+                  <h3>Audit history</h3>
+                </div>
+              </div>
+              ${renderAuditTimeline(state.activeTimeline)}
+            </section>
+          </div>
+        </aside>
+      </div>
     </section>
   `;
 };
@@ -4836,6 +5071,7 @@ const renderPage = () => {
   if (!canAccessPage(state.page)) {
     return renderStaticPage("Restricted workspace", "This workspace is not available for your current role and permissions.", { restricted: true });
   }
+  if (state.activeDetail) return renderOrderDetailPage();
   if (state.page === "overview") return renderOverview();
   if (state.page === "orders") return renderOrders();
   if (state.page === "deliveries") return renderDeliveries();
@@ -5645,7 +5881,7 @@ const submitStatusOverride = async (form) => {
   const note = String(formData.get("note") || "").trim();
   await postAction(`/orders/${state.activeDetail.id}/override-status`, {
     target_status: targetStatus,
-    note: note || "Backward override applied from order drawer",
+    note: note || "Backward override applied from order detail page",
   });
 };
 
@@ -5756,7 +5992,7 @@ const renderAuthenticatedContent = () => {
     ${renderToast()}
     <div class="page-stage">${renderPage()}</div>
   `;
-  drawerSlot.innerHTML = state.activeDetail ? renderDetailDrawer() : state.page === "settings" && state.activeProviderCode ? renderProviderDetail() : "";
+  drawerSlot.innerHTML = !state.activeDetail && state.page === "settings" && state.activeProviderCode ? renderProviderDetail() : "";
   if (!state.activeDetail && state.page === "orders" && state.quickPickOpen && can("order.pack.mark")) {
     drawerSlot.innerHTML = renderQuickPickDrawer();
   }
