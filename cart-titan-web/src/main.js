@@ -66,6 +66,7 @@ const state = {
   customerCommsPageOrderId: null,
   customerCommsPageDetail: null,
   customerCommsPageData: null,
+  customerCommsReplayResult: null,
   deliveryAssignmentOptions: null,
   overview: null,
   orderQueue: null,
@@ -985,6 +986,9 @@ const loadDetail = async (orderId) => {
 
 const openCustomerCommsPage = async (orderId) => {
   if (!orderId) return;
+  if (state.customerCommsPageOrderId !== orderId) {
+    state.customerCommsReplayResult = null;
+  }
   state.customerCommsPageOrderId = orderId;
   state.customerCommsPageDetail = state.activeDetail && state.activeDetail.id === orderId ? state.activeDetail : null;
   state.customerCommsPageData = state.activeOrderId === orderId ? state.activeCustomerComms : null;
@@ -1385,6 +1389,24 @@ const retryCustomerComm = async (notificationId) => {
     if (state.customerCommsPageOrderId === orderId) {
       state.customerCommsPageData = await loadOrderCustomerComms(orderId);
     }
+  });
+};
+
+const replayCustomerComms = async () => {
+  const orderId = state.activeDetail?.id || state.customerCommsPageOrderId;
+  if (!orderId) return;
+  await safeRun(async () => {
+    const result = await api(`/orders/${orderId}/customer-comms/replay`, {
+      method: "POST",
+    });
+    state.customerCommsReplayResult = result;
+    if (state.activeDetail?.id === orderId) {
+      state.activeCustomerComms = await loadOrderCustomerComms(orderId);
+    }
+    if (state.customerCommsPageOrderId === orderId) {
+      state.customerCommsPageData = await loadOrderCustomerComms(orderId);
+    }
+    showToast(`Replay ${titleCase(result.status || "queued")}`, "success");
   });
 };
 
@@ -4442,6 +4464,7 @@ const renderCustomerCommsPage = () => {
 
   const latestItem = comms.items?.[0] || null;
   const summary = comms.summary || emptyCustomerCommsState().summary;
+  const replayResult = state.customerCommsReplayResult;
   const summaryCards = [
     ["Delivered", summary.sent],
     ["Needs retry", summary.retryable || summary.failed || 0],
@@ -4520,6 +4543,7 @@ const renderCustomerCommsPage = () => {
       copy: "A dedicated page for customer-facing notifications, retries, and message delivery context on this order.",
       actions: `
         <button class="dub-button dub-button-outline" data-page="orders">Back to orders</button>
+        <button class="dub-button dub-button-outline" data-replay-customer-comms>Replay missing email</button>
         <button class="dub-button dub-button-primary" data-open-order="${detail.id}">Open order drawer</button>
       `,
     })}
@@ -4558,6 +4582,16 @@ const renderCustomerCommsPage = () => {
               <div class="order-detail-inline-panel order-detail-inline-panel-stack">
                 <strong>Unavailable right now</strong>
                 <span>${escapeHtml(comms.unavailable_reason || "Customer communications are temporarily unavailable.")}</span>
+              </div>
+            `
+            : ""
+        }
+        ${
+          replayResult
+            ? `
+              <div class="order-detail-inline-panel order-detail-inline-panel-stack">
+                <strong>Replay ${escapeHtml(titleCase(replayResult.status || "queued"))}</strong>
+                <span>${escapeHtml(replayResult.reason || replayResult.event_type || "Ymir replay has been requested for this order.")}</span>
               </div>
             `
             : ""
@@ -5412,6 +5446,11 @@ const bindEvents = () => {
 
     if (target.matches("[data-retry-customer-comm]")) {
       await retryCustomerComm(target.dataset.retryCustomerComm);
+      return;
+    }
+
+    if (target.matches("[data-replay-customer-comms]")) {
+      await replayCustomerComms();
       return;
     }
 

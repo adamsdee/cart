@@ -60,12 +60,18 @@ def _login(client: TestClient, email: str, password: str = "secret") -> None:
     client.headers.update({"X-CSRF-Token": csrf_token})
 
 
-def _mock_ymir_customer_comms(monkeypatch, session: Session) -> None:
+def _mock_ymir_customer_comms(monkeypatch, session: Session, captured_posts: list[dict] | None = None) -> None:
     class _Response:
+        def __init__(self, payload: dict | None = None, status_code: int = 200) -> None:
+            self._payload = payload
+            self.status_code = status_code
+
         def raise_for_status(self) -> None:
             return None
 
         def json(self) -> dict:
+            if self._payload is not None:
+                return self._payload
             events = (
                 session.query(FulfillmentEvent)
                 .filter(FulfillmentEvent.event_type.in_(["pickup_ready_email_requested", "delivery_dispatch_notification_requested"]))
@@ -74,14 +80,16 @@ def _mock_ymir_customer_comms(monkeypatch, session: Session) -> None:
             )
             items = []
             for event in events:
+                ymir_notification_id = "22222222-2222-2222-2222-222222222222"
                 subject = "Your order is ready for pickup"
                 event_label = "Pickup ready email"
                 if event.event_type == "delivery_dispatch_notification_requested":
+                    ymir_notification_id = "33333333-3333-3333-3333-333333333333"
                     subject = "Your order is on the way"
                     event_label = "Dispatch update email"
                 items.append(
                     {
-                        "notification_id": str(event.id),
+                        "notification_id": ymir_notification_id,
                         "event_type": event.event_type,
                         "event_label": event_label,
                         "status": "sent",
@@ -125,6 +133,32 @@ def _mock_ymir_customer_comms(monkeypatch, session: Session) -> None:
         lambda: RuntimeSettings(ymir_admin_base_url="https://ymir.test", ymir_api_token="secret"),
     )
     monkeypatch.setattr("app.services.order_customer_comms.httpx.get", lambda *args, **kwargs: _Response())
+
+    def fake_post(url, *, headers, timeout, json=None):
+        if captured_posts is not None:
+            captured_posts.append({"url": url, "headers": headers, "timeout": timeout, "json": json})
+        if str(url).endswith("/customer-comms/replay"):
+            return _Response(
+                {
+                    "status": "queued",
+                    "source_ref": "woo_order:WOO-PICKUP-2",
+                    "woo_order_id": "WOO-PICKUP-2",
+                    "woo_status": "processing",
+                    "event_type": "pickup_ready",
+                    "occurrence_key": "pickup_ready:woo_order:WOO-PICKUP-2",
+                    "reason": None,
+                    "notification": None,
+                }
+            )
+        return _Response(
+            {
+                "status": "queued",
+                "queued_at": datetime.now(UTC).isoformat(),
+                "notification": {"notification_id": str(UUID("11111111-1111-1111-1111-111111111111"))},
+            }
+        )
+
+    monkeypatch.setattr("app.services.order_customer_comms.httpx.post", fake_post)
 
 
 def _seed_foundation(session: Session) -> OrderOperation:
@@ -2117,8 +2151,9 @@ def test_order_detail_exposes_delivery_address_label() -> None:
 
 
 def test_store_pickup_customer_comms_can_be_retried_by_dispatch_role(monkeypatch) -> None:
+    captured_posts: list[dict] = []
     with _build_session() as session:
-        _mock_ymir_customer_comms(monkeypatch, session)
+        _mock_ymir_customer_comms(monkeypatch, session, captured_posts)
         bootstrap_auth(
             session,
             settings=RuntimeSettings(
@@ -2175,14 +2210,73 @@ def test_store_pickup_customer_comms_can_be_retried_by_dispatch_role(monkeypatch
 
         retry = dispatch.post(f"/orders/{operation.id}/customer-comms/{notification_id}/retry")
         assert retry.status_code == 200
+        assert retry.json()["status"] == "queued"
+        assert captured_posts[-1]["url"] == f"https://ymir.test/internal/notifications/{notification_id}/retry"
+        assert captured_posts[-1]["headers"] == {"Authorization": "Bearer secret"}
 
         blocked_retry = processor.post(f"/orders/{operation.id}/customer-comms/{notification_id}/retry")
         assert blocked_retry.status_code == 403
 
         refreshed = dispatch.get(f"/orders/{operation.id}/customer-comms")
         assert refreshed.status_code == 200
-        assert refreshed.json()["summary"]["total_notifications"] == 2
+        assert refreshed.json()["summary"]["total_notifications"] == 1
         assert refreshed.json()["items"][0]["subject"] == "Your order is ready for pickup"
+
+
+def test_customer_comms_replay_route_calls_ymir_replay(monkeypatch) -> None:
+    captured_posts: list[dict] = []
+    with _build_session() as session:
+        _mock_ymir_customer_comms(monkeypatch, session, captured_posts)
+        bootstrap_auth(
+            session,
+            settings=RuntimeSettings(
+                bootstrap_users_json="""
+                [
+                  {"email":"dispatch@buybetter.ng","name":"Dispatch","password":"secret","role_codes":["logistics_coordinator"]},
+                  {"email":"processor@buybetter.ng","name":"Processor","password":"secret","role_codes":["order_processor"]}
+                ]
+                """
+            ),
+        )
+        route = FulfillmentRoute(
+            route_code="pickup_lekki_store",
+            route_name="Lekki Store Pickup",
+            handover_mode="pickup",
+            provider_fulfillment_method_code="store_pickup",
+            requires_provider_assignment=False,
+        )
+        operation = OrderOperation(
+            external_order_ref="WOO-PICKUP-2",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="pickup_lekki_store",
+            service_level_code="pickup",
+            current_status="ready",
+            payment_state="cleared",
+            is_actionable=True,
+            customer_ref="pickup@example.com",
+            customer_name_snapshot="Pickup Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("15000.00"),
+            placed_at=datetime.now(UTC) - timedelta(hours=2),
+            latest_operational_event_at=datetime.now(UTC) - timedelta(hours=1),
+        )
+        session.add_all([route, operation])
+        session.commit()
+
+        dispatch = _client_with_seed(session)
+        processor = _client_with_seed(session)
+        _login(dispatch, "dispatch@buybetter.ng")
+        _login(processor, "processor@buybetter.ng")
+
+        replay = dispatch.post(f"/orders/{operation.id}/customer-comms/replay")
+        assert replay.status_code == 200
+        assert replay.json()["status"] == "queued"
+        assert captured_posts[-1]["url"] == "https://ymir.test/internal/orders/woo_order:WOO-PICKUP-2/customer-comms/replay"
+        assert captured_posts[-1]["headers"] == {"Authorization": "Bearer secret"}
+
+        blocked = processor.post(f"/orders/{operation.id}/customer-comms/replay")
+        assert blocked.status_code == 403
 
 
 def test_exports_manifest_uses_explicit_queue_read_boundary() -> None:

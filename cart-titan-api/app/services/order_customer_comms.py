@@ -103,6 +103,40 @@ def retry_order_customer_comm_notification(notification_id: UUID) -> CustomerCom
     )
 
 
+def replay_order_customer_comms(*, operation: OrderOperation, auth: AuthContext) -> dict[str, object]:
+    if not can_retry_customer_comms(auth):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+
+    source_ref = derive_ymir_order_source_ref(operation)
+    if source_ref is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="ymir_source_ref_unavailable")
+
+    settings = get_settings()
+    if not settings.ymir_admin_base_url or not settings.ymir_api_token:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="ymir_customer_comms_bridge_unconfigured")
+
+    url = f"{settings.ymir_admin_base_url.rstrip('/')}/internal/orders/{source_ref}/customer-comms/replay"
+    headers = {"Authorization": f"Bearer {settings.ymir_api_token}"}
+    try:
+        response = httpx.post(url, headers=headers, timeout=settings.ymir_request_timeout_seconds)
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="ymir_customer_comms_unavailable") from exc
+
+    if response.status_code >= 400:
+        detail = None
+        try:
+            detail = response.json().get("detail")
+        except ValueError:
+            detail = None
+        raise HTTPException(status_code=response.status_code, detail=detail or "ymir_customer_comms_replay_failed")
+
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="ymir_customer_comms_replay_invalid_response") from exc
+    return payload
+
+
 def derive_ymir_order_source_ref(operation: OrderOperation) -> str | None:
     external_ref = str(operation.external_order_ref or "").strip()
     if not external_ref:

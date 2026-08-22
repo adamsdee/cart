@@ -13,6 +13,7 @@ from app.repositories.operations import get_order_operation
 from app.schemas.operations import (
     OrderDetailResponse,
     OrderCustomerCommsResponse,
+    CustomerCommRetryResponse,
     OrderQueueResponse,
     OrderSourceReconciliationRetryResponse,
     PackingSlipPdfRequest,
@@ -27,7 +28,12 @@ from app.schemas.operations import (
     ZeroValueExceptionApprovalRequest,
     ZeroValueExceptionApprovalResponse,
 )
-from app.services.order_customer_comms import fetch_order_customer_comms
+from app.services.order_customer_comms import (
+    can_retry_customer_comms,
+    fetch_order_customer_comms,
+    replay_order_customer_comms,
+    retry_order_customer_comm_notification,
+)
 from app.services.operations import (
     add_finance_note,
     approve_zero_value_exception,
@@ -41,7 +47,6 @@ from app.services.operations import (
     override_order_status,
     record_payment_snapshot,
     retry_order_source_reconciliation,
-    retry_customer_comm,
     return_for_rework,
     send_to_finance_review,
 )
@@ -170,15 +175,31 @@ def order_customer_comms(
     return fetch_order_customer_comms(operation=operation, auth=auth)
 
 
-@router.post("/{order_operation_id}/customer-comms/{notification_id}/retry", response_model=WorkflowMutationResponse)
+@router.post("/{order_operation_id}/customer-comms/{notification_id}/retry", response_model=CustomerCommRetryResponse)
 def order_retry_customer_comm(
     order_operation_id: UUID,
     notification_id: UUID,
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(get_auth_context),
-) -> WorkflowMutationResponse:
-    retry_customer_comm(db, auth=auth, order_operation_id=order_operation_id, notification_id=notification_id)
-    return WorkflowMutationResponse(status="customer_comm_retried", order_operation_id=order_operation_id)
+) -> CustomerCommRetryResponse:
+    operation = get_order_operation(db, order_operation_id)
+    if operation is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="order operation not found")
+    if not can_retry_customer_comms(auth):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+    return retry_order_customer_comm_notification(notification_id)
+
+
+@router.post("/{order_operation_id}/customer-comms/replay")
+def order_replay_customer_comms(
+    order_operation_id: UUID,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(get_auth_context),
+) -> dict[str, object]:
+    operation = get_order_operation(db, order_operation_id)
+    if operation is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="order operation not found")
+    return replay_order_customer_comms(operation=operation, auth=auth)
 
 
 @router.post("/print-batches", response_model=WorkflowMutationResponse)
