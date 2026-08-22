@@ -1,7 +1,7 @@
 """add pickup readiness policy and selected pickup location
 
 Revision ID: 20260822_0016
-Revises: 20260806_0015
+Revises: 20260810_0017
 Create Date: 2026-08-22 12:00:00.000000
 """
 
@@ -13,7 +13,7 @@ from sqlalchemy import inspect, text
 
 
 revision = "20260822_0016"
-down_revision = "20260806_0015"
+down_revision = "20260810_0017"
 branch_labels = None
 depends_on = None
 
