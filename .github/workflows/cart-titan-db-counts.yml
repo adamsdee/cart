@@ -72,7 +72,7 @@ jobs:
             -o ServerAliveCountMax=2 \
             -o StrictHostKeyChecking=accept-new \
             "${STAGING_USER}@${STAGING_HOST}" \
-            "env LABEL=staging DEPLOY_ROOT=/srv/cart-titan-staging/docs/cart-titan/deploy/hetzner bash -s" <<'REMOTE'
+            "env LABEL=staging DEPLOY_ROOT=/srv/cart-titan-staging/deploy/hetzner bash -s" <<'REMOTE'
           set -euo pipefail
           cd "${DEPLOY_ROOT}"
           COMPOSE_FILE="docker-compose.cart-titan.runtime.yml"
