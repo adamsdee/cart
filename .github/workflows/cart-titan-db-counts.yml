@@ -9,23 +9,33 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Configure staging SSH key
+        id: staging_ssh
         shell: bash
         env:
           STAGING_SSH_KEY: ${{ secrets.CART_TITAN_STAGING_DEPLOY_SSH_KEY }}
         run: |
           set -euo pipefail
           chmod 700 ~/.ssh
-          install -m 600 /dev/null "${RUNNER_TEMP}/cart_titan_staging_key"
-          test -n "${STAGING_SSH_KEY}"
-          printf '%s\n' "${STAGING_SSH_KEY}" > "${RUNNER_TEMP}/cart_titan_staging_key"
+          if [ -n "${STAGING_SSH_KEY}" ]; then
+            install -m 600 /dev/null "${RUNNER_TEMP}/cart_titan_staging_key"
+            printf '%s\n' "${STAGING_SSH_KEY}" > "${RUNNER_TEMP}/cart_titan_staging_key"
+            echo "identity=${RUNNER_TEMP}/cart_titan_staging_key" >> "$GITHUB_OUTPUT"
+          else
+            test -f ~/.ssh/ymir_internal
+            chmod 600 ~/.ssh/ymir_internal
+            echo "identity=$HOME/.ssh/ymir_internal" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Count production and staging orders
         shell: bash
         env:
           STAGING_HOST: ${{ secrets.CART_TITAN_STAGING_HOST }}
           STAGING_USER: ${{ secrets.CART_TITAN_STAGING_USER }}
+          STAGING_IDENTITY: ${{ steps.staging_ssh.outputs.identity }}
         run: |
           set -euo pipefail
+          STAGING_HOST="${STAGING_HOST:-167.233.146.52}"
+          STAGING_USER="${STAGING_USER:-root}"
 
           query_host() {
             local label="$1"
@@ -56,4 +66,4 @@ jobs:
           }
 
           query_host production ~/.ssh/ymir_internal root 10.20.0.3 /srv/cart-titan/deploy/hetzner
-          query_host staging "${RUNNER_TEMP}/cart_titan_staging_key" "${STAGING_USER}" "${STAGING_HOST}" /srv/cart-titan-staging/docs/cart-titan/deploy/hetzner
+          query_host staging "${STAGING_IDENTITY}" "${STAGING_USER}" "${STAGING_HOST}" /srv/cart-titan-staging/docs/cart-titan/deploy/hetzner
