@@ -71,7 +71,7 @@ jobs:
             ghcr.io/adminbuybetter/cart-titan-web:prod-latest
 
   deploy:
-    runs-on: [self-hosted, cart-titan-deploy]
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
     timeout-minutes: 20
     needs: build
     environment: cart-titan-production
@@ -83,7 +83,7 @@ jobs:
       API_DIGEST: ${{ needs.build.outputs.api_digest }}
       WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
       CART_TITAN_HOST: 10.20.0.3
-      CART_TITAN_USER: cart_titan_deploy
+      CART_TITAN_USER: root
 
     steps:
       - name: Checkout
@@ -93,16 +93,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -n "${{ secrets.CART_TITAN_DEPLOY_SSH_KEY }}"
           chmod 700 ~/.ssh
-          install -m 600 /dev/null "${RUNNER_TEMP}/cart_titan_deploy_key"
-          printf '%s\n' "${{ secrets.CART_TITAN_DEPLOY_SSH_KEY }}" > "${RUNNER_TEMP}/cart_titan_deploy_key"
+          test -f ~/.ssh/ymir_internal
+          chmod 600 ~/.ssh/ymir_internal
 
       - name: Sync deploy assets to live host
         shell: bash
         run: |
           set -euo pipefail
-          SSH_OPTS="-i ${RUNNER_TEMP}/cart_titan_deploy_key -o StrictHostKeyChecking=accept-new"
+          SSH_OPTS="-i ~/.ssh/ymir_internal -o StrictHostKeyChecking=accept-new"
           SSH_CMD="ssh ${SSH_OPTS}"
           RSYNC_RSH="ssh ${SSH_OPTS}"
 
@@ -117,14 +116,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "${RUNNER_TEMP}/cart_titan_deploy_key" -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
+          ssh -i ~/.ssh/ymir_internal -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
             "echo '${{ github.token }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin"
 
       - name: Deploy on live host
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "${RUNNER_TEMP}/cart_titan_deploy_key" -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" "
+          ssh -i ~/.ssh/ymir_internal -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" "
             export CART_TITAN_API_IMAGE='ghcr.io/adminbuybetter/cart-titan-api:${IMAGE_TAG}'
             export CART_TITAN_WEB_IMAGE='ghcr.io/adminbuybetter/cart-titan-web:${IMAGE_TAG}'
             bash /srv/cart-titan/deploy/hetzner/scripts/remote_deploy.sh /srv/cart-titan/deploy/hetzner
@@ -134,7 +133,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "${RUNNER_TEMP}/cart_titan_deploy_key" -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
+          ssh -i ~/.ssh/ymir_internal -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
             "env IMAGE_TAG='${IMAGE_TAG}' API_DIGEST='${API_DIGEST}' WEB_DIGEST='${WEB_DIGEST}' bash -s" <<'EOF'
           set -euo pipefail
           cd /srv/cart-titan/deploy/hetzner
@@ -163,5 +162,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsS "https://orders.buybetter.ng/api/health" | grep -q '"status"'
-          curl -fsS "https://orders.buybetter.ng/" | grep -qi '<div id="app"></div>'
+
+          wait_for_api() {
+            local attempt
+            for attempt in $(seq 1 12); do
+              if curl -fsS "https://orders.buybetter.ng/api/health" | grep -q '"status"'; then
+                return 0
+              fi
+              sleep 5
+            done
+            return 1
+          }
+
+          wait_for_web() {
+            local attempt
+            local body
+            for attempt in $(seq 1 12); do
+              body="$(curl -fsS "https://orders.buybetter.ng/" || true)"
+              if printf '%s' "$body" | grep -qi '<div id="app"></div>'; then
+                return 0
+              fi
+              sleep 5
+            done
+            return 1
+          }
+
+          wait_for_api
+          wait_for_web
