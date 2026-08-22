@@ -71,7 +71,7 @@ jobs:
             ghcr.io/adminbuybetter/cart-titan-web:prod-latest
 
   deploy:
-    runs-on: [self-hosted, linux, x64, ymir-internal-tools]
+    runs-on: [self-hosted, cart-titan-deploy]
     timeout-minutes: 20
     needs: build
     environment: cart-titan-production
