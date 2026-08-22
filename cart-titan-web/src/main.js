@@ -4247,8 +4247,22 @@ const renderCustomerCommsSection = () => {
     `;
   }
 
-  const summary = comms.summary || emptyCustomerCommsState().summary;
-  const latestItem = comms.items?.[0] || null;
+  const isAvailable = comms.status === "available";
+  const summary = isAvailable ? comms.summary || emptyCustomerCommsState().summary : null;
+  const latestItem = isAvailable ? comms.items?.[0] || null : null;
+  const stats = isAvailable
+    ? {
+        sent: summary.sent,
+        retryable: summary.retryable || summary.failed || 0,
+        inFlight: (summary.pending || 0) + (summary.processing || 0),
+        latestStatus: latestItem ? titleCase(latestItem.status) : "No activity",
+      }
+    : {
+        sent: "Unavailable",
+        retryable: "Unavailable",
+        inFlight: "Unavailable",
+        latestStatus: "Bridge unavailable",
+      };
   const header = `
     <div class="order-detail-card-head">
       <div class="order-detail-title-row">
@@ -4258,10 +4272,10 @@ const renderCustomerCommsSection = () => {
       ${state.activeDetail ? `<button class="dub-button dub-button-outline compact-btn" data-open-customer-comms-page="${escapeHtml(state.activeDetail.id)}">Open message page</button>` : ""}
     </div>
     <div class="ct-comms-stats">
-      <div class="ct-comms-stat"><b>${escapeHtml(summary.sent)}</b>Delivered</div>
-      <div class="ct-comms-stat"><b>${escapeHtml(summary.retryable || summary.failed || 0)}</b>Needs retry</div>
-      <div class="ct-comms-stat"><b>${escapeHtml((summary.pending || 0) + (summary.processing || 0))}</b>In flight</div>
-      <div class="ct-comms-stat"><b>${escapeHtml(latestItem ? titleCase(latestItem.status) : "No activity")}</b>Latest status</div>
+      <div class="ct-comms-stat"><b>${escapeHtml(stats.sent)}</b>Delivered</div>
+      <div class="ct-comms-stat"><b>${escapeHtml(stats.retryable)}</b>Needs retry</div>
+      <div class="ct-comms-stat"><b>${escapeHtml(stats.inFlight)}</b>In flight</div>
+      <div class="ct-comms-stat"><b>${escapeHtml(stats.latestStatus)}</b>Latest status</div>
     </div>
     ${
       comms.source_ref
@@ -4270,7 +4284,7 @@ const renderCustomerCommsSection = () => {
     }
   `;
 
-  if (comms.status !== "available") {
+  if (!isAvailable) {
     return `
       <section class="order-detail-card">
         ${header}
@@ -4468,15 +4482,23 @@ const renderCustomerCommsPage = () => {
     `;
   }
 
-  const latestItem = comms.items?.[0] || null;
-  const summary = comms.summary || emptyCustomerCommsState().summary;
+  const isAvailable = comms.status === "available";
+  const latestItem = isAvailable ? comms.items?.[0] || null : null;
+  const summary = isAvailable ? comms.summary || emptyCustomerCommsState().summary : null;
   const replayResult = state.customerCommsReplayResult;
-  const summaryCards = [
-    ["Delivered", summary.sent],
-    ["Needs retry", summary.retryable || summary.failed || 0],
-    ["In flight", (summary.pending || 0) + (summary.processing || 0)],
-    ["Latest status", latestItem ? titleCase(latestItem.status) : "No activity"],
-  ]
+  const summaryCards = (isAvailable
+    ? [
+        ["Delivered", summary.sent],
+        ["Needs retry", summary.retryable || summary.failed || 0],
+        ["In flight", (summary.pending || 0) + (summary.processing || 0)],
+        ["Latest status", latestItem ? titleCase(latestItem.status) : "No activity"],
+      ]
+    : [
+        ["Delivered", "Unavailable"],
+        ["Needs retry", "Unavailable"],
+        ["In flight", "Unavailable"],
+        ["Latest status", "Bridge unavailable"],
+      ])
     .map(
       ([label, value]) => `
         <article class="order-detail-stat-card">
