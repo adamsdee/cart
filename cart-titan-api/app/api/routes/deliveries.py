@@ -11,6 +11,7 @@ from app.schemas.operations import (
     DeliveryCostRequest,
     HandoverRequest,
     OrderQueueResponse,
+    PickupCompletionRequest,
     ProviderAssignmentRequest,
     ProviderStatusUpdateRequest,
     StatusNoteRequest,
@@ -196,15 +197,15 @@ def pickup_collect(
     auth: AuthContext = Depends(require_permission("pickup.collection.record")),
 ) -> WorkflowMutationResponse:
     mark_collected(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
-    return WorkflowMutationResponse(status="pickup_collected", order_operation_id=order_operation_id)
+    return WorkflowMutationResponse(status="pickup_completed", order_operation_id=order_operation_id)
 
 
 @router.post("/{order_operation_id}/pickup-complete", response_model=WorkflowMutationResponse)
 def pickup_complete(
     order_operation_id: UUID,
-    payload: StatusNoteRequest,
+    payload: PickupCompletionRequest,
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("pickup.collection.record")),
 ) -> WorkflowMutationResponse:
     mark_collected(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
-    return WorkflowMutationResponse(status="pickup_collected", order_operation_id=order_operation_id)
+    return WorkflowMutationResponse(status="pickup_completed", order_operation_id=order_operation_id)

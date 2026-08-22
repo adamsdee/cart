@@ -16,9 +16,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Cart Titan API test deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install './cart-titan-api[dev]'
+
+      - name: Run Cart Titan storefront interstate regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd cart-titan-api
+          python -m pytest tests/test_interstate_storefront_quote_regression.py
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    needs: test-api
     permissions:
       contents: read
       packages: write

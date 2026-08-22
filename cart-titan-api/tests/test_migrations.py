@@ -35,6 +35,9 @@ def test_alembic_upgrade_head_creates_phase1_schema(tmp_path: Path, monkeypatch)
     assert "delivery_quote_audit" in table_names
     assert "reference_state" in table_names
     assert "reference_lga" in table_names
+    assert "order_feedback_request" in table_names
+    assert "order_feedback_response" in table_names
+    assert "order_feedback_media" in table_names
 
     provider_columns = {column["name"] for column in inspector.get_columns("provider")}
     order_operation_columns = {column["name"] for column in inspector.get_columns("order_operation")}

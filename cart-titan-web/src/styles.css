@@ -3311,6 +3311,91 @@ textarea:focus {
   line-height: 1.45;
 }
 
+.order-feedback-status {
+  color: #565d6b;
+  font-family: "SFMono-Regular", "Menlo", "Monaco", "Consolas", monospace;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.order-feedback-status.coral,
+.ct-detail-note.coral strong {
+  color: #c13b24;
+}
+
+.order-feedback-status.teal {
+  color: #0b8f63;
+}
+
+.order-feedback-rating-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+  color: #565d6b;
+  font-size: 13px;
+}
+
+.order-feedback-rating-row strong {
+  color: #93600c;
+  letter-spacing: 1px;
+}
+
+.order-feedback-mini-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 10px 0;
+  color: #565d6b;
+  font-size: 12px;
+}
+
+.order-feedback-comment {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid #e1e4e9;
+  border-radius: 8px;
+  background: #f0f2f5;
+  color: #14171b;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.order-feedback-media-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.order-feedback-media-head {
+  color: #565d6b;
+  font-family: "SFMono-Regular", "Menlo", "Monaco", "Consolas", monospace;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
+.order-feedback-media-list a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid #e1e4e9;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #14171b;
+  text-decoration: none;
+  font-size: 12.5px;
+}
+
+.order-feedback-media-list a strong {
+  color: #565d6b;
+  font-family: "SFMono-Regular", "Menlo", "Monaco", "Consolas", monospace;
+  font-size: 11px;
+  line-height: 1.3;
+}
+
 .ct-finance-note {
   margin-top: 10px;
   font-size: 12px;

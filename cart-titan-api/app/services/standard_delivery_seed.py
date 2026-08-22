@@ -18,9 +18,16 @@ from app.repositories.delivery_rules import (
     create_delivery_price_rule,
     create_delivery_route_eligibility,
 )
+from app.services.reference_geography import NIGERIA_REFERENCE_STATES
 from app.services.storefront_scope import UBY_STORE_CODE
 
-STANDARD_DELIVERY_STATES = ("FC", "DE", "OG", "OS", "OY")
+STANDARD_DELIVERY_EXCLUDED_STATES = {"LA"}
+STANDARD_DELIVERY_PRICE_AMOUNT = Decimal("6500.00")
+STANDARD_DELIVERY_SOURCE_NOTE = "Standard delivery coverage seeded at NGN 6,500."
+STANDARD_DELIVERY_STATE_NAMES = {row["state_code"]: row["state_name"] for row in NIGERIA_REFERENCE_STATES}
+STANDARD_DELIVERY_STATES = tuple(
+    row["state_code"] for row in NIGERIA_REFERENCE_STATES if row["state_code"] not in STANDARD_DELIVERY_EXCLUDED_STATES
+)
 
 
 def ensure_standard_delivery_seed(db: Session) -> dict[str, int]:
@@ -44,7 +51,7 @@ def ensure_standard_delivery_seed(db: Session) -> dict[str, int]:
                     store_code=UBY_STORE_CODE,
                     delivery_area_code=area_code,
                     state_code=state_code,
-                    city_label=f"{state_code} standard delivery",
+                    city_label=f"{STANDARD_DELIVERY_STATE_NAMES.get(state_code, state_code)} standard delivery",
                     zone_group_code="interstate",
                     is_active=True,
                 ),
@@ -77,7 +84,7 @@ def ensure_standard_delivery_seed(db: Session) -> dict[str, int]:
                         reference_lga_code=lga.lga_code,
                         visible=True,
                         serviceable=True,
-                        source_note="Standard delivery coverage seeded at NGN 6,000.",
+                        source_note=STANDARD_DELIVERY_SOURCE_NOTE,
                     ),
                 )
                 created_coverage += 1
@@ -101,7 +108,7 @@ def ensure_standard_delivery_seed(db: Session) -> dict[str, int]:
                     service_level_code="standard",
                     is_allowed=True,
                     is_active=True,
-                    source_note="Standard delivery coverage seeded at NGN 6,000.",
+                    source_note=STANDARD_DELIVERY_SOURCE_NOTE,
                 ),
             )
             created_eligibility += 1
@@ -123,10 +130,10 @@ def ensure_standard_delivery_seed(db: Session) -> dict[str, int]:
                     delivery_area_code=area_code,
                     fulfillment_method_code="delivery",
                     service_level_code="standard",
-                    customer_charge_amount=Decimal("6000.00"),
+                    customer_charge_amount=STANDARD_DELIVERY_PRICE_AMOUNT,
                     currency_code="NGN",
                     priority=100,
-                    source_note="Standard delivery coverage seeded at NGN 6,000.",
+                    source_note=STANDARD_DELIVERY_SOURCE_NOTE,
                     is_active=True,
                 ),
             )

@@ -380,6 +380,8 @@ const timelineEventLabels = {
   delivery_dispatch_notification_requested: "Dispatch update requested",
   pickup_ready_email_requested: "Pickup email requested",
   pickup_collected: "Pickup collected",
+  pickup_completed: "Pickup completed",
+  order_feedback_notification_requested: "Order feedback requested",
   packing_overdue: "Packing overdue",
   pickup_ready_overdue: "Pickup ready overdue",
   customer_collection_overdue: "Customer collection overdue",
@@ -397,6 +399,8 @@ const timelineEventTone = {
   delivery_dispatch_notification_requested: "neutral",
   pickup_ready_email_requested: "neutral",
   pickup_collected: "success",
+  pickup_completed: "success",
+  order_feedback_notification_requested: "neutral",
   packing_overdue: "danger",
   pickup_ready_overdue: "danger",
   customer_collection_overdue: "warning",
@@ -3692,12 +3696,13 @@ const workflowRailStages = (detail) => {
     { key: "picked", label: "Picked" },
     { key: "ready", label: "Ready" },
     { key: "in_progress", label: pickupLike ? "Pickup Ready" : "Handover" },
-    { key: "delivered", label: pickupLike ? "Collected" : "Delivered" },
+    { key: pickupLike ? "pickup_completed" : "delivered", label: pickupLike ? "Collected" : "Delivered" },
   ];
 };
 
 const workflowRailIndex = (detail, stages) => {
   const status = String(detail?.current_status || "").trim().toLowerCase();
+  if (status === "delivered" && stages.some((stage) => stage.key === "pickup_completed")) return stages.length - 1;
   const directIndex = stages.findIndex((stage) => stage.key === status);
   if (directIndex >= 0) return directIndex;
   if (status === "delivery_exception") {
@@ -4019,7 +4024,7 @@ const renderDeliveryWorkspace = (detail) => {
           canMarkCollected
             ? `
               <div class="detail-form-actions">
-                <button class="dub-button dub-button-primary" data-action="mark-collected">Mark collected</button>
+                <button class="dub-button dub-button-primary" data-action="pickup-complete">Complete pickup</button>
               </div>
             `
             : ""
@@ -4312,6 +4317,97 @@ const renderCustomerCommsSection = () => {
           : ""
       }
       ${comms.items.length > 1 ? `<p class="muted order-detail-footnote">Open the message page to inspect the full notification history for this order.</p>` : ""}
+    </section>
+  `;
+};
+
+const renderFeedbackStars = (value) => {
+  const rating = Number(value || 0);
+  if (!rating) return "-";
+  return "★".repeat(Math.max(0, Math.min(5, rating))) + "☆".repeat(Math.max(0, 5 - rating));
+};
+
+const renderOrderFeedbackSection = (detail) => {
+  const feedback = detail.feedback || {};
+  const request = feedback.request || null;
+  const response = feedback.response || null;
+  const media = feedback.media || [];
+
+  if (!request) {
+    return `
+      <section class="order-detail-card">
+        <div class="order-detail-card-head">
+          <div class="order-detail-title-row">
+            <span class="order-detail-icon order-detail-icon-blue">◌</span>
+            <h3>Order feedback</h3>
+          </div>
+          <button class="dub-button dub-button-outline compact-btn" data-action="create-feedback-link">Create link</button>
+        </div>
+        <div class="ct-detail-note">
+          <strong>No order feedback link yet</strong>
+          <span>Create one manually, or let Cart Titan request it automatically after delivery or pickup completion.</span>
+        </div>
+      </section>
+    `;
+  }
+
+  const statusTone = request.status === "submitted" ? "teal" : request.status === "expired" || request.status === "send_failed" ? "coral" : "";
+  return `
+    <section class="order-detail-card">
+      <div class="order-detail-card-head">
+        <div class="order-detail-title-row">
+          <span class="order-detail-icon order-detail-icon-blue">◌</span>
+          <h3>Order feedback</h3>
+        </div>
+        <span class="order-feedback-status ${statusTone}">${escapeHtml(titleCase(request.status))}</span>
+      </div>
+      <div class="ct-comms-stats">
+        <div class="ct-comms-stat"><b>${escapeHtml(formatDateTime(request.sent_at))}</b>Sent</div>
+        <div class="ct-comms-stat"><b>${escapeHtml(formatDateTime(request.opened_at))}</b>Opened</div>
+        <div class="ct-comms-stat"><b>${escapeHtml(formatDateTime(request.submitted_at))}</b>Submitted</div>
+        <div class="ct-comms-stat"><b>${escapeHtml(formatDateTime(request.expires_at))}</b>Expires</div>
+      </div>
+      ${
+        response
+          ? `
+            <div class="order-feedback-rating-row">
+              <span>Overall</span>
+              <strong>${escapeHtml(renderFeedbackStars(response.overall_rating))}</strong>
+            </div>
+            <div class="order-feedback-mini-grid">
+              <span>Delivery ${escapeHtml(renderFeedbackStars(response.delivery_rating))}</span>
+              <span>Quality ${escapeHtml(renderFeedbackStars(response.order_quality_rating))}</span>
+              <span>Packaging ${escapeHtml(renderFeedbackStars(response.packaging_rating))}</span>
+              <span>Accuracy ${escapeHtml(renderFeedbackStars(response.item_accuracy_rating))}</span>
+            </div>
+            ${response.issue_category ? `<div class="ct-detail-note coral"><strong>Issue</strong><span>${escapeHtml(response.issue_category)}</span></div>` : ""}
+            ${response.comments ? `<div class="order-feedback-comment">${escapeHtml(response.comments)}</div>` : ""}
+            ${
+              media.length
+                ? `
+                  <div class="order-feedback-media-list">
+                    <div class="order-feedback-media-head">${escapeHtml(media.length)} attachment${media.length === 1 ? "" : "s"}</div>
+                    ${media
+                      .map(
+                        (item) => `
+                          <a href="${escapeHtml(item.storage_url)}" target="_blank" rel="noreferrer">
+                            <span>${escapeHtml(item.file_name || titleCase(item.media_kind))}</span>
+                            <strong>${escapeHtml(titleCase(item.media_kind))}</strong>
+                          </a>
+                        `,
+                      )
+                      .join("")}
+                  </div>
+                `
+                : ""
+            }
+          `
+          : `<div class="ct-detail-note"><strong>Waiting for submission</strong><span>The feedback link has been generated but the customer has not submitted it yet.</span></div>`
+      }
+      <div class="detail-form-actions">
+        <button class="dub-button dub-button-outline" data-copy-feedback-link="${escapeHtml(request.public_url)}">Copy link</button>
+        <button class="dub-button dub-button-outline" data-action="create-feedback-link">Create new link</button>
+      </div>
     </section>
   `;
 };
@@ -4676,6 +4772,7 @@ const renderDetailDrawer = () => {
       <div class="ct-section-label">Payment</div>
       ${renderPaymentEvidenceCard(detail, latestPayment)}
       ${renderCustomerCommsSection()}
+      ${renderOrderFeedbackSection(detail)}
       ${renderFinanceDrawerWorkspace(detail, caseId)}
       <div class="ct-section-label">Audit</div>
       <section class="order-detail-card">
@@ -4891,6 +4988,17 @@ const bindEvents = () => {
 
     if (target.matches("[data-open-customer-comms-page]")) {
       await openCustomerCommsPage(target.dataset.openCustomerCommsPage);
+      return;
+    }
+
+    if (target.matches("[data-copy-feedback-link]")) {
+      const link = target.dataset.copyFeedbackLink;
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(link);
+        showToast("Feedback link copied.", "success");
+      } else {
+        window.prompt("Copy order feedback link", link);
+      }
       return;
     }
 
@@ -5527,7 +5635,23 @@ const handleAction = async (action, caseId) => {
   if (action === "mark-picked") return postAction(`/orders/${id}/mark-picked`, { note: "Packed by picker and sent for QC" });
   if (action === "mark-ready") return postAction(`/orders/${id}/mark-ready`, { qc_note: "QC passed" });
   if (action === "rework") return postAction(`/orders/${id}/return-for-rework`, { qc_note: "Returned for packing correction" });
-  if (action === "mark-collected") return postAction(`/deliveries/${id}/collect`, { note: "Collected by customer." });
+  if (action === "create-feedback-link") {
+    return safeRun(async () => {
+      const response = await api(`/orders/${id}/feedback-requests`, {
+        method: "POST",
+        body: JSON.stringify({ trigger_event_type: state.activeDetail.current_status || "manual" }),
+      });
+      await refresh();
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(response.public_url);
+        showToast("Feedback link created and copied.", "success");
+      } else {
+        window.prompt("Copy order feedback link", response.public_url);
+      }
+    });
+  }
+  if (action === "mark-collected") return postAction(`/deliveries/${id}/pickup-complete`, { note: "Pickup completed by operator." });
+  if (action === "pickup-complete") return postAction(`/deliveries/${id}/pickup-complete`, { note: "Pickup completed by operator." });
   if (action === "assign-provider") return postAction(`/deliveries/${id}/assign-provider`, { provider_code: "fez", provider_mode: "sheet_update", note: "Assigned from Cart Titan" });
   if (action === "handover") return postAction(`/deliveries/${id}/handover`, { handover_mode: "provider_dispatch", handover_party_type: "provider", handover_party_ref: "FEZ", note: "Handed over for delivery" });
   if (action === "delivered" && latestAssignment) {

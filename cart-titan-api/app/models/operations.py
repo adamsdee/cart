@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -511,6 +511,73 @@ class FulfillmentProof(UUIDPrimaryKeyMixin, Base):
     captured_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
     captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class OrderFeedbackRequest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "order_feedback_request"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_order_feedback_request_token_hash"),
+        Index("ix_order_feedback_request_order_operation_id", "order_operation_id"),
+    )
+
+    order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), nullable=False)
+    trigger_event_type: Mapped[str] = mapped_column(String(80), nullable=False, default="manual")
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    public_url: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(64), nullable=False, default="created")
+    send_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    notification_id: Mapped[UUID | None] = mapped_column(nullable=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class OrderFeedbackResponse(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "order_feedback_response"
+    __table_args__ = (
+        UniqueConstraint("feedback_request_id", name="uq_order_feedback_response_request"),
+        Index("ix_order_feedback_response_order_operation_id", "order_operation_id"),
+    )
+
+    order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), nullable=False)
+    feedback_request_id: Mapped[UUID] = mapped_column(
+        ForeignKey("order_feedback_request.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    overall_rating: Mapped[int] = mapped_column(Integer, nullable=False)
+    delivery_rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    order_quality_rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    packaging_rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    item_accuracy_rating: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    comments: Mapped[str | None] = mapped_column(Text, nullable=True)
+    issue_category: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    needs_followup: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
+    customer_user_agent: Mapped[str | None] = mapped_column(Text, nullable=True)
+    customer_ip_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class OrderFeedbackMedia(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    __tablename__ = "order_feedback_media"
+    __table_args__ = (
+        Index("ix_order_feedback_media_feedback_request_id", "feedback_request_id"),
+        Index("ix_order_feedback_media_feedback_response_id", "feedback_response_id"),
+        Index("ix_order_feedback_media_order_operation_id", "order_operation_id"),
+    )
+
+    order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), nullable=False)
+    feedback_request_id: Mapped[UUID] = mapped_column(ForeignKey("order_feedback_request.id", ondelete="CASCADE"), nullable=False)
+    feedback_response_id: Mapped[UUID | None] = mapped_column(ForeignKey("order_feedback_response.id", ondelete="SET NULL"), nullable=True)
+    media_kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    content_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    storage_url: Mapped[str] = mapped_column(Text, nullable=False)
+    upload_status: Mapped[str] = mapped_column(String(64), nullable=False, default="uploaded")
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC))
 
 
 class PrintBatch(UUIDPrimaryKeyMixin, Base):

@@ -36,6 +36,7 @@ cart-titan-import-delivery-rules = "app.cli.import_delivery_rules:main"
 cart-titan-import-reference-geography = "app.cli.import_reference_geography:main"
 cart-titan-migrate = "app.cli.migrate:main"
 cart-titan-run-delivery-quote-parity = "app.cli.run_delivery_quote_parity:main"
+cart-titan-seed-standard-delivery = "app.cli.seed_standard_delivery:main"
 cart-titan-verify-storefront-rules = "app.cli.verify_storefront_rules:main"
 
 [tool.setuptools.packages.find]

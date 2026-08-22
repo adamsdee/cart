@@ -1891,11 +1891,11 @@ def test_store_pickup_ready_flow_is_permission_gated_and_completes_without_provi
 
         completed = dispatch.get("/deliveries?bucket=completed")
         assert completed.status_code == 200
-        assert completed.json()["items"][0]["current_status"] == "delivered"
+        assert completed.json()["items"][0]["current_status"] == "pickup_completed"
 
         timeline = dispatch.get(f"/orders/{operation.id}/timeline")
         assert timeline.status_code == 200
-        assert [row["event_type"] for row in timeline.json()[:2]] == ["pickup_collected", "pickup_ready_email_requested"]
+        assert [row["event_type"] for row in timeline.json()[:2]] == ["pickup_completed", "pickup_ready_email_requested"]
 
 
 def test_surulere_pickup_waits_for_store_arrival_before_notification_and_collection() -> None:

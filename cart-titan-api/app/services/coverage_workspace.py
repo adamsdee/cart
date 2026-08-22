@@ -229,7 +229,14 @@ def list_coverage_directory(db: Session) -> dict:
                 }
             )
 
-    items.sort(key=lambda item: (item["store_code"], item["state_code"], item["delivery_area_label"], item["reference_lga_name"] or ""))
+    items.sort(
+        key=lambda item: (
+            item["store_code"] or "",
+            item["state_code"] or "",
+            item["delivery_area_label"] or "",
+            item["reference_lga_name"] or "",
+        )
+    )
     return {
         "items": items,
         "summary": {

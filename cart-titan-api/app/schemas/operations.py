@@ -123,6 +123,45 @@ class PaymentSnapshotResponse(BaseModel):
     verified_at: datetime | None
 
 
+class OrderFeedbackRequestSummaryResponse(BaseModel):
+    id: UUID
+    status: str
+    public_url: str
+    sent_at: datetime | None = None
+    opened_at: datetime | None = None
+    submitted_at: datetime | None = None
+    expires_at: datetime
+
+
+class OrderFeedbackResponseSummaryResponse(BaseModel):
+    id: UUID
+    overall_rating: int
+    delivery_rating: int | None = None
+    order_quality_rating: int | None = None
+    packaging_rating: int | None = None
+    item_accuracy_rating: int | None = None
+    comments: str | None = None
+    issue_category: str | None = None
+    needs_followup: bool
+    submitted_at: datetime
+
+
+class OrderFeedbackMediaSummaryResponse(BaseModel):
+    id: UUID
+    media_kind: str
+    file_name: str | None = None
+    content_type: str
+    byte_size: int
+    storage_url: str
+    uploaded_at: datetime
+
+
+class OrderFeedbackSummaryResponse(BaseModel):
+    request: OrderFeedbackRequestSummaryResponse | None = None
+    response: OrderFeedbackResponseSummaryResponse | None = None
+    media: list[OrderFeedbackMediaSummaryResponse] = []
+
+
 class PaymentSnapshotCreateRequest(BaseModel):
     payment_provider_code: str
     payment_method_code: str | None = None
@@ -191,6 +230,7 @@ class OrderDetailResponse(BaseModel):
     resolutions: list[ResolutionCaseResponse]
     payment_snapshots: list[PaymentSnapshotResponse]
     print_batch_ids: list[UUID]
+    feedback: OrderFeedbackSummaryResponse | None = None
 
 
 class CustomerCommAttemptResponse(BaseModel):
@@ -331,6 +371,64 @@ class PackingSlipPdfRequest(BaseModel):
 
 class StatusNoteRequest(BaseModel):
     note: str | None = None
+
+
+class PickupCompletionRequest(BaseModel):
+    note: str | None = None
+
+
+class OrderFeedbackCreateRequest(BaseModel):
+    trigger_event_type: str = "manual"
+
+
+class OrderFeedbackCreateResponse(BaseModel):
+    feedback_request_id: UUID
+    order_operation_id: UUID
+    status: str
+    public_url: str
+    token: str
+    expires_at: datetime
+
+
+class PublicOrderFeedbackLineResponse(BaseModel):
+    product_name_snapshot: str
+    variant_name_snapshot: str | None = None
+    quantity_ordered: int
+
+
+class PublicOrderFeedbackContextResponse(BaseModel):
+    feedback_request_id: UUID
+    order_reference: str
+    customer_display_name: str
+    storefront_code: str
+    channel_code: str
+    route_code: str
+    status: str
+    expires_at: datetime
+    submitted_at: datetime | None = None
+    lines: list[PublicOrderFeedbackLineResponse]
+
+
+class PublicOrderFeedbackMediaUploadResponse(BaseModel):
+    ok: bool
+    media: OrderFeedbackMediaSummaryResponse
+
+
+class PublicOrderFeedbackSubmitRequest(BaseModel):
+    overall_rating: int
+    delivery_rating: int | None = None
+    order_quality_rating: int | None = None
+    packaging_rating: int | None = None
+    item_accuracy_rating: int | None = None
+    issue_category: str | None = None
+    comments: str | None = None
+
+
+class PublicOrderFeedbackSubmitResponse(BaseModel):
+    ok: bool
+    feedback_response_id: UUID
+    status: str
+    submitted_at: datetime
 
 
 class QualityCheckRequest(BaseModel):
