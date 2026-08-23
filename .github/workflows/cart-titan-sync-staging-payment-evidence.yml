@@ -26,10 +26,15 @@ jobs:
         run: |
           set -euo pipefail
           chmod 700 ~/.ssh
-          test -n "${STAGING_SSH_KEY}"
-          install -m 600 /dev/null "${RUNNER_TEMP}/cart_titan_staging_key"
-          printf '%s\n' "${STAGING_SSH_KEY}" > "${RUNNER_TEMP}/cart_titan_staging_key"
-          echo "identity=${RUNNER_TEMP}/cart_titan_staging_key" >> "$GITHUB_OUTPUT"
+          if [ -n "${STAGING_SSH_KEY}" ]; then
+            install -m 600 /dev/null "${RUNNER_TEMP}/cart_titan_staging_key"
+            printf '%s\n' "${STAGING_SSH_KEY}" > "${RUNNER_TEMP}/cart_titan_staging_key"
+            echo "identity=${RUNNER_TEMP}/cart_titan_staging_key" >> "$GITHUB_OUTPUT"
+          else
+            test -f ~/.ssh/ymir_internal
+            chmod 600 ~/.ssh/ymir_internal
+            echo "identity=$HOME/.ssh/ymir_internal" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Export production payment evidence
         shell: bash
