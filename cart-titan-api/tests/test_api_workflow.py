@@ -270,6 +270,61 @@ def test_login_me_and_orders_queue_are_role_gated() -> None:
         assert blocked.status_code == 403
 
 
+def test_missing_delivery_mapping_moves_to_reconciliation_until_customer_service_fixes_it() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.delivery_area_code = None
+        operation.coverage_code = None
+        session.commit()
+
+        cs = _client_with_seed(session)
+        _login(cs, "cs@buybetter.ng")
+
+        reconciliation = cs.get("/orders?bucket=needs_reconciliation")
+        assert reconciliation.status_code == 200
+        reconciliation_body = reconciliation.json()
+        assert reconciliation_body["total"] == 1
+        assert reconciliation_body["items"][0]["id"] == str(operation.id)
+        assert reconciliation_body["items"][0]["blocked_reason"] == "Delivery area mapping required before printing."
+
+        needs_printing = cs.get("/orders?bucket=needs_printing")
+        assert needs_printing.status_code == 200
+        assert needs_printing.json()["total"] == 0
+
+        options = cs.get(f"/orders/{operation.id}/delivery-mapping-options")
+        assert options.status_code == 200
+        assert options.json()["items"] == [
+            {
+                "delivery_area_code": "yaba",
+                "delivery_area_label": "Yaba",
+                "state_code": "LA",
+                "coverage_code": "lagos_mainland",
+                "coverage_label": "Lagos Mainland",
+            }
+        ]
+
+        updated = cs.post(
+            f"/orders/{operation.id}/delivery-mapping",
+            json={
+                "delivery_area_code": "yaba",
+                "coverage_code": "lagos_mainland",
+                "note": "Corrected from CS queue.",
+            },
+        )
+        assert updated.status_code == 200
+
+        session.refresh(operation)
+        assert operation.delivery_area_code == "yaba"
+        assert operation.state_code == "LA"
+        assert operation.coverage_code == "lagos_mainland"
+        assert operation.current_status == "needs_printing"
+
+        ready_to_print = cs.get("/orders?bucket=needs_printing")
+        assert ready_to_print.status_code == 200
+        assert ready_to_print.json()["total"] == 1
+        assert ready_to_print.json()["items"][0]["blocked_reason"] is None
+
+
 def test_order_bucket_visibility_is_shaped_by_role() -> None:
     with _build_session() as session:
         operation = _seed_foundation(session)

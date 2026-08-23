@@ -58,6 +58,8 @@ from app.schemas.operations import (
     CustomerCommsSummaryResponse,
     DeliveryAssignmentOptionResponse,
     DeliveryAssignmentOptionsResponse,
+    DeliveryMappingOptionResponse,
+    DeliveryMappingOptionsResponse,
     FulfillmentFilterSummary,
     OrderDetailResponse,
     OrderLineResponse,
@@ -683,6 +685,105 @@ def list_delivery_assignment_options(db: Session, *, order_operation_id: UUID) -
         required_coverage_code=required_coverage_code,
         items=items,
     )
+
+
+def list_delivery_mapping_options(db: Session, *, order_operation_id: UUID) -> DeliveryMappingOptionsResponse:
+    context = _require_operation_context(db, order_operation_id)
+    operation = context.operation
+    query = (
+        db.query(DeliveryArea)
+        .filter(DeliveryArea.store_code == operation.storefront_code)
+        .filter(DeliveryArea.is_active.is_(True))
+    )
+    if operation.state_code:
+        query = query.filter(DeliveryArea.state_code == operation.state_code)
+    areas = query.order_by(DeliveryArea.state_code.asc(), DeliveryArea.city_label.asc(), DeliveryArea.delivery_area_code.asc()).all()
+    if not areas and operation.state_code:
+        areas = (
+            db.query(DeliveryArea)
+            .filter(DeliveryArea.store_code == operation.storefront_code)
+            .filter(DeliveryArea.is_active.is_(True))
+            .order_by(DeliveryArea.state_code.asc(), DeliveryArea.city_label.asc(), DeliveryArea.delivery_area_code.asc())
+            .all()
+        )
+    return DeliveryMappingOptionsResponse(
+        order_operation_id=operation.id,
+        current_delivery_area_code=operation.delivery_area_code,
+        current_state_code=operation.state_code,
+        current_coverage_code=operation.coverage_code,
+        items=[
+            DeliveryMappingOptionResponse(
+                delivery_area_code=area.delivery_area_code,
+                delivery_area_label=area.city_label,
+                state_code=area.state_code,
+                coverage_code=_infer_coverage_code_from_area(area),
+                coverage_label=_coverage_label(_infer_coverage_code_from_area(area)),
+            )
+            for area in areas
+            if _infer_coverage_code_from_area(area)
+        ],
+    )
+
+
+def update_order_delivery_mapping(
+    db: Session,
+    *,
+    auth: AuthContext,
+    order_operation_id: UUID,
+    delivery_area_code: str,
+    coverage_code: str,
+    note: str | None = None,
+) -> None:
+    context = _require_operation_context(db, order_operation_id)
+    operation = context.operation
+    route = db.get(FulfillmentRoute, operation.route_code)
+    if _fulfillment_group_code(_resolve_required_fulfillment_method_code(route)) != "delivery":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="delivery mapping only applies to delivery orders")
+
+    normalized_area_code = str(delivery_area_code or "").strip()
+    normalized_coverage_code = str(coverage_code or "").strip()
+    if not normalized_area_code or not normalized_coverage_code:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="delivery area code and coverage code are required")
+
+    area = (
+        db.query(DeliveryArea)
+        .filter(DeliveryArea.store_code == operation.storefront_code)
+        .filter(DeliveryArea.delivery_area_code == normalized_area_code)
+        .filter(DeliveryArea.is_active.is_(True))
+        .first()
+    )
+    if area is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="delivery area code is not active for this storefront")
+
+    expected_coverage_code = _infer_coverage_code_from_area(area)
+    if not expected_coverage_code or normalized_coverage_code != expected_coverage_code:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="coverage code does not match the selected delivery area")
+
+    previous_status = operation.current_status
+    operation.delivery_area_code = area.delivery_area_code
+    operation.state_code = area.state_code
+    operation.coverage_code = expected_coverage_code
+    operation.reconciliation_block_reasons = [
+        reason for reason in (operation.reconciliation_block_reasons or []) if reason != "missing_delivery_mapping"
+    ]
+    if operation.current_status == "needs_reconciliation" and not operation.reconciliation_block_reasons:
+        operation.current_status = "needs_printing"
+        operation.is_actionable = operation.payment_state == "cleared" or _has_approved_zero_value_exception(operation)
+    operation.latest_operational_event_at = datetime.now(UTC)
+    create_fulfillment_event(
+        db,
+        FulfillmentEvent(
+            order_operation_id=operation.id,
+            event_type="delivery_mapping_updated",
+            from_status=previous_status,
+            to_status=operation.current_status,
+            actor_type="user",
+            actor_ref=auth.email,
+            note=note
+            or f"Delivery mapping set to {area.delivery_area_code} / {area.state_code} / {expected_coverage_code}.",
+        ),
+    )
+    db.commit()
 
 
 def get_timeline(db: Session, order_operation_id: UUID) -> list[TimelineEntry]:
@@ -1578,6 +1679,8 @@ def classify_order_bucket(context: OrderOperationContext) -> ClassifiedOperation
     if operation.current_status == "ready_to_pack":
         return ClassifiedOperation("ready_to_pack", None)
     blocked_reason = _delivery_mapping_blocked_reason(operation)
+    if blocked_reason and _has_printing_commercial_clearance(operation):
+        return ClassifiedOperation("needs_reconciliation", blocked_reason)
     if not _has_approved_zero_value_exception(operation) and (not operation.is_actionable or operation.payment_state != "cleared"):
         blocked_reason = "This order cannot move forward because payment is still on hold."
     return ClassifiedOperation("needs_printing", blocked_reason)
@@ -1932,6 +2035,30 @@ def _delivery_mapping_blocked_reason(operation: OrderOperation) -> str | None:
     if not operation.delivery_area_code or not operation.state_code or not operation.coverage_code:
         return "Delivery area mapping required before printing."
     return None
+
+
+def _has_printing_commercial_clearance(operation: OrderOperation) -> bool:
+    return bool(_has_approved_zero_value_exception(operation) or (operation.is_actionable and operation.payment_state == "cleared"))
+
+
+def _infer_coverage_code_from_area(area: DeliveryArea | None) -> str | None:
+    if area and area.zone_group_code in {"lagos_mainland", "lagos_island", "interstate", "international"}:
+        return area.zone_group_code
+    if area is not None:
+        return "interstate"
+    return None
+
+
+def _coverage_label(value: str | None) -> str:
+    if not value:
+        return "Not mapped"
+    labels = {
+        "lagos_mainland": "Lagos Mainland",
+        "lagos_island": "Lagos Island",
+        "interstate": "Interstate",
+        "international": "International",
+    }
+    return labels.get(value, _title_case(value))
 
 
 def _build_overdue_timeline_entries(
@@ -2596,7 +2723,10 @@ def _has_approved_zero_value_exception(operation: OrderOperation) -> bool:
 
 
 def _reconciliation_blocked_reason(operation: OrderOperation) -> str:
-    reasons = [str(reason).replace("_", " ") for reason in (operation.reconciliation_block_reasons or [])]
+    labels = {
+        "missing_delivery_mapping": "delivery area mapping required before printing",
+    }
+    reasons = [labels.get(str(reason), str(reason).replace("_", " ")) for reason in (operation.reconciliation_block_reasons or [])]
     if not reasons:
         return "This order needs source reconciliation before fulfillment."
     return "This order needs source reconciliation before fulfillment: " + ", ".join(reasons)

@@ -68,6 +68,7 @@ const state = {
   customerCommsPageData: null,
   customerCommsReplayResult: null,
   deliveryAssignmentOptions: null,
+  deliveryMappingOptions: null,
   overview: null,
   orderQueue: null,
   deliveryQueue: null,
@@ -150,6 +151,7 @@ const canAccessOrdersWorkspace = () =>
   hasRole("order_processor") ||
   hasRole("order_processing_lead") ||
   hasRole("qc_operator") ||
+  hasRole("customer_service") ||
   hasRole("finance_officer") ||
   hasRole("finance_lead") ||
   isHeadOps();
@@ -352,6 +354,9 @@ const deliveryAddressLabel = (detail) =>
   ]
     .filter(Boolean)
     .join(", ");
+const needsDeliveryMapping = (detail) =>
+  fulfillmentMethodGroup(detail?.fulfillment_method_code) === "delivery" &&
+  (!detail?.delivery_area_code || !detail?.state_code || !detail?.coverage_code);
 const activeFulfillmentFilter = (mode) => (mode === "deliveries" ? state.deliveryFulfillmentFilter : state.orderFulfillmentFilter);
 const buildQueueQuery = ({ path, bucket, search, limit, offset, fulfillment }) => {
   const params = new URLSearchParams({
@@ -905,6 +910,7 @@ const refresh = async () => {
         loadOrderCustomerComms(state.activeOrderId),
       ]);
       await loadDeliveryAssignmentOptions(state.activeOrderId, state.activeDetail);
+      await loadDeliveryMappingOptions(state.activeOrderId, state.activeDetail);
     }
     if (state.page === "messages" && state.customerCommsPageOrderId) {
       [state.customerCommsPageDetail, state.customerCommsPageData] = await Promise.all([
@@ -936,6 +942,14 @@ const loadDeliveryAssignmentOptions = async (orderId, detail = state.activeDetai
   state.deliveryAssignmentOptions = await api(`/deliveries/${orderId}/assignment-options`);
 };
 
+const loadDeliveryMappingOptions = async (orderId, detail = state.activeDetail) => {
+  if (!orderId || !detail || !can("order.reconciliation.retry") || !needsDeliveryMapping(detail)) {
+    state.deliveryMappingOptions = null;
+    return;
+  }
+  state.deliveryMappingOptions = await api(`/orders/${orderId}/delivery-mapping-options`);
+};
+
 const navigate = async (page) => {
   if (!canAccessPage(page)) {
     showToast("You do not have access to that workspace.", "warning");
@@ -959,6 +973,7 @@ const navigate = async (page) => {
     state.customerCommsPageOrderId = null;
   }
   state.deliveryAssignmentOptions = null;
+  state.deliveryMappingOptions = null;
   state.activeDiagnosticAuditId = null;
   state.activeDiagnosticAuditDetail = null;
   if (page !== "settings") {
@@ -987,6 +1002,7 @@ const loadDetail = async (orderId) => {
       loadOrderCustomerComms(orderId),
     ]);
     await loadDeliveryAssignmentOptions(orderId, state.activeDetail);
+    await loadDeliveryMappingOptions(orderId, state.activeDetail);
   });
 };
 
@@ -1211,6 +1227,12 @@ const deliveryAssignmentFormPayload = (form) => ({
   note: form.querySelector('[name="note"]')?.value || "",
 });
 
+const deliveryMappingFormPayload = (form) => ({
+  delivery_area_code: form.querySelector('[name="delivery_area_code"]')?.value || "",
+  coverage_code: form.querySelector('[name="coverage_code"]')?.value || "",
+  note: form.querySelector('[name="note"]')?.value || "",
+});
+
 const deliveryHandoverFormPayload = (form) => ({
   handover_mode: form.querySelector('[name="handover_mode"]')?.value || "provider_dispatch",
   handover_party_type: form.querySelector('[name="handover_party_type"]')?.value || "provider",
@@ -1346,6 +1368,18 @@ const saveDeliveryAssignment = async (form) => {
       body: JSON.stringify(deliveryAssignmentFormPayload(form)),
     });
     await refresh();
+  });
+};
+
+const saveDeliveryMapping = async (form) => {
+  if (!state.activeDetail) return;
+  await safeRun(async () => {
+    await api(`/orders/${state.activeDetail.id}/delivery-mapping`, {
+      method: "POST",
+      body: JSON.stringify(deliveryMappingFormPayload(form)),
+    });
+    await refresh();
+    showToast("Delivery mapping saved.", "success");
   });
 };
 
@@ -1591,6 +1625,7 @@ const logout = () => {
     state.activeDetail = null;
     state.activeTimeline = [];
     state.deliveryAssignmentOptions = null;
+    state.deliveryMappingOptions = null;
       render();
     },
     { showBusy: false },
@@ -3670,6 +3705,12 @@ const renderFulfillmentDrawerCard = (detail) => {
   const destination = fulfillmentDestinationLabel(detail);
   const deliveryAddress = deliveryAddressLabel(detail);
   const group = fulfillmentMethodGroup(detail.fulfillment_method_code);
+  const mappingOptions = state.deliveryMappingOptions?.items || [];
+  const showMappingForm = group === "delivery" && can("order.reconciliation.retry") && needsDeliveryMapping(detail);
+  const selectedAreaCode = detail.delivery_area_code || mappingOptions[0]?.delivery_area_code || "";
+  const selectedArea = mappingOptions.find((item) => item.delivery_area_code === selectedAreaCode) || mappingOptions[0] || null;
+  const selectedCoverageCode = detail.coverage_code || selectedArea?.coverage_code || "";
+  const coverageOptions = Array.from(new Map(mappingOptions.map((item) => [item.coverage_code, item.coverage_label])).entries());
   return `
     <section class="order-detail-card">
       <div class="order-detail-card-head">
@@ -3706,12 +3747,62 @@ const renderFulfillmentDrawerCard = (detail) => {
             ? `
               <div class="ct-detail-row">
                 <span>Coverage code</span>
-                <strong>${escapeHtml(detail.delivery_area_label || detail.delivery_area_code)}</strong>
+                <strong>${escapeHtml(detail.coverage_code || "Not captured yet")}</strong>
               </div>
             `
             : ""
         }
       </div>
+      ${
+        showMappingForm
+          ? `
+            <div class="ct-detail-note amber">
+              <strong>Delivery mapping required</strong>
+              <span>${escapeHtml([detail.delivery_area_code ? "" : "Area code missing", detail.state_code ? "" : "State code missing", detail.coverage_code ? "" : "Coverage code missing"].filter(Boolean).join(" · "))}</span>
+            </div>
+            <form class="detail-form-grid order-detail-mapping-form" data-delivery-mapping-form>
+              <label>Delivery area code
+                <select name="delivery_area_code" data-delivery-area-select required ${mappingOptions.length ? "" : "disabled"}>
+                  ${
+                    mappingOptions.length
+                      ? mappingOptions
+                          .map(
+                            (item) => `
+                              <option value="${escapeHtml(item.delivery_area_code)}" data-coverage-code="${escapeHtml(item.coverage_code)}" ${selectedAttr(selectedAreaCode, item.delivery_area_code)}>
+                                ${escapeHtml(item.delivery_area_label)} · ${escapeHtml(item.delivery_area_code)} · ${escapeHtml(item.state_code)}
+                              </option>
+                            `,
+                          )
+                          .join("")
+                      : `<option value="">No active delivery areas available</option>`
+                  }
+                </select>
+              </label>
+              <label>Coverage code
+                <select name="coverage_code" required ${coverageOptions.length ? "" : "disabled"}>
+                  ${
+                    coverageOptions.length
+                      ? coverageOptions
+                          .map(
+                            ([value, label]) => `
+                              <option value="${escapeHtml(value)}" ${selectedAttr(selectedCoverageCode, value)}>${escapeHtml(label)} · ${escapeHtml(value)}</option>
+                            `,
+                          )
+                          .join("")
+                      : `<option value="">No coverage codes available</option>`
+                  }
+                </select>
+              </label>
+              <label class="detail-form-span">Internal note
+                <textarea name="note" rows="2" maxlength="500">Delivery area mapping corrected by customer service.</textarea>
+              </label>
+              <div class="detail-form-actions detail-form-actions-span">
+                <button class="dub-button" type="submit" ${mappingOptions.length ? "" : "disabled"}>Save mapping</button>
+              </div>
+            </form>
+          `
+          : ""
+      }
     </section>
   `;
 };
@@ -5300,6 +5391,13 @@ const bindEvents = () => {
       return;
     }
 
+    const deliveryMappingForm = event.target instanceof HTMLFormElement ? event.target.closest("[data-delivery-mapping-form]") : null;
+    if (deliveryMappingForm instanceof HTMLFormElement) {
+      event.preventDefault();
+      await saveDeliveryMapping(deliveryMappingForm);
+      return;
+    }
+
     const deliveryHandoverForm = event.target instanceof HTMLFormElement ? event.target.closest("[data-delivery-handover-form]") : null;
     if (deliveryHandoverForm instanceof HTMLFormElement) {
       event.preventDefault();
@@ -5794,6 +5892,7 @@ const bindEvents = () => {
       state.activeTimeline = [];
       state.activeCustomerComms = null;
       state.deliveryAssignmentOptions = null;
+      state.deliveryMappingOptions = null;
       render();
       return;
     }
@@ -5803,6 +5902,8 @@ const bindEvents = () => {
       state.activeDetail = null;
       state.activeTimeline = [];
       state.activeCustomerComms = null;
+      state.deliveryAssignmentOptions = null;
+      state.deliveryMappingOptions = null;
       state.activeProviderCode = null;
       state.activeProviderDetail = null;
       state.activeProviderMode = null;
@@ -5897,6 +5998,16 @@ const bindEvents = () => {
     const modeField = form?.querySelector('[data-delivery-provider-mode]');
     if (modeField instanceof HTMLInputElement) {
       modeField.value = selectedOption?.dataset.providerMode || "";
+    }
+  });
+
+  app.addEventListener("change", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLSelectElement)) return;
+    if (!target.matches("[data-delivery-area-select]")) return;
+    const coverageField = target.closest("form")?.querySelector('[name="coverage_code"]');
+    if (coverageField instanceof HTMLSelectElement) {
+      coverageField.value = target.selectedOptions?.[0]?.dataset.coverageCode || "";
     }
   });
 
@@ -6012,6 +6123,7 @@ window.addEventListener("popstate", async () => {
   state.customerCommsPageDetail = null;
   state.customerCommsPageData = null;
   state.deliveryAssignmentOptions = null;
+  state.deliveryMappingOptions = null;
   state.activeDiagnosticAuditId = null;
   state.activeDiagnosticAuditDetail = null;
   state.activeProviderCode = null;

@@ -501,6 +501,28 @@ class WorkflowMutationResponse(BaseModel):
     order_operation_id: UUID
 
 
+class DeliveryMappingOptionResponse(BaseModel):
+    delivery_area_code: str
+    delivery_area_label: str
+    state_code: str
+    coverage_code: str
+    coverage_label: str
+
+
+class DeliveryMappingOptionsResponse(BaseModel):
+    order_operation_id: UUID
+    current_delivery_area_code: str | None = None
+    current_state_code: str | None = None
+    current_coverage_code: str | None = None
+    items: list[DeliveryMappingOptionResponse]
+
+
+class DeliveryMappingUpdateRequest(BaseModel):
+    delivery_area_code: str
+    coverage_code: str
+    note: str | None = None
+
+
 class DeliveryAssignmentOptionResponse(BaseModel):
     provider_code: str
     provider_name: str

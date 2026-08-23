@@ -14,6 +14,8 @@ from app.schemas.operations import (
     OrderDetailResponse,
     OrderCustomerCommsResponse,
     CustomerCommRetryResponse,
+    DeliveryMappingOptionsResponse,
+    DeliveryMappingUpdateRequest,
     OrderQueueResponse,
     OrderSourceReconciliationRetryResponse,
     PackingSlipPdfRequest,
@@ -40,6 +42,7 @@ from app.services.operations import (
     create_print_batch_for_orders,
     get_order_detail,
     get_timeline,
+    list_delivery_mapping_options,
     list_orders_queue,
     mark_ready,
     mark_picked,
@@ -49,6 +52,7 @@ from app.services.operations import (
     retry_order_source_reconciliation,
     return_for_rework,
     send_to_finance_review,
+    update_order_delivery_mapping,
 )
 from app.services.packing_slips import generate_packing_slips_pdf
 from app.services.token_auth import AuthContext
@@ -173,6 +177,33 @@ def order_customer_comms(
     if operation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="order operation not found")
     return fetch_order_customer_comms(operation=operation, auth=auth)
+
+
+@router.get("/{order_operation_id}/delivery-mapping-options", response_model=DeliveryMappingOptionsResponse)
+def order_delivery_mapping_options(
+    order_operation_id: UUID,
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("order.read")),
+) -> DeliveryMappingOptionsResponse:
+    return list_delivery_mapping_options(db, order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/delivery-mapping", response_model=WorkflowMutationResponse)
+def order_update_delivery_mapping(
+    order_operation_id: UUID,
+    payload: DeliveryMappingUpdateRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("order.reconciliation.retry")),
+) -> WorkflowMutationResponse:
+    update_order_delivery_mapping(
+        db,
+        auth=auth,
+        order_operation_id=order_operation_id,
+        delivery_area_code=payload.delivery_area_code,
+        coverage_code=payload.coverage_code,
+        note=payload.note,
+    )
+    return WorkflowMutationResponse(status="delivery_mapping_updated", order_operation_id=order_operation_id)
 
 
 @router.post("/{order_operation_id}/customer-comms/{notification_id}/retry", response_model=CustomerCommRetryResponse)

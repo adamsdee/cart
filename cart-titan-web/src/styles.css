@@ -3234,6 +3234,11 @@ textarea:focus {
   background: #fef2f2;
 }
 
+.ct-detail-note.amber {
+  border-color: #fed7aa;
+  background: #fff7ed;
+}
+
 .ct-id-print-btn-blocked {
   border-color: #fecaca;
   background: #fff5f5;
