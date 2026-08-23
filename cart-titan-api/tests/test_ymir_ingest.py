@@ -6,7 +6,7 @@ from app.api.dependencies import get_db
 from app.config import RuntimeSettings
 from app.db.session import build_engine, build_session_factory
 from app.main import app
-from app.models import Base, DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation, OrderOperationLine
+from app.models import Base, DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation, OrderOperationLine, PaymentTransactionSnapshot
 from app.services.auth_bootstrap import bootstrap_auth
 from app.services.source_reconciliation import SourceReconciliationResult
 
@@ -504,6 +504,13 @@ def test_ymir_ingest_clears_existing_payment_hold_from_gateway_capture() -> None
     assert operation.payment_state == "cleared"
     assert operation.is_actionable is True
     assert operation.payment_cleared_at is not None
+    snapshot = session.query(PaymentTransactionSnapshot).filter(PaymentTransactionSnapshot.order_operation_id == operation.id).one()
+    assert snapshot.payment_provider_code == "paystack"
+    assert snapshot.provider_transaction_ref == "paystack_ref_505228"
+    assert snapshot.amount_captured == operation.order_total_amount
+    assert snapshot.currency_code == "NGN"
+    assert snapshot.payment_status == "captured"
+    assert snapshot.verification_status == "verified"
 
     app.dependency_overrides.clear()
 

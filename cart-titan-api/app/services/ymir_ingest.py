@@ -10,6 +10,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.models.operations import DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation, OrderOperationLine
+from app.models.resolutions import PaymentTransactionSnapshot
 from app.repositories.operations import get_order_operation_by_source
 from app.services.service_levels import canonical_service_level_code
 from app.services.source_reconciliation import fetch_source_reconciliation_envelope
@@ -113,6 +114,14 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     )
     db.add(operation)
     db.flush()
+    _upsert_payment_snapshot_from_ymir(
+        db,
+        operation=operation,
+        payload=payload,
+        envelope=envelope,
+        occurred_at=occurred_at,
+        payment_state=payment_state,
+    )
     anomaly_note = _free_delivery_anomaly_note(payload, checkout_delivery_charge)
     if anomaly_note is not None:
         db.add(
@@ -204,6 +213,18 @@ def _update_existing_operation_from_ymir(
         if operation.is_actionable != next_actionable:
             operation.is_actionable = next_actionable
             updated = True
+    if payment_state is not None:
+        updated = (
+            _upsert_payment_snapshot_from_ymir(
+                db,
+                operation=operation,
+                payload=payload,
+                envelope=envelope,
+                occurred_at=occurred_at,
+                payment_state=payment_state,
+            )
+            or updated
+        )
 
     route_code = _text_or_none(payload.get("route_code"))
     route_name = _text_or_none(payload.get("route_name"))
@@ -434,6 +455,205 @@ def _replace_operation_lines(db: Session, *, operation: OrderOperation, line_ite
             )
         )
     return line_total
+
+
+def _upsert_payment_snapshot_from_ymir(
+    db: Session,
+    *,
+    operation: OrderOperation,
+    payload: dict,
+    envelope: dict,
+    occurred_at: datetime | None,
+    payment_state: str | None,
+) -> bool:
+    if not _has_payment_evidence_payload(payload):
+        return False
+
+    provider_code = (
+        _text_or_none(payload.get("payment_gateway_code"))
+        or _text_or_none(payload.get("gateway_code"))
+        or _text_or_none(payload.get("payment_provider_code"))
+        or _text_or_none(payload.get("payment_method_code"))
+        or "unknown"
+    ).lower()
+    provider_transaction_ref = (
+        _text_or_none(payload.get("payment_reference"))
+        or _text_or_none(payload.get("provider_transaction_ref"))
+        or _text_or_none(payload.get("provider_transaction_reference"))
+        or _text_or_none(payload.get("transaction_reference"))
+    )
+    provider_payment_id = _text_or_none(payload.get("provider_payment_id")) or _text_or_none(
+        payload.get("provider_transaction_reference")
+    )
+    channel_transaction_ref = _text_or_none(payload.get("channel_transaction_ref")) or _text_or_none(envelope.get("external_id"))
+    merchant_reference = (
+        _text_or_none(payload.get("merchant_reference"))
+        or _text_or_none(payload.get("canonical_order_ref"))
+        or _text_or_none(envelope.get("canonical_ref"))
+    )
+    amount_authorized = (
+        _decimal_or_none(payload.get("amount_authorized"))
+        or _decimal_or_none(payload.get("amount_expected"))
+        or _decimal_or_none(payload.get("expected_amount"))
+    )
+    amount_captured = (
+        _decimal_or_none(payload.get("amount_captured"))
+        or _decimal_or_none(payload.get("amount_verified"))
+        or _decimal_or_none(payload.get("verified_amount"))
+        or _decimal_or_none(payload.get("captured_amount"))
+        or (operation.order_total_amount if payment_state == "cleared" and operation.order_total_amount > 0 else None)
+    )
+    raw_payment_state = _text_or_none(payload.get("payment_state"))
+    gateway_status = _text_or_none(payload.get("gateway_status_raw"))
+    payment_status = (gateway_status or raw_payment_state or payment_state or "unknown").lower()
+    verification_status = _derive_payment_verification_status(payment_state=payment_state, payment_status=payment_status)
+    verified_at = _parse_datetime(payload.get("verified_at")) or (occurred_at if verification_status == "verified" else None)
+    raw_snapshot = _payment_raw_snapshot(payload=payload, envelope=envelope)
+
+    snapshot = _find_existing_payment_snapshot(
+        db,
+        operation=operation,
+        provider_code=provider_code,
+        provider_transaction_ref=provider_transaction_ref,
+        channel_transaction_ref=channel_transaction_ref,
+    )
+    if snapshot is None:
+        db.add(
+            PaymentTransactionSnapshot(
+                order_operation_id=operation.id,
+                payment_provider_code=provider_code,
+                payment_method_code=_text_or_none(payload.get("payment_method_code")),
+                provider_transaction_ref=provider_transaction_ref,
+                provider_payment_id=provider_payment_id,
+                channel_transaction_ref=channel_transaction_ref,
+                merchant_reference=merchant_reference,
+                amount_authorized=amount_authorized,
+                amount_captured=amount_captured,
+                currency_code=_text_or_none(payload.get("currency_code")) or _text_or_none(payload.get("currency")) or operation.currency_code,
+                payment_status=payment_status,
+                verification_status=verification_status,
+                verified_at=verified_at,
+                verification_source="ymir_ingest",
+                raw_reference_snapshot_json=raw_snapshot,
+            )
+        )
+        return True
+
+    changed = False
+    for field_name, value in {
+        "payment_method_code": _text_or_none(payload.get("payment_method_code")),
+        "provider_payment_id": provider_payment_id,
+        "channel_transaction_ref": channel_transaction_ref,
+        "merchant_reference": merchant_reference,
+        "amount_authorized": amount_authorized,
+        "amount_captured": amount_captured,
+        "currency_code": _text_or_none(payload.get("currency_code")) or _text_or_none(payload.get("currency")) or operation.currency_code,
+        "payment_status": payment_status,
+        "verification_status": verification_status,
+        "verified_at": verified_at,
+        "verification_source": "ymir_ingest",
+        "raw_reference_snapshot_json": raw_snapshot,
+    }.items():
+        if value is not None and getattr(snapshot, field_name) != value:
+            setattr(snapshot, field_name, value)
+            changed = True
+    return changed
+
+
+def _has_payment_evidence_payload(payload: dict) -> bool:
+    return any(
+        _text_or_none(payload.get(field_name)) is not None
+        for field_name in (
+            "payment_gateway_code",
+            "gateway_code",
+            "payment_provider_code",
+            "payment_reference",
+            "provider_transaction_ref",
+            "provider_transaction_reference",
+            "transaction_reference",
+            "provider_payment_id",
+            "channel_transaction_ref",
+            "amount_authorized",
+            "amount_expected",
+            "amount_captured",
+            "amount_verified",
+            "verified_amount",
+            "captured_amount",
+            "gateway_status_raw",
+            "verified_at",
+        )
+    )
+
+
+def _find_existing_payment_snapshot(
+    db: Session,
+    *,
+    operation: OrderOperation,
+    provider_code: str,
+    provider_transaction_ref: str | None,
+    channel_transaction_ref: str | None,
+) -> PaymentTransactionSnapshot | None:
+    query = db.query(PaymentTransactionSnapshot).filter(
+        PaymentTransactionSnapshot.order_operation_id == operation.id,
+        PaymentTransactionSnapshot.payment_provider_code == provider_code,
+    )
+    if provider_transaction_ref is not None:
+        existing = query.filter(PaymentTransactionSnapshot.provider_transaction_ref == provider_transaction_ref).first()
+        if existing is not None:
+            return existing
+    if channel_transaction_ref is not None:
+        existing = query.filter(PaymentTransactionSnapshot.channel_transaction_ref == channel_transaction_ref).first()
+        if existing is not None:
+            return existing
+    return None
+
+
+def _derive_payment_verification_status(*, payment_state: str | None, payment_status: str) -> str:
+    if payment_state == "cleared" or payment_status in {"captured", "paid", "success", "settled"}:
+        return "verified"
+    if payment_status in {"failed", "cancelled", "refunded"}:
+        return payment_status
+    return "pending"
+
+
+def _payment_raw_snapshot(*, payload: dict, envelope: dict) -> dict:
+    raw_gateway_payload = payload.get("raw_gateway_payload_json")
+    return {
+        "source": "ymir_ingest",
+        "envelope_external_id": envelope.get("external_id"),
+        "envelope_canonical_ref": envelope.get("canonical_ref"),
+        "payload": {
+            key: value
+            for key, value in payload.items()
+            if key
+            in {
+                "payment_gateway_code",
+                "gateway_code",
+                "payment_provider_code",
+                "payment_method_code",
+                "payment_reference",
+                "provider_transaction_ref",
+                "provider_transaction_reference",
+                "transaction_reference",
+                "provider_payment_id",
+                "channel_transaction_ref",
+                "merchant_reference",
+                "canonical_order_ref",
+                "amount_authorized",
+                "amount_expected",
+                "amount_captured",
+                "amount_verified",
+                "verified_amount",
+                "captured_amount",
+                "currency",
+                "currency_code",
+                "payment_state",
+                "gateway_status_raw",
+                "verified_at",
+            }
+        },
+        "raw_gateway_payload_json": raw_gateway_payload if isinstance(raw_gateway_payload, dict) else None,
+    }
 
 
 def _ensure_route(
