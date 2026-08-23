@@ -2153,7 +2153,9 @@ textarea:focus {
   top: calc(100% + 8px);
   right: 0;
   width: 340px;
-  z-index: 3;
+  max-height: min(72vh, 720px);
+  overflow-y: auto;
+  z-index: 60;
 }
 
 .order-detail-hero {
@@ -2310,6 +2312,25 @@ textarea:focus {
 
 .order-detail-menu-action {
   width: 100%;
+}
+
+.order-detail-menu-panel .order-detail-menu-action {
+  justify-content: flex-start;
+  min-height: 38px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  box-shadow: none;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.order-detail-menu-panel .order-detail-menu-action.dub-button-outline {
+  background: transparent;
+}
+
+.order-detail-menu-panel .order-detail-menu-action:hover {
+  background: #f6f7f9;
 }
 
 .order-detail-menu-disclosure {
@@ -3152,7 +3173,7 @@ textarea:focus {
 .ct-order-detail-page .ct-id-band {
   position: relative;
   top: auto;
-  z-index: 1;
+  z-index: 40;
   padding: 22px 24px 18px;
   background: #ffffff;
   backdrop-filter: none;
