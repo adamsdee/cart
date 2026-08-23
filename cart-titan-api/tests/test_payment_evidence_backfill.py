@@ -91,6 +91,29 @@ def test_backfill_payment_evidence_counts_source_envelopes_without_payment_data(
     assert session.query(PaymentTransactionSnapshot).count() == 0
 
 
+def test_backfill_payment_evidence_reports_unavailable_reasons(monkeypatch) -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+    _seed_paid_order_missing_payment_snapshot(session, external_order_ref="505230")
+
+    def fake_source_reconciliation(operation):
+        return SourceReconciliationResult(
+            status="unavailable",
+            source_ref=f"woo_order:{operation.external_order_ref}",
+            reason="Ymir source reconciliation bridge is not configured.",
+        )
+
+    monkeypatch.setattr("app.services.payment_evidence_backfill.fetch_source_reconciliation_envelope", fake_source_reconciliation)
+
+    result = backfill_payment_evidence_from_ymir(session)
+
+    assert result.scanned == 1
+    assert result.unavailable == 1
+    assert result.unavailable_reasons == {"Ymir source reconciliation bridge is not configured.": 1}
+    assert session.query(PaymentTransactionSnapshot).count() == 0
+
+
 def _seed_paid_order_missing_payment_snapshot(session, *, external_order_ref: str) -> None:
     session.add(
         FulfillmentRoute(
