@@ -66,11 +66,23 @@ def fetch_source_reconciliation_envelope(operation: OrderOperation) -> SourceRec
             )
         response.raise_for_status()
         payload = response.json()
-    except (httpx.HTTPError, ValueError):
+    except httpx.HTTPStatusError as exc:
         return SourceReconciliationResult(
             status="unavailable",
             source_ref=source_ref,
-            reason="Ymir source reconciliation is temporarily unavailable.",
+            reason=f"Ymir source reconciliation returned HTTP {exc.response.status_code}.",
+        )
+    except httpx.RequestError as exc:
+        return SourceReconciliationResult(
+            status="unavailable",
+            source_ref=source_ref,
+            reason=f"Ymir source reconciliation request failed: {exc.__class__.__name__}.",
+        )
+    except ValueError:
+        return SourceReconciliationResult(
+            status="unavailable",
+            source_ref=source_ref,
+            reason="Ymir source reconciliation returned invalid JSON.",
         )
 
     envelope = payload.get("envelope") if isinstance(payload, dict) else None
