@@ -4638,6 +4638,19 @@ const renderCustomerCommsPage = () => {
   `;
 };
 
+const renderOrderMenuAction = ({ action, label, description, icon, caseId }) => {
+  const caseAttr = caseId ? ` data-case-id="${escapeHtml(caseId)}"` : "";
+  return `
+    <button class="order-detail-menu-item order-detail-menu-action" data-action="${escapeHtml(action)}"${caseAttr}>
+      <span class="order-detail-menu-icon">${escapeHtml(icon)}</span>
+      <span class="order-detail-menu-text">
+        <strong>${escapeHtml(label)}</strong>
+        <span>${escapeHtml(description)}</span>
+      </span>
+    </button>
+  `;
+};
+
 const renderOrderDetailPage = () => {
   const detail = state.activeDetail;
   if (!detail) return "";
@@ -4650,19 +4663,62 @@ const renderOrderDetailPage = () => {
   const printDisabled = printReadiness.state === "blocked";
   const printButtonAttrs = printDisabled ? `disabled aria-disabled="true" title="${escapeHtml(printReadiness.reason)}"` : "";
   const workflowActions = [
-    detail.current_status === "ready_to_pack" && can("order.pack.mark") ? `<button class="dub-button dub-button-primary order-detail-menu-action" data-action="mark-picked">Mark picked</button>` : "",
-    detail.current_status === "picked" && can("qc.perform") ? `<button class="dub-button dub-button-primary order-detail-menu-action" data-action="mark-ready">Mark ready</button>` : "",
-    detail.current_status === "picked" && can("qc.perform") ? `<button class="dub-button dub-button-outline order-detail-menu-action" data-action="rework">Return for rework</button>` : "",
+    detail.current_status === "ready_to_pack" && can("order.pack.mark")
+      ? renderOrderMenuAction({
+          action: "mark-picked",
+          label: "Mark picked",
+          description: "Move this ready-to-pack order into the picked lane.",
+          icon: "✓",
+        })
+      : "",
+    detail.current_status === "picked" && can("qc.perform")
+      ? renderOrderMenuAction({
+          action: "mark-ready",
+          label: "Mark ready",
+          description: "Confirm QC passed and move the order to ready.",
+          icon: "✓",
+        })
+      : "",
+    detail.current_status === "picked" && can("qc.perform")
+      ? renderOrderMenuAction({
+          action: "rework",
+          label: "Return for rework",
+          description: "Send the order back when QC finds a packing issue.",
+          icon: "↶",
+        })
+      : "",
   ].filter(Boolean);
   const secondaryActions = [
     can("resolution.case.create")
-      ? `<button class="dub-button dub-button-outline order-detail-menu-action" data-action="cancel-case">Open cancellation case</button>`
+      ? renderOrderMenuAction({
+          action: "cancel-case",
+          label: "Open cancellation case",
+          description: "Create a resolution case instead of directly cancelling the order.",
+          icon: "!",
+        })
       : "",
     canFinanceLane() && detail.current_status !== "finance_review"
-      ? `<button class="dub-button dub-button-outline order-detail-menu-action" data-action="send-finance-review">Send to finance review</button>`
+      ? renderOrderMenuAction({
+          action: "send-finance-review",
+          label: "Send to finance review",
+          description: "Move the order into the finance review lane.",
+          icon: "₦",
+        })
       : "",
     caseId && canFinance
-      ? `<button class="dub-button dub-button-outline order-detail-menu-action" data-action="approve-case" data-case-id="${caseId}">Approve case</button><button class="dub-button dub-button-outline order-detail-menu-action" data-action="refund-effect" data-case-id="${caseId}">Record refund</button>`
+      ? `${renderOrderMenuAction({
+          action: "approve-case",
+          label: "Approve case",
+          description: "Approve the active resolution case for this order.",
+          icon: "✓",
+          caseId,
+        })}${renderOrderMenuAction({
+          action: "refund-effect",
+          label: "Record refund",
+          description: "Record the refund effect tied to this resolution case.",
+          icon: "₦",
+          caseId,
+        })}`
       : "",
   ]
     .filter(Boolean)
@@ -4670,7 +4726,7 @@ const renderOrderDetailPage = () => {
   const orderActionMenu = [
     workflowActions.length
       ? `
-        <div class="order-detail-menu-group">
+        <div class="order-detail-menu-section">
           <p class="order-detail-menu-label">Workflow actions</p>
           <div class="order-detail-menu-stack">
             ${workflowActions.join("")}
@@ -4680,7 +4736,7 @@ const renderOrderDetailPage = () => {
       : "",
     secondaryActions
       ? `
-        <div class="order-detail-menu-group">
+        <div class="order-detail-menu-section">
           <p class="order-detail-menu-label">Cases and exceptions</p>
           <div class="order-detail-menu-stack">
             ${secondaryActions}
@@ -4690,75 +4746,94 @@ const renderOrderDetailPage = () => {
       : "",
     can("print_batch.create") && printCount
       ? `
-        <details class="order-detail-menu-disclosure" data-slip-tools>
-          <summary>Packing slip tools</summary>
-          <div class="order-detail-menu-copy">View the latest printed slip from here.</div>
+        <div class="order-detail-menu-section">
+          <p class="order-detail-menu-label">Packing slip tools</p>
           <div class="order-detail-menu-stack">
-            <button class="dub-button dub-button-outline order-detail-menu-action" data-action="view-slip">View slip</button>
+            ${renderOrderMenuAction({
+              action: "view-slip",
+              label: "View slip",
+              description: "Open the latest printed packing slip for this order.",
+              icon: "▤",
+            })}
           </div>
-        </details>
+        </div>
       `
       : "",
     canFinanceLane()
       ? `
-        <details class="order-detail-menu-disclosure" data-finance-note-panel>
-          <summary>Finance note</summary>
-          <form class="detail-note-form order-detail-note-form order-detail-menu-form" data-finance-note-form>
-            <label>Finance note<textarea name="note" rows="4" maxlength="500" placeholder="Add a note explaining this finance step..." data-finance-note-input></textarea></label>
-            <div class="detail-note-meta"><span class="detail-note-counter" data-finance-note-counter>0 / 500</span></div>
-            <div class="detail-form-actions">
-              <button class="dub-button dub-button-outline" type="submit">Save finance note</button>
+        <div class="order-detail-menu-section">
+          <p class="order-detail-menu-label">Finance</p>
+          <details class="order-detail-menu-disclosure" data-finance-note-panel>
+            <summary class="order-detail-menu-item">
+              <span class="order-detail-menu-icon">✎</span>
+              <span class="order-detail-menu-text"><strong>Finance note</strong><span>Add or update a finance-only note.</span></span>
+            </summary>
+            <div class="order-detail-menu-disclosure-body">
+              <form class="detail-note-form order-detail-note-form order-detail-menu-form" data-finance-note-form>
+                <label>Finance note<textarea name="note" rows="4" maxlength="500" placeholder="Add a note explaining this finance step..." data-finance-note-input></textarea></label>
+                <div class="detail-note-meta"><span class="detail-note-counter" data-finance-note-counter>0 / 500</span></div>
+                <div class="detail-form-actions">
+                  <button class="dub-button dub-button-outline" type="submit">Save finance note</button>
+                </div>
+              </form>
             </div>
-          </form>
-        </details>
-      `
-      : "",
-    showManualReview
-      ? `
-        <details class="order-detail-menu-disclosure" data-finance-tools>
-          <summary>Manual payment review exception</summary>
-          <div class="order-detail-menu-copy">Use this only when Ymir or the payment relay has not yet populated the right payment or settlement truth.</div>
-          <form class="detail-form-grid order-detail-menu-form" data-finance-payment-form>
-            <div class="detail-system-copy detail-form-span">
-              <strong>Provider source</strong>
-              <span>Manual review is inferred by Cart Titan for this tool. Provider code is not operator-editable here.</span>
-            </div>
-            <label>Payment method
-              <select name="payment_method_code">
-                ${renderOptions(financePaymentMethodOptions, latestPayment?.payment_method_code || "card")}
-              </select>
-            </label>
-            <label>Provider reference<input name="provider_transaction_ref" value="${latestPayment?.provider_transaction_ref || ""}" /></label>
-            <label class="detail-form-span">Captured amount
-              <div class="money-input-row">
-                <select name="currency_code">
-                  ${renderOptions(financeCurrencyOptions.map((value) => ({ value, label: value })), detail.currency_code || latestPayment?.currency_code || "NGN")}
-                </select>
-                <input name="amount_captured" type="number" inputmode="decimal" min="0" step="0.01" value="${latestPayment?.amount_captured || ""}" placeholder="0.00" />
-              </div>
-            </label>
-            <label>Verification
-              <select name="verification_status">
-                <option value="verified" ${selectedAttr(latestPayment?.verification_status || "verified", "verified")}>Verified</option>
-                <option value="mismatch" ${selectedAttr(latestPayment?.verification_status, "mismatch")}>Mismatch</option>
-                <option value="missing_reference" ${selectedAttr(latestPayment?.verification_status, "missing_reference")}>Missing reference</option>
-              </select>
-            </label>
-            <label>Payment state
-              <select name="payment_status">
-                ${renderOptions(financePaymentStatusOptions, latestPayment?.payment_status || "success")}
-              </select>
-            </label>
-            <label>Settlement state
-              <select name="settlement_status">
-                ${renderOptions(financeSettlementStatusOptions, latestPayment?.settlement_status || "")}
-              </select>
-            </label>
-            <div class="detail-form-actions">
-              <button class="dub-button dub-button-primary" type="submit">Record payment review</button>
-            </div>
-          </form>
-        </details>
+          </details>
+          ${
+            showManualReview
+              ? `
+                <details class="order-detail-menu-disclosure" data-finance-tools>
+                  <summary class="order-detail-menu-item">
+                    <span class="order-detail-menu-icon">◎</span>
+                    <span class="order-detail-menu-text"><strong>Manual payment review exception</strong><span>Only surfaced when the order is flagged for manual payment review.</span></span>
+                  </summary>
+                  <div class="order-detail-menu-disclosure-body">
+                    <div class="order-detail-menu-copy">Use this only when Ymir or the payment relay has not yet populated the right payment or settlement truth.</div>
+                    <form class="detail-form-grid order-detail-menu-form" data-finance-payment-form>
+                      <div class="detail-system-copy detail-form-span">
+                        <strong>Provider source</strong>
+                        <span>Manual review is inferred by Cart Titan for this tool. Provider code is not operator-editable here.</span>
+                      </div>
+                      <label>Payment method
+                        <select name="payment_method_code">
+                          ${renderOptions(financePaymentMethodOptions, latestPayment?.payment_method_code || "card")}
+                        </select>
+                      </label>
+                      <label>Provider reference<input name="provider_transaction_ref" value="${latestPayment?.provider_transaction_ref || ""}" /></label>
+                      <label class="detail-form-span">Captured amount
+                        <div class="money-input-row">
+                          <select name="currency_code">
+                            ${renderOptions(financeCurrencyOptions.map((value) => ({ value, label: value })), detail.currency_code || latestPayment?.currency_code || "NGN")}
+                          </select>
+                          <input name="amount_captured" type="number" inputmode="decimal" min="0" step="0.01" value="${latestPayment?.amount_captured || ""}" placeholder="0.00" />
+                        </div>
+                      </label>
+                      <label>Verification
+                        <select name="verification_status">
+                          <option value="verified" ${selectedAttr(latestPayment?.verification_status || "verified", "verified")}>Verified</option>
+                          <option value="mismatch" ${selectedAttr(latestPayment?.verification_status, "mismatch")}>Mismatch</option>
+                          <option value="missing_reference" ${selectedAttr(latestPayment?.verification_status, "missing_reference")}>Missing reference</option>
+                        </select>
+                      </label>
+                      <label>Payment state
+                        <select name="payment_status">
+                          ${renderOptions(financePaymentStatusOptions, latestPayment?.payment_status || "success")}
+                        </select>
+                      </label>
+                      <label>Settlement state
+                        <select name="settlement_status">
+                          ${renderOptions(financeSettlementStatusOptions, latestPayment?.settlement_status || "")}
+                        </select>
+                      </label>
+                      <div class="detail-form-actions">
+                        <button class="dub-button dub-button-primary" type="submit">Record payment review</button>
+                      </div>
+                    </form>
+                  </div>
+                </details>
+              `
+              : ""
+          }
+        </div>
       `
       : "",
   ]
@@ -4878,19 +4953,62 @@ const renderDetailDrawer = () => {
   const printDisabled = printReadiness.state === "blocked";
   const printButtonAttrs = printDisabled ? `disabled aria-disabled="true" title="${escapeHtml(printReadiness.reason)}"` : "";
   const workflowActions = [
-    detail.current_status === "ready_to_pack" && can("order.pack.mark") ? `<button class="dub-button dub-button-primary order-detail-menu-action" data-action="mark-picked">Mark picked</button>` : "",
-    detail.current_status === "picked" && can("qc.perform") ? `<button class="dub-button dub-button-primary order-detail-menu-action" data-action="mark-ready">Mark ready</button>` : "",
-    detail.current_status === "picked" && can("qc.perform") ? `<button class="dub-button dub-button-outline order-detail-menu-action" data-action="rework">Return for rework</button>` : "",
+    detail.current_status === "ready_to_pack" && can("order.pack.mark")
+      ? renderOrderMenuAction({
+          action: "mark-picked",
+          label: "Mark picked",
+          description: "Move this ready-to-pack order into the picked lane.",
+          icon: "✓",
+        })
+      : "",
+    detail.current_status === "picked" && can("qc.perform")
+      ? renderOrderMenuAction({
+          action: "mark-ready",
+          label: "Mark ready",
+          description: "Confirm QC passed and move the order to ready.",
+          icon: "✓",
+        })
+      : "",
+    detail.current_status === "picked" && can("qc.perform")
+      ? renderOrderMenuAction({
+          action: "rework",
+          label: "Return for rework",
+          description: "Send the order back when QC finds a packing issue.",
+          icon: "↶",
+        })
+      : "",
   ].filter(Boolean);
   const secondaryActions = [
     can("resolution.case.create")
-      ? `<button class="dub-button dub-button-outline order-detail-menu-action" data-action="cancel-case">Open cancellation case</button>`
+      ? renderOrderMenuAction({
+          action: "cancel-case",
+          label: "Open cancellation case",
+          description: "Create a resolution case instead of directly cancelling the order.",
+          icon: "!",
+        })
       : "",
     canFinanceLane() && detail.current_status !== "finance_review"
-      ? `<button class="dub-button dub-button-outline order-detail-menu-action" data-action="send-finance-review">Send to finance review</button>`
+      ? renderOrderMenuAction({
+          action: "send-finance-review",
+          label: "Send to finance review",
+          description: "Move the order into the finance review lane.",
+          icon: "₦",
+        })
       : "",
     caseId && canFinance
-      ? `<button class="dub-button dub-button-outline order-detail-menu-action" data-action="approve-case" data-case-id="${caseId}">Approve case</button><button class="dub-button dub-button-outline order-detail-menu-action" data-action="refund-effect" data-case-id="${caseId}">Record refund</button>`
+      ? `${renderOrderMenuAction({
+          action: "approve-case",
+          label: "Approve case",
+          description: "Approve the active resolution case for this order.",
+          icon: "✓",
+          caseId,
+        })}${renderOrderMenuAction({
+          action: "refund-effect",
+          label: "Record refund",
+          description: "Record the refund effect tied to this resolution case.",
+          icon: "₦",
+          caseId,
+        })}`
       : "",
   ]
     .filter(Boolean)
@@ -4903,7 +5021,7 @@ const renderDetailDrawer = () => {
   const orderActionMenu = [
     workflowActions.length
       ? `
-        <div class="order-detail-menu-group">
+        <div class="order-detail-menu-section">
           <p class="order-detail-menu-label">Workflow actions</p>
           <div class="order-detail-menu-stack">
             ${workflowActions.join("")}
@@ -4913,7 +5031,7 @@ const renderDetailDrawer = () => {
       : "",
     secondaryActions
       ? `
-        <div class="order-detail-menu-group">
+        <div class="order-detail-menu-section">
           <p class="order-detail-menu-label">Cases and exceptions</p>
           <div class="order-detail-menu-stack">
             ${secondaryActions}
@@ -4923,75 +5041,94 @@ const renderDetailDrawer = () => {
       : "",
     can("print_batch.create") && printCount
       ? `
-        <details class="order-detail-menu-disclosure" data-slip-tools>
-          <summary>Packing slip tools</summary>
-          <div class="order-detail-menu-copy">View the latest printed slip from here.</div>
+        <div class="order-detail-menu-section">
+          <p class="order-detail-menu-label">Packing slip tools</p>
           <div class="order-detail-menu-stack">
-            <button class="dub-button dub-button-outline order-detail-menu-action" data-action="view-slip">View slip</button>
+            ${renderOrderMenuAction({
+              action: "view-slip",
+              label: "View slip",
+              description: "Open the latest printed packing slip for this order.",
+              icon: "▤",
+            })}
           </div>
-        </details>
+        </div>
       `
       : "",
     canFinanceLane()
       ? `
-        <details class="order-detail-menu-disclosure" data-finance-note-panel>
-          <summary>Finance note</summary>
-          <form class="detail-note-form order-detail-note-form order-detail-menu-form" data-finance-note-form>
-            <label>Finance note<textarea name="note" rows="4" maxlength="500" placeholder="Add a note explaining this finance step..." data-finance-note-input></textarea></label>
-            <div class="detail-note-meta"><span class="detail-note-counter" data-finance-note-counter>0 / 500</span></div>
-            <div class="detail-form-actions">
-              <button class="dub-button dub-button-outline" type="submit">Save finance note</button>
+        <div class="order-detail-menu-section">
+          <p class="order-detail-menu-label">Finance</p>
+          <details class="order-detail-menu-disclosure" data-finance-note-panel>
+            <summary class="order-detail-menu-item">
+              <span class="order-detail-menu-icon">✎</span>
+              <span class="order-detail-menu-text"><strong>Finance note</strong><span>Add or update a finance-only note.</span></span>
+            </summary>
+            <div class="order-detail-menu-disclosure-body">
+              <form class="detail-note-form order-detail-note-form order-detail-menu-form" data-finance-note-form>
+                <label>Finance note<textarea name="note" rows="4" maxlength="500" placeholder="Add a note explaining this finance step..." data-finance-note-input></textarea></label>
+                <div class="detail-note-meta"><span class="detail-note-counter" data-finance-note-counter>0 / 500</span></div>
+                <div class="detail-form-actions">
+                  <button class="dub-button dub-button-outline" type="submit">Save finance note</button>
+                </div>
+              </form>
             </div>
-          </form>
-        </details>
-      `
-      : "",
-    showManualReview
-      ? `
-        <details class="order-detail-menu-disclosure" data-finance-tools>
-          <summary>Manual payment review exception</summary>
-          <div class="order-detail-menu-copy">Use this only when Ymir or the payment relay has not yet populated the right payment or settlement truth.</div>
-          <form class="detail-form-grid order-detail-menu-form" data-finance-payment-form>
-            <div class="detail-system-copy detail-form-span">
-              <strong>Provider source</strong>
-              <span>Manual review is inferred by Cart Titan for this tool. Provider code is not operator-editable here.</span>
-            </div>
-            <label>Payment method
-              <select name="payment_method_code">
-                ${renderOptions(financePaymentMethodOptions, latestPayment?.payment_method_code || "card")}
-              </select>
-            </label>
-            <label>Provider reference<input name="provider_transaction_ref" value="${latestPayment?.provider_transaction_ref || ""}" /></label>
-            <label class="detail-form-span">Captured amount
-              <div class="money-input-row">
-                <select name="currency_code">
-                  ${renderOptions(financeCurrencyOptions.map((value) => ({ value, label: value })), detail.currency_code || latestPayment?.currency_code || "NGN")}
-                </select>
-                <input name="amount_captured" type="number" inputmode="decimal" min="0" step="0.01" value="${latestPayment?.amount_captured || ""}" placeholder="0.00" />
-              </div>
-            </label>
-            <label>Verification
-              <select name="verification_status">
-                <option value="verified" ${selectedAttr(latestPayment?.verification_status || "verified", "verified")}>Verified</option>
-                <option value="mismatch" ${selectedAttr(latestPayment?.verification_status, "mismatch")}>Mismatch</option>
-                <option value="missing_reference" ${selectedAttr(latestPayment?.verification_status, "missing_reference")}>Missing reference</option>
-              </select>
-            </label>
-            <label>Payment state
-              <select name="payment_status">
-                ${renderOptions(financePaymentStatusOptions, latestPayment?.payment_status || "success")}
-              </select>
-            </label>
-            <label>Settlement state
-              <select name="settlement_status">
-                ${renderOptions(financeSettlementStatusOptions, latestPayment?.settlement_status || "")}
-              </select>
-            </label>
-            <div class="detail-form-actions">
-              <button class="dub-button dub-button-primary" type="submit">Record payment review</button>
-            </div>
-          </form>
-        </details>
+          </details>
+          ${
+            showManualReview
+              ? `
+                <details class="order-detail-menu-disclosure" data-finance-tools>
+                  <summary class="order-detail-menu-item">
+                    <span class="order-detail-menu-icon">◎</span>
+                    <span class="order-detail-menu-text"><strong>Manual payment review exception</strong><span>Only surfaced when the order is flagged for manual payment review.</span></span>
+                  </summary>
+                  <div class="order-detail-menu-disclosure-body">
+                    <div class="order-detail-menu-copy">Use this only when Ymir or the payment relay has not yet populated the right payment or settlement truth.</div>
+                    <form class="detail-form-grid order-detail-menu-form" data-finance-payment-form>
+                      <div class="detail-system-copy detail-form-span">
+                        <strong>Provider source</strong>
+                        <span>Manual review is inferred by Cart Titan for this tool. Provider code is not operator-editable here.</span>
+                      </div>
+                      <label>Payment method
+                        <select name="payment_method_code">
+                          ${renderOptions(financePaymentMethodOptions, latestPayment?.payment_method_code || "card")}
+                        </select>
+                      </label>
+                      <label>Provider reference<input name="provider_transaction_ref" value="${latestPayment?.provider_transaction_ref || ""}" /></label>
+                      <label class="detail-form-span">Captured amount
+                        <div class="money-input-row">
+                          <select name="currency_code">
+                            ${renderOptions(financeCurrencyOptions.map((value) => ({ value, label: value })), detail.currency_code || latestPayment?.currency_code || "NGN")}
+                          </select>
+                          <input name="amount_captured" type="number" inputmode="decimal" min="0" step="0.01" value="${latestPayment?.amount_captured || ""}" placeholder="0.00" />
+                        </div>
+                      </label>
+                      <label>Verification
+                        <select name="verification_status">
+                          <option value="verified" ${selectedAttr(latestPayment?.verification_status || "verified", "verified")}>Verified</option>
+                          <option value="mismatch" ${selectedAttr(latestPayment?.verification_status, "mismatch")}>Mismatch</option>
+                          <option value="missing_reference" ${selectedAttr(latestPayment?.verification_status, "missing_reference")}>Missing reference</option>
+                        </select>
+                      </label>
+                      <label>Payment state
+                        <select name="payment_status">
+                          ${renderOptions(financePaymentStatusOptions, latestPayment?.payment_status || "success")}
+                        </select>
+                      </label>
+                      <label>Settlement state
+                        <select name="settlement_status">
+                          ${renderOptions(financeSettlementStatusOptions, latestPayment?.settlement_status || "")}
+                        </select>
+                      </label>
+                      <div class="detail-form-actions">
+                        <button class="dub-button dub-button-primary" type="submit">Record payment review</button>
+                      </div>
+                    </form>
+                  </div>
+                </details>
+              `
+              : ""
+          }
+        </div>
       `
       : "",
   ]
@@ -5697,8 +5834,9 @@ const bindEvents = () => {
       return;
     }
 
-    if (target.matches("[data-action]")) {
-      await handleAction(target.dataset.action, target.dataset.caseId);
+    const actionTarget = target.closest("[data-action]");
+    if (actionTarget) {
+      await handleAction(actionTarget.dataset.action, actionTarget.dataset.caseId);
       return;
     }
 
