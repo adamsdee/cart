@@ -648,6 +648,17 @@ li {
   font-size: 13px;
 }
 
+.surface-row-note {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid #f3d2bd;
+  border-radius: 8px;
+  background: #fff7ed;
+  color: #854f0b;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 .surface-status-row {
   display: flex;
   flex-wrap: wrap;

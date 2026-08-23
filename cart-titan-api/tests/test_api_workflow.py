@@ -1090,7 +1090,7 @@ def test_dispatch_handover_provider_update_and_delivery_cost_flow() -> None:
 
         assigned = dispatch.post(
             f"/deliveries/{operation.id}/assign-provider",
-            json={"provider_code": "fez", "provider_mode": "sheet_update", "estimated_delivery_cost_amount": "3000.00"},
+            json={"provider_code": "fez", "estimated_delivery_cost_amount": "3000.00", "note": "Call customer before arrival."},
         )
         assert assigned.status_code == 200
         assignment_id = assigned.json()["status"].removeprefix("provider_assignment:")
@@ -1260,6 +1260,7 @@ def test_provider_workspace_status_updates_are_logged_with_provider_actor_type()
                 assignment_status="assigned",
                 assigned_by="dispatch@buybetter.ng",
                 assigned_at=datetime.now(UTC) - timedelta(minutes=20),
+                note="Use the estate service gate.",
             )
         )
         session.add(
@@ -1278,6 +1279,10 @@ def test_provider_workspace_status_updates_are_logged_with_provider_actor_type()
 
         provider_client = _client_with_seed(session)
         _login(provider_client, "provider@buybetter.ng")
+
+        workspace_orders = provider_client.get("/provider-workspace/orders")
+        assert workspace_orders.status_code == 200
+        assert workspace_orders.json()["items"][0]["provider_instruction"] == "Use the estate service gate."
 
         status_update = provider_client.post(
             f"/provider-workspace/orders/{operation.id}/status-update",

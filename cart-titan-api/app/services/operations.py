@@ -402,6 +402,7 @@ def list_provider_workspace_orders(db: Session, *, auth: AuthContext) -> Provide
                 current_status=context.operation.current_status,
                 latest_provider_code=latest_assignment.provider_code,
                 provider_assignment_id=latest_assignment.id,
+                provider_instruction=latest_assignment.note,
                 actual_delivery_cost_amount=latest_assignment.actual_delivery_cost_amount,
             )
         )
@@ -1379,7 +1380,7 @@ def assign_provider(
     auth: AuthContext,
     order_operation_id: UUID,
     provider_code: str,
-    provider_mode: str,
+    provider_mode: str | None,
     estimated_delivery_cost_amount: Decimal | None,
     note: str | None,
 ) -> UUID:
@@ -1399,7 +1400,7 @@ def assign_provider(
     )
     if not is_supported:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=blocked_reason or "provider cannot be assigned")
-    if provider_mode != provider.provider_mode:
+    if provider_mode and provider_mode != provider.provider_mode:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="provider mode does not match provider configuration")
     row = create_provider_assignment(
         db,

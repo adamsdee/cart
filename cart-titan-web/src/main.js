@@ -125,7 +125,7 @@ if (!app) {
   throw new Error("Cart Titan app root was not found");
 }
 
-const workspaceSurface = detectWorkspaceSurface(window.location.hostname);
+const workspaceSurface = detectWorkspaceSurface(window.location.hostname, window.location.pathname);
 
 const navItems = [
   { key: "overview", label: "Overview" },
@@ -1222,7 +1222,7 @@ const financePaymentFormPayload = (form) => {
 
 const deliveryAssignmentFormPayload = (form) => ({
   provider_code: form.querySelector('[name="provider_code"]')?.value || "",
-  provider_mode: form.querySelector('[name="provider_mode"]')?.value || "",
+  provider_mode: form.querySelector('[name="provider_code"]')?.selectedOptions?.[0]?.dataset.providerMode || "",
   estimated_delivery_cost_amount: form.querySelector('[name="estimated_delivery_cost_amount"]')?.value?.trim() || null,
   note: form.querySelector('[name="note"]')?.value || "",
 });
@@ -4212,7 +4212,7 @@ const renderDeliveryWorkspace = (detail) => {
                           .map(
                             (item) => `
                               <option value="${item.provider_code}" data-provider-mode="${item.provider_mode}">
-                                ${item.provider_name} · ${titleCase(item.provider_mode)}
+                                ${item.provider_name} · ${escapeHtml(renderProviderModeBadge(item))}
                               </option>
                             `,
                           )
@@ -4221,14 +4221,11 @@ const renderDeliveryWorkspace = (detail) => {
                   }
                 </select>
               </label>
-              <label>Provider mode
-                <input name="provider_mode" data-delivery-provider-mode value="${assignmentOptions[0]?.provider_mode || ""}" readonly />
-              </label>
-              <label>Estimated delivery cost
+              <label>Internal delivery estimate
                 <input name="estimated_delivery_cost_amount" type="number" min="0" step="0.01" placeholder="3200.00" />
               </label>
-              <label>Dispatch note
-                <input name="note" placeholder="Assign based on approved route and availability" />
+              <label class="detail-form-span">Provider instruction
+                <input name="note" placeholder="Instruction visible to this provider after handover" />
               </label>
               <div class="detail-form-actions detail-form-actions-span">
                 <button class="dub-button dub-button-primary" type="submit" ${assignmentOptions.length ? "" : "disabled"}>Assign provider</button>
@@ -5987,18 +5984,6 @@ const bindEvents = () => {
     if (target.checked) state.selectedFinanceIds.add(target.dataset.selectFinance);
     else state.selectedFinanceIds.delete(target.dataset.selectFinance);
     render();
-  });
-
-  app.addEventListener("change", (event) => {
-    const target = event.target;
-    if (!(target instanceof HTMLSelectElement)) return;
-    if (!target.matches("[data-delivery-provider-select]")) return;
-    const form = target.closest("form");
-    const selectedOption = target.selectedOptions?.[0];
-    const modeField = form?.querySelector('[data-delivery-provider-mode]');
-    if (modeField instanceof HTMLInputElement) {
-      modeField.value = selectedOption?.dataset.providerMode || "";
-    }
   });
 
   app.addEventListener("change", (event) => {

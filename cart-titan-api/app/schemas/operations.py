@@ -443,7 +443,7 @@ class StatusOverrideRequest(BaseModel):
 
 class ProviderAssignmentRequest(BaseModel):
     provider_code: str
-    provider_mode: str
+    provider_mode: str | None = None
     estimated_delivery_cost_amount: Decimal | None = None
     note: str | None = None
 
@@ -553,6 +553,7 @@ class ProviderWorkspaceOrderResponse(BaseModel):
     current_status: str
     latest_provider_code: str | None
     provider_assignment_id: UUID
+    provider_instruction: str | None = None
     actual_delivery_cost_amount: Decimal | None = None
 
 
