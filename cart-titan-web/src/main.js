@@ -5380,6 +5380,14 @@ const bindEvents = () => {
   });
 
   app.addEventListener("click", async (event) => {
+    const detailTab = event.target.closest(".ct-order-detail-tabs a");
+    if (detailTab && state.activeDetail) {
+      event.preventDefault();
+      const section = app.querySelector(detailTab.getAttribute("href"));
+      if (section) section.scrollIntoView({ block: "start", behavior: "smooth" });
+      return;
+    }
+
     const target = event.target.closest("button");
     if (!target) return;
 
