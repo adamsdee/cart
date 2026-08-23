@@ -1,0 +1,240 @@
+name: Cart Titan Deploy Staging
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - staging
+    paths:
+      - 'cart-titan-api/**'
+      - 'cart-titan-web/**'
+      - 'deploy/hetzner/**'
+      - '.github/workflows/cart-titan-deploy-staging.yml'
+      - '.github/workflows/cart-titan-deploy-production.yml'
+
+concurrency:
+  group: cart-titan-staging-deploy
+  cancel-in-progress: true
+
+jobs:
+  test-api:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Cart Titan API test deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install './cart-titan-api[dev]'
+
+      - name: Run Cart Titan storefront interstate regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd cart-titan-api
+          python -m pytest tests/test_interstate_storefront_quote_regression.py
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: test-api
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      api_digest: ${{ steps.build_api.outputs.digest }}
+      web_digest: ${{ steps.build_web.outputs.digest }}
+    env:
+      IMAGE_TAG: ${{ github.sha }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Cart Titan API image
+        id: build_api
+        uses: docker/build-push-action@v6
+        with:
+          context: ./cart-titan-api
+          file: ./cart-titan-api/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/adminbuybetter/cart-titan-api:${{ env.IMAGE_TAG }}
+            ghcr.io/adminbuybetter/cart-titan-api:staging-latest
+
+      - name: Build and push Cart Titan web image
+        id: build_web
+        uses: docker/build-push-action@v6
+        with:
+          context: ./cart-titan-web
+          file: ./cart-titan-web/Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            VITE_CART_TITAN_API_URL=https://orders-staging.buybetter.ng/api
+          tags: |
+            ghcr.io/adminbuybetter/cart-titan-web:${{ env.IMAGE_TAG }}
+            ghcr.io/adminbuybetter/cart-titan-web:staging-latest
+
+  deploy:
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
+    timeout-minutes: 20
+    needs: build
+    environment: cart-titan-staging
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE_TAG: ${{ github.sha }}
+      API_DIGEST: ${{ needs.build.outputs.api_digest }}
+      WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
+      CART_TITAN_HOST: ${{ secrets.CART_TITAN_STAGING_HOST }}
+      CART_TITAN_USER: ${{ secrets.CART_TITAN_STAGING_USER }}
+      DEPLOY_ROOT: /srv/cart-titan-staging/docs/cart-titan/deploy/hetzner
+      PUBLIC_API_BASE_URL: https://orders-staging.buybetter.ng/api
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        shell: bash
+        env:
+          STAGING_SSH_KEY: ${{ secrets.CART_TITAN_STAGING_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "${CART_TITAN_HOST}"
+          test -n "${CART_TITAN_USER}"
+          test -n "${STAGING_SSH_KEY}"
+          chmod 700 ~/.ssh
+          install -m 600 /dev/null "${RUNNER_TEMP}/cart_titan_staging_deploy_key"
+          printf '%s\n' "${STAGING_SSH_KEY}" > "${RUNNER_TEMP}/cart_titan_staging_deploy_key"
+
+      - name: Sync deploy assets to staging host
+        shell: bash
+        run: |
+          set -euo pipefail
+          SSH_OPTS="-i ${RUNNER_TEMP}/cart_titan_staging_deploy_key -o StrictHostKeyChecking=accept-new"
+          SSH_CMD="ssh ${SSH_OPTS}"
+          RSYNC_RSH="ssh ${SSH_OPTS}"
+
+          ${SSH_CMD} "${CART_TITAN_USER}@${CART_TITAN_HOST}" "mkdir -p '${DEPLOY_ROOT}/scripts'"
+          rsync -az --delete -e "${RSYNC_RSH}" \
+            --exclude 'backend.env' \
+            --exclude 'postgres.env' \
+            --exclude 'stack.env' \
+            deploy/hetzner/ "${CART_TITAN_USER}@${CART_TITAN_HOST}:${DEPLOY_ROOT}/"
+
+          ${SSH_CMD} "${CART_TITAN_USER}@${CART_TITAN_HOST}" "
+            sudo caddy validate --config '${DEPLOY_ROOT}/Caddyfile.cart-titan-staging' --adapter caddyfile && \
+            sudo caddy adapt --config '${DEPLOY_ROOT}/Caddyfile.cart-titan-staging' --adapter caddyfile >/dev/null && \
+            sudo rsync -az '${DEPLOY_ROOT}/Caddyfile.cart-titan-staging' /etc/caddy/Caddyfile && \
+            sudo systemctl reload caddy
+          "
+
+      - name: Log in staging host to GHCR
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -i "${RUNNER_TEMP}/cart_titan_staging_deploy_key" -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
+            "echo '${{ github.token }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin"
+
+      - name: Deploy on staging host
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -i "${RUNNER_TEMP}/cart_titan_staging_deploy_key" -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" "
+            export CART_TITAN_API_IMAGE='ghcr.io/adminbuybetter/cart-titan-api:${IMAGE_TAG}'
+            export CART_TITAN_WEB_IMAGE='ghcr.io/adminbuybetter/cart-titan-web:${IMAGE_TAG}'
+            export CART_TITAN_BUILD_GIT_SHA='${IMAGE_TAG}'
+            export CART_TITAN_BUILD_TIMESTAMP_UTC='$(date -u +%Y-%m-%dT%H:%M:%SZ)'
+            bash '${DEPLOY_ROOT}/scripts/remote_deploy.sh' '${DEPLOY_ROOT}'
+          "
+
+      - name: Verify staging image refs
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -i "${RUNNER_TEMP}/cart_titan_staging_deploy_key" -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
+            "env IMAGE_TAG='${IMAGE_TAG}' API_DIGEST='${API_DIGEST}' WEB_DIGEST='${WEB_DIGEST}' DEPLOY_ROOT='${DEPLOY_ROOT}' bash -s" <<'EOF'
+          set -euo pipefail
+          cd "${DEPLOY_ROOT}"
+
+          verify_service() {
+            local service="$1"
+            local expected_image="$2"
+            local expected_digest="$3"
+            local container_id
+            local running_image
+            local repo_digests
+
+            container_id="$(docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml ps -q "$service")"
+            test -n "$container_id"
+            running_image="$(docker inspect --format '{{.Config.Image}}' "$container_id")"
+            test "$running_image" = "$expected_image"
+            repo_digests="$(docker image inspect "$running_image" --format '{{join .RepoDigests "\n"}}')"
+            printf '%s\n' "$repo_digests" | grep -Fxq "${running_image%%:*}@${expected_digest}"
+          }
+
+          verify_service cart-titan-api "ghcr.io/adminbuybetter/cart-titan-api:${IMAGE_TAG}" "${API_DIGEST}"
+          verify_service cart-titan-web "ghcr.io/adminbuybetter/cart-titan-web:${IMAGE_TAG}" "${WEB_DIGEST}"
+          EOF
+
+      - name: Public smoke checks
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          wait_for_api() {
+            local attempt
+            for attempt in $(seq 1 12); do
+              if curl -fsS "${PUBLIC_API_BASE_URL}/health" | grep -q '"status"'; then
+                return 0
+              fi
+              sleep 5
+            done
+            return 1
+          }
+
+          wait_for_web() {
+            local attempt
+            local body
+            for attempt in $(seq 1 12); do
+              body="$(curl -fsS "https://orders-staging.buybetter.ng/" || true)"
+              if printf '%s' "$body" | grep -qi '<div id="app"></div>'; then
+                return 0
+              fi
+              sleep 5
+            done
+            return 1
+          }
+
+          wait_for_api
+          wait_for_web
+
+      - name: Remote Cart Titan healthcheck
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -i "${RUNNER_TEMP}/cart_titan_staging_deploy_key" -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
+            "env PUBLIC_API_BASE_URL='${PUBLIC_API_BASE_URL}' EXPECTED_GIT_SHA='${IMAGE_TAG}' bash '${DEPLOY_ROOT}/scripts/remote_healthcheck.sh' '${DEPLOY_ROOT}'"
