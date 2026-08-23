@@ -1,0 +1,115 @@
+name: Cart Titan Set Ymir Bridge
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Target environment
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      ymir_admin_base_url:
+        description: Ymir internal admin base URL
+        required: true
+        default: http://api:8000
+        type: string
+
+jobs:
+  update:
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
+    timeout-minutes: 15
+    steps:
+      - name: Configure target
+        id: target
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ inputs.target }}" in
+            production)
+              echo "host=10.20.0.3" >> "$GITHUB_OUTPUT"
+              echo "user=root" >> "$GITHUB_OUTPUT"
+              echo "deploy_root=/srv/cart-titan/deploy/hetzner" >> "$GITHUB_OUTPUT"
+              ;;
+            staging)
+              echo "host=${{ secrets.CART_TITAN_STAGING_HOST || '10.20.0.2' }}" >> "$GITHUB_OUTPUT"
+              echo "user=${{ secrets.CART_TITAN_STAGING_USER || 'root' }}" >> "$GITHUB_OUTPUT"
+              echo "deploy_root=/srv/cart-titan-staging/deploy/hetzner" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "unsupported target" >&2
+              exit 2
+              ;;
+          esac
+
+      - name: Configure SSH
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          STAGING_SSH_KEY: ${{ secrets.CART_TITAN_STAGING_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          chmod 700 ~/.ssh
+          if [ "${TARGET}" = "staging" ] && [ -n "${STAGING_SSH_KEY}" ]; then
+            install -m 600 /dev/null "${RUNNER_TEMP}/cart_titan_staging_key"
+            printf '%s\n' "${STAGING_SSH_KEY}" > "${RUNNER_TEMP}/cart_titan_staging_key"
+            echo "SSH_IDENTITY=${RUNNER_TEMP}/cart_titan_staging_key" >> "$GITHUB_ENV"
+          else
+            test -f ~/.ssh/ymir_internal
+            chmod 600 ~/.ssh/ymir_internal
+            echo "SSH_IDENTITY=$HOME/.ssh/ymir_internal" >> "$GITHUB_ENV"
+          fi
+
+      - name: Update bridge URL and restart API
+        shell: bash
+        env:
+          TARGET_HOST: ${{ steps.target.outputs.host }}
+          TARGET_USER: ${{ steps.target.outputs.user }}
+          DEPLOY_ROOT: ${{ steps.target.outputs.deploy_root }}
+          YMIR_ADMIN_BASE_URL: ${{ inputs.ymir_admin_base_url }}
+        run: |
+          set -euo pipefail
+          ssh -i "${SSH_IDENTITY}" -o StrictHostKeyChecking=accept-new "${TARGET_USER}@${TARGET_HOST}" \
+            "env DEPLOY_ROOT='${DEPLOY_ROOT}' YMIR_ADMIN_BASE_URL='${YMIR_ADMIN_BASE_URL}' bash -s" <<'EOF'
+          set -euo pipefail
+
+          BACKEND_ENV="${DEPLOY_ROOT}/backend.env"
+          STACK_ENV="${DEPLOY_ROOT}/stack.env"
+          COMPOSE_FILE="${DEPLOY_ROOT}/docker-compose.cart-titan.runtime.yml"
+          export BACKEND_ENV
+          test -f "${BACKEND_ENV}"
+          test -f "${STACK_ENV}"
+          test -f "${COMPOSE_FILE}"
+
+          cp "${BACKEND_ENV}" "${BACKEND_ENV}.bak.$(date -u +%Y%m%dT%H%M%SZ)"
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+
+          env_path = Path(os.environ["BACKEND_ENV"])
+          key = "CART_TITAN_YMIR_ADMIN_BASE_URL"
+          value = os.environ["YMIR_ADMIN_BASE_URL"].strip()
+          if not value:
+              raise SystemExit("YMIR_ADMIN_BASE_URL is required")
+
+          lines = env_path.read_text().splitlines()
+          updated = []
+          found = False
+          for line in lines:
+              if line.startswith(f"{key}="):
+                  updated.append(f"{key}={value}")
+                  found = True
+              else:
+                  updated.append(line)
+          if not found:
+              updated.append(f"{key}={value}")
+          env_path.write_text("\n".join(updated) + "\n")
+          PY
+
+          cd "${DEPLOY_ROOT}"
+          docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml up -d --no-deps cart-titan-api
+          curl -fsS "http://127.0.0.1:${CART_TITAN_API_PORT:-18100}/api/health" | grep -q '"status"'
+          grep '^CART_TITAN_YMIR_ADMIN_BASE_URL=' "${BACKEND_ENV}"
+          EOF
