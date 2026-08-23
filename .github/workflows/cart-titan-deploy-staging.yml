@@ -108,8 +108,8 @@ jobs:
       IMAGE_TAG: ${{ github.sha }}
       API_DIGEST: ${{ needs.build.outputs.api_digest }}
       WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
-      CART_TITAN_HOST: ${{ secrets.CART_TITAN_STAGING_HOST }}
-      CART_TITAN_USER: ${{ secrets.CART_TITAN_STAGING_USER }}
+      CART_TITAN_HOST: ${{ secrets.CART_TITAN_STAGING_HOST || '167.233.146.52' }}
+      CART_TITAN_USER: ${{ secrets.CART_TITAN_STAGING_USER || 'root' }}
       DEPLOY_ROOT: /srv/cart-titan-staging/docs/cart-titan/deploy/hetzner
       PUBLIC_API_BASE_URL: https://orders-staging.buybetter.ng/api
 
@@ -120,7 +120,7 @@ jobs:
       - name: Configure SSH
         shell: bash
         env:
-          STAGING_SSH_KEY: ${{ secrets.CART_TITAN_STAGING_DEPLOY_SSH_KEY }}
+          STAGING_SSH_KEY: ${{ secrets.CART_TITAN_STAGING_DEPLOY_SSH_KEY || secrets.CART_TITAN_DEPLOY_SSH_KEY }}
         run: |
           set -euo pipefail
           test -n "${CART_TITAN_HOST}"
