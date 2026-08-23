@@ -30,6 +30,7 @@ dev = [
 [project.scripts]
 cart-titan-api = "app.main:main"
 cart-titan-backfill-order-delivery-mappings = "app.cli.backfill_order_delivery_mappings:main"
+cart-titan-backfill-payment-evidence-from-ymir = "app.cli.backfill_payment_evidence_from_ymir:main"
 cart-titan-bootstrap-auth = "app.cli.bootstrap_auth:main"
 cart-titan-sync-rbac = "app.cli.sync_rbac:main"
 cart-titan-import-delivery-rules = "app.cli.import_delivery_rules:main"

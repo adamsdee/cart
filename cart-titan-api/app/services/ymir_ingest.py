@@ -159,6 +159,7 @@ def _update_existing_operation_from_ymir(
     payload: dict,
     envelope: dict,
     allow_auto_reconcile: bool = True,
+    commit: bool = True,
 ) -> None:
     updated = False
     occurred_at = _parse_datetime(payload.get("occurred_at") or envelope.get("occurred_at"))
@@ -339,7 +340,7 @@ def _update_existing_operation_from_ymir(
             operation.is_actionable = operation.payment_state == "cleared"
         updated = True
 
-    if updated:
+    if updated and commit:
         db.commit()
     if allow_auto_reconcile and operation.current_status == "needs_reconciliation":
         _attempt_auto_source_reconciliation(db, operation=operation, occurred_at=occurred_at)
