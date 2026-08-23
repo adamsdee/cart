@@ -169,8 +169,8 @@ jobs:
             SELECT 'matched_staging_orders', count(*) FROM matched_orders
             UNION ALL
             SELECT 'staging_orders_without_payment_that_can_be_repaired', count(*) FROM target_orders;
-            SQL
-            )
+          SQL
+          )
           else
             SQL=$(cat <<'SQL'
             WITH target_orders AS (
@@ -247,8 +247,8 @@ jobs:
             SELECT 'inserted_payment_snapshots', count(*) FROM inserted
             UNION ALL
             SELECT 'orders_marked_cleared', count(*) FROM updated;
-            SQL
-            )
+          SQL
+          )
           fi
 
           docker compose --env-file stack.env -f "${COMPOSE_FILE}" exec -T cart-titan-postgres \
