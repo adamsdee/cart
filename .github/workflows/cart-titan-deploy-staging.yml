@@ -110,7 +110,7 @@ jobs:
       WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
       CART_TITAN_HOST: ${{ secrets.CART_TITAN_STAGING_HOST || '10.20.0.2' }}
       CART_TITAN_USER: ${{ secrets.CART_TITAN_STAGING_USER || 'root' }}
-      DEPLOY_ROOT: /srv/cart-titan-staging/docs/cart-titan/deploy/hetzner
+      DEPLOY_ROOT: /srv/cart-titan-staging/deploy/hetzner
       PUBLIC_API_BASE_URL: https://orders-staging.buybetter.ng/api
 
     steps:
