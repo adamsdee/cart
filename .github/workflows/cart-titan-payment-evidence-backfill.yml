@@ -106,6 +106,6 @@ jobs:
             "env DEPLOY_ROOT='${DEPLOY_ROOT}' LIMIT='${LIMIT}' APPLY_FLAG='${APPLY_FLAG}' ORDER_ARG=\"${ORDER_ARG}\" bash -s" <<'REMOTE'
           set -euo pipefail
           cd "${DEPLOY_ROOT}"
-          docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml run --rm --no-deps cart-titan-api \
+          docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T cart-titan-api \
             sh -lc "cd /app && cart-titan-backfill-payment-evidence-from-ymir --limit '${LIMIT}' ${APPLY_FLAG} ${ORDER_ARG}"
           REMOTE
