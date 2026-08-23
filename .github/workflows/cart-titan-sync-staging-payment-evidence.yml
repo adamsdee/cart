@@ -1,0 +1,252 @@
+name: Cart Titan Sync Staging Payment Evidence
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Run mode
+        required: true
+        default: dry-run
+        type: choice
+        options:
+          - dry-run
+          - apply
+
+jobs:
+  sync:
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
+    timeout-minutes: 15
+    environment: cart-titan-staging
+    steps:
+      - name: Configure staging SSH identity
+        id: staging_ssh
+        shell: bash
+        env:
+          STAGING_SSH_KEY: ${{ secrets.CART_TITAN_STAGING_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          chmod 700 ~/.ssh
+          test -n "${STAGING_SSH_KEY}"
+          install -m 600 /dev/null "${RUNNER_TEMP}/cart_titan_staging_key"
+          printf '%s\n' "${STAGING_SSH_KEY}" > "${RUNNER_TEMP}/cart_titan_staging_key"
+          echo "identity=${RUNNER_TEMP}/cart_titan_staging_key" >> "$GITHUB_OUTPUT"
+
+      - name: Export production payment evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f ~/.ssh/ymir_internal
+          chmod 600 ~/.ssh/ymir_internal
+          SQL=$(cat <<'SQL'
+          COPY (
+            SELECT
+              o.storefront_code,
+              o.external_order_ref,
+              p.payment_provider_code,
+              p.payment_method_code,
+              p.provider_transaction_ref,
+              p.provider_payment_id,
+              p.channel_transaction_ref,
+              p.merchant_reference,
+              p.amount_authorized,
+              p.amount_captured,
+              p.currency_code,
+              p.payment_status,
+              p.verification_status,
+              p.verified_at,
+              p.verification_source,
+              p.raw_reference_snapshot_json::text
+            FROM payment_transaction_snapshot p
+            JOIN order_operation o ON o.id = p.order_operation_id
+            ORDER BY o.storefront_code, o.external_order_ref, p.created_at
+          ) TO STDOUT WITH CSV HEADER
+          SQL
+          )
+          timeout 120s ssh \
+            -i ~/.ssh/ymir_internal \
+            -o BatchMode=yes \
+            -o ConnectTimeout=10 \
+            -o ServerAliveInterval=5 \
+            -o ServerAliveCountMax=2 \
+            -o StrictHostKeyChecking=accept-new \
+            root@10.20.0.3 \
+            "env DEPLOY_ROOT=/srv/cart-titan/deploy/hetzner SQL='${SQL}' bash -s" > "${RUNNER_TEMP}/prod_payment_snapshots.csv" <<'REMOTE'
+          set -euo pipefail
+          cd "${DEPLOY_ROOT}"
+          docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T cart-titan-postgres \
+            sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "$1"' sh "${SQL}"
+          REMOTE
+          test -s "${RUNNER_TEMP}/prod_payment_snapshots.csv"
+          wc -l "${RUNNER_TEMP}/prod_payment_snapshots.csv"
+
+      - name: Import into staging
+        shell: bash
+        env:
+          MODE: ${{ inputs.mode }}
+          STAGING_HOST: ${{ secrets.CART_TITAN_STAGING_HOST }}
+          STAGING_USER: ${{ secrets.CART_TITAN_STAGING_USER }}
+          STAGING_IDENTITY: ${{ steps.staging_ssh.outputs.identity }}
+        run: |
+          set -euo pipefail
+          case "${MODE}" in
+            dry-run|apply) ;;
+            *) echo "unsupported mode: ${MODE}" >&2; exit 2 ;;
+          esac
+          STAGING_HOST="${STAGING_HOST:-10.20.0.2}"
+          STAGING_USER="${STAGING_USER:-root}"
+          REMOTE_CSV="/tmp/cart_titan_prod_payment_snapshots.${GITHUB_RUN_ID}.csv"
+          scp -i "${STAGING_IDENTITY}" -o StrictHostKeyChecking=accept-new \
+            "${RUNNER_TEMP}/prod_payment_snapshots.csv" \
+            "${STAGING_USER}@${STAGING_HOST}:${REMOTE_CSV}"
+          timeout 300s ssh \
+            -i "${STAGING_IDENTITY}" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=10 \
+            -o ServerAliveInterval=5 \
+            -o ServerAliveCountMax=2 \
+            -o StrictHostKeyChecking=accept-new \
+            "${STAGING_USER}@${STAGING_HOST}" \
+            "env MODE='${MODE}' DEPLOY_ROOT=/srv/cart-titan-staging/deploy/hetzner REMOTE_CSV='${REMOTE_CSV}' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "${DEPLOY_ROOT}"
+          COMPOSE_FILE="docker-compose.cart-titan.runtime.yml"
+          if [ ! -f "${COMPOSE_FILE}" ]; then
+            COMPOSE_FILE="docker-compose.cart-titan.yml"
+          fi
+
+          docker compose --env-file stack.env -f "${COMPOSE_FILE}" exec -T cart-titan-postgres \
+            sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
+          CREATE EXTENSION IF NOT EXISTS pgcrypto;
+          CREATE TABLE IF NOT EXISTS staging_payment_snapshot_import (
+            storefront_code text,
+            external_order_ref text,
+            payment_provider_code text,
+            payment_method_code text,
+            provider_transaction_ref text,
+            provider_payment_id text,
+            channel_transaction_ref text,
+            merchant_reference text,
+            amount_authorized text,
+            amount_captured text,
+            currency_code text,
+            payment_status text,
+            verification_status text,
+            verified_at text,
+            verification_source text,
+            raw_reference_snapshot_json text
+          );
+          TRUNCATE staging_payment_snapshot_import;
+          SQL
+
+          cat "${REMOTE_CSV}" | docker compose --env-file stack.env -f "${COMPOSE_FILE}" exec -T cart-titan-postgres \
+            sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "\copy staging_payment_snapshot_import FROM STDIN WITH CSV HEADER"'
+
+          if [ "${MODE}" = "dry-run" ]; then
+            SQL=$(cat <<'SQL'
+            WITH matched_orders AS (
+              SELECT DISTINCT o.id
+              FROM order_operation o
+              JOIN staging_payment_snapshot_import i
+                ON i.storefront_code = o.storefront_code
+               AND i.external_order_ref = o.external_order_ref
+            ),
+            target_orders AS (
+              SELECT mo.id
+              FROM matched_orders mo
+              WHERE NOT EXISTS (
+                SELECT 1 FROM payment_transaction_snapshot p WHERE p.order_operation_id = mo.id
+              )
+            )
+            SELECT 'staging_orders', count(*) FROM order_operation
+            UNION ALL
+            SELECT 'prod_snapshot_rows_imported', count(*) FROM staging_payment_snapshot_import
+            UNION ALL
+            SELECT 'matched_staging_orders', count(*) FROM matched_orders
+            UNION ALL
+            SELECT 'staging_orders_without_payment_that_can_be_repaired', count(*) FROM target_orders;
+            SQL
+            )
+          else
+            SQL=$(cat <<'SQL'
+            WITH target_orders AS (
+              SELECT DISTINCT o.id, o.storefront_code, o.external_order_ref
+              FROM order_operation o
+              JOIN staging_payment_snapshot_import i
+                ON i.storefront_code = o.storefront_code
+               AND i.external_order_ref = o.external_order_ref
+              WHERE NOT EXISTS (
+                SELECT 1 FROM payment_transaction_snapshot p WHERE p.order_operation_id = o.id
+              )
+            ),
+            inserted AS (
+              INSERT INTO payment_transaction_snapshot (
+                id,
+                created_at,
+                updated_at,
+                order_operation_id,
+                payment_provider_code,
+                payment_method_code,
+                provider_transaction_ref,
+                provider_payment_id,
+                channel_transaction_ref,
+                merchant_reference,
+                amount_authorized,
+                amount_captured,
+                currency_code,
+                payment_status,
+                verification_status,
+                verified_at,
+                verification_source,
+                raw_reference_snapshot_json
+              )
+              SELECT
+                gen_random_uuid(),
+                now(),
+                now(),
+                t.id,
+                i.payment_provider_code,
+                NULLIF(i.payment_method_code, ''),
+                NULLIF(i.provider_transaction_ref, ''),
+                NULLIF(i.provider_payment_id, ''),
+                NULLIF(i.channel_transaction_ref, ''),
+                NULLIF(i.merchant_reference, ''),
+                NULLIF(i.amount_authorized, '')::numeric,
+                NULLIF(i.amount_captured, '')::numeric,
+                COALESCE(NULLIF(i.currency_code, ''), 'NGN'),
+                i.payment_status,
+                i.verification_status,
+                NULLIF(i.verified_at, '')::timestamptz,
+                NULLIF(i.verification_source, ''),
+                NULLIF(i.raw_reference_snapshot_json, '')::json
+              FROM target_orders t
+              JOIN staging_payment_snapshot_import i
+                ON i.storefront_code = t.storefront_code
+               AND i.external_order_ref = t.external_order_ref
+              RETURNING order_operation_id, payment_status, verification_status
+            ),
+            updated AS (
+              UPDATE order_operation o
+              SET
+                payment_state = 'cleared',
+                is_actionable = true,
+                payment_cleared_at = COALESCE(o.payment_cleared_at, now())
+              FROM (
+                SELECT DISTINCT order_operation_id
+                FROM inserted
+                WHERE verification_status = 'verified'
+                  AND payment_status IN ('paid', 'captured', 'success')
+              ) i
+              WHERE o.id = i.order_operation_id
+              RETURNING o.id
+            )
+            SELECT 'inserted_payment_snapshots', count(*) FROM inserted
+            UNION ALL
+            SELECT 'orders_marked_cleared', count(*) FROM updated;
+            SQL
+            )
+          fi
+
+          docker compose --env-file stack.env -f "${COMPOSE_FILE}" exec -T cart-titan-postgres \
+            sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -Atc "$1"' sh "${SQL}"
+          rm -f "${REMOTE_CSV}"
+          REMOTE
