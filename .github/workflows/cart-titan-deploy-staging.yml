@@ -134,7 +134,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          SSH_OPTS="-i ${RUNNER_TEMP}/cart_titan_staging_deploy_key -o StrictHostKeyChecking=accept-new"
+          SSH_OPTS="-i ${RUNNER_TEMP}/cart_titan_staging_deploy_key -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new"
           SSH_CMD="ssh ${SSH_OPTS}"
           RSYNC_RSH="ssh ${SSH_OPTS}"
 
@@ -156,14 +156,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "${RUNNER_TEMP}/cart_titan_staging_deploy_key" -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
+          ssh -i "${RUNNER_TEMP}/cart_titan_staging_deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
             "echo '${{ github.token }}' | docker login ghcr.io -u '${{ github.actor }}' --password-stdin"
 
       - name: Deploy on staging host
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "${RUNNER_TEMP}/cart_titan_staging_deploy_key" -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" "
+          ssh -i "${RUNNER_TEMP}/cart_titan_staging_deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" "
             export CART_TITAN_API_IMAGE='ghcr.io/adminbuybetter/cart-titan-api:${IMAGE_TAG}'
             export CART_TITAN_WEB_IMAGE='ghcr.io/adminbuybetter/cart-titan-web:${IMAGE_TAG}'
             export CART_TITAN_BUILD_GIT_SHA='${IMAGE_TAG}'
@@ -175,7 +175,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "${RUNNER_TEMP}/cart_titan_staging_deploy_key" -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
+          ssh -i "${RUNNER_TEMP}/cart_titan_staging_deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
             "env IMAGE_TAG='${IMAGE_TAG}' API_DIGEST='${API_DIGEST}' WEB_DIGEST='${WEB_DIGEST}' DEPLOY_ROOT='${DEPLOY_ROOT}' bash -s" <<'EOF'
           set -euo pipefail
           cd "${DEPLOY_ROOT}"
@@ -236,5 +236,5 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "${RUNNER_TEMP}/cart_titan_staging_deploy_key" -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
+          ssh -i "${RUNNER_TEMP}/cart_titan_staging_deploy_key" -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
             "env PUBLIC_API_BASE_URL='${PUBLIC_API_BASE_URL}' EXPECTED_GIT_SHA='${IMAGE_TAG}' bash '${DEPLOY_ROOT}/scripts/remote_healthcheck.sh' '${DEPLOY_ROOT}'"
