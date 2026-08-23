@@ -112,6 +112,12 @@ jobs:
           CART_TITAN_API_IMAGE="$(docker inspect --format '{{.Config.Image}}' cart-titan-api)"
           export CART_TITAN_API_IMAGE
           docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml up -d --no-deps --pull never cart-titan-api
-          curl -fsS "http://127.0.0.1:${CART_TITAN_API_PORT:-18100}/api/health" | grep -q '"status"'
+          for attempt in $(seq 1 12); do
+            if curl -fsS "http://127.0.0.1:${CART_TITAN_API_PORT:-18100}/api/health" | grep -q '"status"'; then
+              break
+            fi
+            test "$attempt" -lt 12
+            sleep 5
+          done
           grep '^CART_TITAN_YMIR_ADMIN_BASE_URL=' "${BACKEND_ENV}"
           EOF
