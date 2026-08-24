@@ -45,6 +45,22 @@ def _seed_admins(session: Session) -> None:
     session.commit()
 
 
+def _seed_provider_approval_users(session: Session) -> None:
+    bootstrap_auth(
+        session,
+        settings=RuntimeSettings(
+            bootstrap_users_json="""
+            [
+              {"email":"ops1@buybetter.ng","name":"Ops One","password":"secret","role_codes":["head_ops"]},
+              {"email":"felix@buybetter.ng","name":"Felix Aondohemba","password":"secret","role_codes":["logistics_lead"]},
+              {"email":"tracker@buybetter.ng","name":"Tracker","password":"secret","role_codes":["logistics_tracker"]}
+            ]
+            """
+        ),
+    )
+    session.commit()
+
+
 def _login(client: TestClient, email: str) -> None:
     response = client.post("/auth/login", json={"email": email, "password": "secret"})
     assert response.status_code == 200
@@ -131,6 +147,53 @@ def test_provider_draft_can_be_completed_submitted_and_approved_by_different_adm
         assert approved.status_code == 200
         assert approved.json()["approval_status"] == "approved"
         assert approved.json()["approved_by"] == "ops2@buybetter.ng"
+        assert approved.json()["is_assignable"] is True
+
+
+def test_logistics_lead_can_read_and_approve_provider_without_full_settings_access() -> None:
+    with _build_session() as session:
+        _seed_provider_approval_users(session)
+        maker = _client(session)
+        logistics_lead = _client(session)
+        tracker = _client(session)
+        _login(maker, "ops1@buybetter.ng")
+        _login(logistics_lead, "felix@buybetter.ng")
+        _login(tracker, "tracker@buybetter.ng")
+
+        create_response = maker.post(
+            "/settings/providers",
+            json={
+                "provider_code": "approval_partner",
+                "provider_name": "Approval Partner",
+                "provider_mode": "sheet_update",
+                "service_codes": ["standard"],
+                "coverage_codes": ["lagos_mainland"],
+                "fulfillment_method_codes": ["provider_delivery"],
+                "contact_name": "Provider Desk",
+                "contact_email": "ops@approvalpartner.ng",
+                "office_address": "1 Example Street, Lagos",
+            },
+        )
+        assert create_response.status_code == 200
+
+        submitted = maker.post("/settings/providers/approval_partner/submit")
+        assert submitted.status_code == 200
+        assert submitted.json()["submitted_for_approval_by"] == "ops1@buybetter.ng"
+
+        lead_list = logistics_lead.get("/settings/providers")
+        assert lead_list.status_code == 200
+        lead_detail = logistics_lead.get("/settings/providers/approval_partner")
+        assert lead_detail.status_code == 200
+
+        blocked_write = logistics_lead.patch("/settings/providers/approval_partner", json={"provider_name": "Changed"})
+        assert blocked_write.status_code == 403
+        blocked_tracker_approve = tracker.post("/settings/providers/approval_partner/approve")
+        assert blocked_tracker_approve.status_code == 403
+
+        approved = logistics_lead.post("/settings/providers/approval_partner/approve")
+        assert approved.status_code == 200
+        assert approved.json()["approval_status"] == "approved"
+        assert approved.json()["approved_by"] == "felix@buybetter.ng"
         assert approved.json()["is_assignable"] is True
 
 

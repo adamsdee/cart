@@ -119,12 +119,15 @@ def test_permission_check_allows_expected_actions_and_blocks_forbidden_ones() ->
 
         assert permission_check(tracker, "provider_status.update") is True
         assert permission_check(tracker, "delivery_cost.record") is True
+        assert permission_check(tracker, "provider.settings.approve") is False
         assert permission_check(tracker, "order.reconciliation.retry") is False
         assert permission_check(tracker, "provider.assign") is False
         assert permission_check(processor, "order.pack.mark") is True
         assert permission_check(processor, "order.reconciliation.retry") is False
         assert permission_check(processor, "qc.perform") is False
         assert "zero_value_exception.approve" in sorted(permission.key for permission in finance_lead.permissions)
+        logistics_lead = session.query(AuthRole).filter(AuthRole.code == "logistics_lead").one()
+        assert "provider.settings.approve" in sorted(permission.key for permission in logistics_lead.permissions)
 
 
 def test_bootstrap_hashes_password_for_new_user() -> None:

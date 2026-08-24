@@ -57,6 +57,17 @@ def require_permission(permission: str):
     return dependency
 
 
+def require_any_permission(*permissions: str):
+    required_permissions = frozenset(permissions)
+
+    def dependency(auth: AuthContext = Depends(get_auth_context)) -> AuthContext:
+        if not required_permissions.intersection(auth.permissions):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+        return auth
+
+    return dependency
+
+
 def require_provider_user(auth: AuthContext = Depends(get_auth_context)) -> AuthContext:
     if "provider_user" not in auth.role_codes or not auth.provider_code:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")

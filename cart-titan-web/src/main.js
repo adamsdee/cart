@@ -146,6 +146,8 @@ const canFinanceLane = () =>
   can("refund.approve");
 const isHeadOps = () => state.user?.role_codes?.includes("head_ops");
 const canManageSettings = () => can("admin.settings") || isHeadOps();
+const canApproveProviderSettings = () => canManageSettings() || can("provider.settings.approve");
+const canReadProviderSettings = () => canManageSettings() || canApproveProviderSettings();
 const canAccessOrdersWorkspace = () =>
   hasRole("order_processor") ||
   hasRole("order_processing_lead") ||
@@ -173,7 +175,7 @@ const pageAccess = {
   reports: () => canFinanceLane(),
   exports: () => canAccessExportsWorkspace(),
   messages: () => canAccessOrdersWorkspace() || canAccessLogisticsWorkspace() || canFinanceLane(),
-  settings: () => canManageSettings(),
+  settings: () => canReadProviderSettings(),
   diagnostics: () => can("view_cart_titan_diagnostics"),
 };
 
@@ -637,6 +639,18 @@ const currentSettingsMeta = () =>
     integrations: state.settingsIntegrationsMeta,
     users: state.settingsUsersMeta,
   }[state.settingsSection] || {});
+const visibleSettingsSections = () => {
+  const sections = [
+    { key: "providers", label: "Delivery partners", count: state.settingsProviders?.items?.length ?? 0 },
+    { key: "coverage", label: "Coverage", count: state.settingsCoverage?.items?.length ?? 0 },
+    { key: "deliveryRules", label: "Delivery rules", count: state.settingsDeliveryRules?.items?.length ?? 0 },
+    { key: "fallbackRules", label: "Fallback rules", count: state.settingsFallbackRules?.items?.length ?? 0 },
+    { key: "sameDayPolicies", label: "Same-day policy", count: state.settingsSameDayPolicies?.items?.length ?? 0 },
+    { key: "integrations", label: "Integrations", count: state.settingsIntegrations?.items?.length ?? 0 },
+    { key: "users", label: "Users", count: state.settingsUsers?.total ?? state.settingsUsers?.items?.length ?? 0 },
+  ];
+  return canManageSettings() ? sections : sections.filter((section) => section.key === "providers");
+};
 const clearSettingsDrawer = () => {
   state.activeProviderCode = null;
   state.activeProviderDetail = null;
@@ -832,36 +846,51 @@ const loadCurrentPageData = async () => {
   }
 
   if (state.page === "settings") {
-    const [providers, providerMeta, coverage, coverageMeta, deliveryRules, deliveryRulesMeta, fallbackRules, fallbackRulesMeta, sameDayPolicies, sameDayPoliciesMeta, integrations, integrationsMeta, users, usersMeta] = await Promise.all([
-      api("/settings/providers"),
-      api("/settings/providers/meta"),
-      api("/settings/coverage"),
-      api("/settings/coverage/meta"),
-      api("/settings/delivery-rules"),
-      api("/settings/delivery-rules/meta"),
-      api("/settings/fallback-rules"),
-      api("/settings/fallback-rules/meta"),
-      api("/settings/same-day-policies"),
-      api("/settings/same-day-policies/meta"),
-      api("/settings/integrations"),
-      api("/settings/integrations/meta"),
-      api("/settings/users"),
-      api("/settings/users/meta"),
-    ]);
+    const [providers, providerMeta] = await Promise.all([api("/settings/providers"), api("/settings/providers/meta")]);
     state.settingsProviders = providers;
     state.settingsProviderMeta = providerMeta;
-    state.settingsCoverage = coverage;
-    state.settingsCoverageMeta = coverageMeta;
-    state.settingsDeliveryRules = deliveryRules;
-    state.settingsDeliveryRulesMeta = deliveryRulesMeta;
-    state.settingsFallbackRules = fallbackRules;
-    state.settingsFallbackRulesMeta = fallbackRulesMeta;
-    state.settingsSameDayPolicies = sameDayPolicies;
-    state.settingsSameDayPoliciesMeta = sameDayPoliciesMeta;
-    state.settingsIntegrations = integrations;
-    state.settingsIntegrationsMeta = integrationsMeta;
-    state.settingsUsers = users;
-    state.settingsUsersMeta = usersMeta;
+    if (canManageSettings()) {
+      const [coverage, coverageMeta, deliveryRules, deliveryRulesMeta, fallbackRules, fallbackRulesMeta, sameDayPolicies, sameDayPoliciesMeta, integrations, integrationsMeta, users, usersMeta] = await Promise.all([
+        api("/settings/coverage"),
+        api("/settings/coverage/meta"),
+        api("/settings/delivery-rules"),
+        api("/settings/delivery-rules/meta"),
+        api("/settings/fallback-rules"),
+        api("/settings/fallback-rules/meta"),
+        api("/settings/same-day-policies"),
+        api("/settings/same-day-policies/meta"),
+        api("/settings/integrations"),
+        api("/settings/integrations/meta"),
+        api("/settings/users"),
+        api("/settings/users/meta"),
+      ]);
+      state.settingsCoverage = coverage;
+      state.settingsCoverageMeta = coverageMeta;
+      state.settingsDeliveryRules = deliveryRules;
+      state.settingsDeliveryRulesMeta = deliveryRulesMeta;
+      state.settingsFallbackRules = fallbackRules;
+      state.settingsFallbackRulesMeta = fallbackRulesMeta;
+      state.settingsSameDayPolicies = sameDayPolicies;
+      state.settingsSameDayPoliciesMeta = sameDayPoliciesMeta;
+      state.settingsIntegrations = integrations;
+      state.settingsIntegrationsMeta = integrationsMeta;
+      state.settingsUsers = users;
+      state.settingsUsersMeta = usersMeta;
+    } else {
+      state.settingsSection = "providers";
+      state.settingsCoverage = { items: [] };
+      state.settingsCoverageMeta = null;
+      state.settingsDeliveryRules = { items: [] };
+      state.settingsDeliveryRulesMeta = null;
+      state.settingsFallbackRules = { items: [] };
+      state.settingsFallbackRulesMeta = null;
+      state.settingsSameDayPolicies = { items: [] };
+      state.settingsSameDayPoliciesMeta = null;
+      state.settingsIntegrations = { items: [] };
+      state.settingsIntegrationsMeta = null;
+      state.settingsUsers = { items: [], total: 0 };
+      state.settingsUsersMeta = null;
+    }
     if (state.settingsSection === "providers" && state.activeProviderCode && state.activeProviderCode !== "__new__") {
       state.activeProviderDetail = await api(`/settings/providers/${state.activeProviderCode}`);
     }
@@ -1657,7 +1686,7 @@ const renderSidebar = () => `
           ${
             state.accountMenuOpen
               ? `<div class="account-menu">
-                  ${canManageSettings() ? `<button class="account-menu-item" data-account-action="settings">Settings</button>` : ""}
+                  ${canReadProviderSettings() ? `<button class="account-menu-item" data-account-action="settings">Settings</button>` : ""}
                   ${can("view_cart_titan_diagnostics") ? `<button class="account-menu-item" data-account-action="diagnostics">Diagnostics</button>` : ""}
                   <button class="account-menu-item" data-account-action="logout">Logout</button>
                 </div>`
@@ -2169,15 +2198,7 @@ const renderStaticPage = (title, copy, options = {}) => {
 };
 
 const renderSettingsSectionRail = () => {
-  const sections = [
-    { key: "providers", label: "Delivery partners", count: state.settingsProviders?.items?.length ?? 0 },
-    { key: "coverage", label: "Coverage", count: state.settingsCoverage?.items?.length ?? 0 },
-    { key: "deliveryRules", label: "Delivery rules", count: state.settingsDeliveryRules?.items?.length ?? 0 },
-    { key: "fallbackRules", label: "Fallback rules", count: state.settingsFallbackRules?.items?.length ?? 0 },
-    { key: "sameDayPolicies", label: "Same-day policy", count: state.settingsSameDayPolicies?.items?.length ?? 0 },
-    { key: "integrations", label: "Integrations", count: state.settingsIntegrations?.items?.length ?? 0 },
-    { key: "users", label: "Users", count: state.settingsUsers?.total ?? state.settingsUsers?.items?.length ?? 0 },
-  ];
+  const sections = visibleSettingsSections();
 
   return `
     <aside class="queue-rail">
@@ -2266,7 +2287,7 @@ const renderProviderDirectory = () => {
             <h3 class="dub-heading-sm">Provider directory</h3>
           </div>
           <div class="settings-directory-actions">
-            <button class="dub-button dub-button-primary" data-settings-new>New</button>
+            ${canManageSettings() ? `<button class="dub-button dub-button-primary" data-settings-new>New</button>` : ""}
           </div>
         </div>
         ${
@@ -2939,12 +2960,12 @@ const renderProviderDetail = () => {
         <div class="settings-detail-actions">
           <button class="icon-btn" data-close-provider-drawer>×</button>
           <span class="status-chip">${titleCase(provider.approval_status || "draft")}</span>
-          ${canEditDraft && !isEditing ? `<button class="dub-button dub-button-outline compact-btn" data-provider-edit>Edit</button>` : ""}
-          ${canEditDraft && isEditing ? `<button class="dub-button dub-button-outline compact-btn" data-provider-cancel-edit>Cancel edit</button>` : ""}
-          ${isEditing ? `<button class="dub-button dub-button-primary compact-btn" type="submit" form="provider-settings-form">${isNew ? "Create draft" : "Save changes"}</button>` : ""}
-          ${!isNew && !isEditing && provider.approval_status === "draft" ? `<button class="dub-button dub-button-outline compact-btn" data-provider-submit-approval="${provider.provider_code}">Submit</button>` : ""}
-          ${!isNew && provider.approval_status === "pending_approval" ? `<button class="dub-button dub-button-primary compact-btn" data-provider-approve="${provider.provider_code}">Approve</button>` : ""}
-          ${!isNew && provider.approval_status === "pending_approval" ? `<button class="dub-button dub-button-outline compact-btn" data-provider-reject="${provider.provider_code}">Reject</button>` : ""}
+          ${canManageSettings() && canEditDraft && !isEditing ? `<button class="dub-button dub-button-outline compact-btn" data-provider-edit>Edit</button>` : ""}
+          ${canManageSettings() && canEditDraft && isEditing ? `<button class="dub-button dub-button-outline compact-btn" data-provider-cancel-edit>Cancel edit</button>` : ""}
+          ${canManageSettings() && isEditing ? `<button class="dub-button dub-button-primary compact-btn" type="submit" form="provider-settings-form">${isNew ? "Create draft" : "Save changes"}</button>` : ""}
+          ${canManageSettings() && !isNew && !isEditing && provider.approval_status === "draft" ? `<button class="dub-button dub-button-outline compact-btn" data-provider-submit-approval="${provider.provider_code}">Submit</button>` : ""}
+          ${canApproveProviderSettings() && !isNew && provider.approval_status === "pending_approval" ? `<button class="dub-button dub-button-primary compact-btn" data-provider-approve="${provider.provider_code}">Approve</button>` : ""}
+          ${canApproveProviderSettings() && !isNew && provider.approval_status === "pending_approval" ? `<button class="dub-button dub-button-outline compact-btn" data-provider-reject="${provider.provider_code}">Reject</button>` : ""}
         </div>
       </div>
       <div class="settings-pills">
