@@ -22,6 +22,7 @@ html,
 body,
 #app {
   min-height: 100%;
+  max-width: 100%;
 }
 
 body {
@@ -936,6 +937,7 @@ textarea:focus {
   display: grid;
   grid-template-columns: 272px minmax(0, 1fr);
   gap: 20px;
+  min-width: 0;
 }
 
 .drawer-backdrop {
@@ -1150,6 +1152,7 @@ textarea:focus {
   display: grid;
   gap: 64px;
   align-content: start;
+  min-width: 0;
 }
 
 .dub-topbar {
@@ -1309,6 +1312,7 @@ textarea:focus {
   padding: 18px;
   display: grid;
   gap: 14px;
+  min-width: 0;
 }
 
 .dub-card-large {
@@ -1377,6 +1381,7 @@ textarea:focus {
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 4px;
+  min-width: 0;
 }
 
 .dub-heading-sm {
@@ -1389,10 +1394,13 @@ textarea:focus {
 .dub-table-wrap {
   overflow-x: auto;
   align-self: start;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .dub-table {
   width: 100%;
+  min-width: 700px;
   border-collapse: collapse;
   background: #fff;
 }
@@ -1542,6 +1550,7 @@ textarea:focus {
   gap: 16px;
   margin-top: 4px;
   align-items: stretch;
+  min-width: 0;
 }
 
 .queue-rail {
@@ -1586,10 +1595,12 @@ textarea:focus {
   align-items: center;
   margin-top: 0;
   margin-bottom: 0;
+  min-width: 0;
 }
 
 .search-card input {
   flex: 1;
+  min-width: 0;
 }
 
 .fulfillment-filter-row {
@@ -1623,6 +1634,7 @@ textarea:focus {
   max-height: var(--table-pane-height);
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .table-card .dub-card-head {
@@ -3753,6 +3765,7 @@ textarea:focus {
   gap: 10px;
   align-content: start;
   transition: opacity 160ms ease;
+  min-width: 0;
 }
 
 @keyframes fadeRise {
@@ -3788,7 +3801,35 @@ textarea:focus {
   }
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 1360px) {
+  .dub-page {
+    padding: 18px;
+  }
+
+  .dub-shell {
+    grid-template-columns: 232px minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .dub-sidebar {
+    padding: 16px;
+  }
+
+  .dub-display {
+    max-width: 760px;
+    font-size: 44px;
+  }
+
+  .dub-content {
+    gap: 42px;
+  }
+
+  .queue-layout {
+    grid-template-columns: 216px minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1180px) {
   .dub-shell {
     grid-template-columns: 1fr;
   }
@@ -3807,9 +3848,12 @@ textarea:focus {
   }
 
   .dub-metrics,
-  .dub-main-grid,
-  .queue-layout {
+  .dub-main-grid {
     grid-template-columns: 1fr 1fr;
+  }
+
+  .queue-layout {
+    grid-template-columns: 220px minmax(0, 1fr);
   }
 
   .ct-order-detail-page-body {
