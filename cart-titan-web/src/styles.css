@@ -1603,22 +1603,124 @@ textarea:focus {
   flex: 1;
 }
 
-.queue-date-filter {
-  margin-top: 10px;
-  flex-wrap: wrap;
-}
-
-.queue-date-filter label {
+.queue-toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 18px;
+  margin-top: 12px;
+}
+
+.queue-toolbar-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.queue-toolbar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-left: auto;
+}
+
+.queue-toolbar .fulfillment-filter-row {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  margin-top: 0;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: var(--shadow-soft);
+}
+
+.queue-toolbar .fulfillment-filter-pill {
+  border-color: transparent;
+  border-radius: 14px;
+  padding: 12px 20px;
+  white-space: nowrap;
+}
+
+.queue-date-range {
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: var(--shadow-soft);
+}
+
+.queue-date-range label {
+  display: grid;
+  gap: 3px;
+}
+
+.queue-date-range label span {
   color: var(--muted-2);
-  font-size: 13px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.queue-date-range input {
+  width: 142px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
   font-weight: 600;
 }
 
-.queue-date-filter input {
-  min-width: 160px;
+.queue-date-arrow {
+  color: var(--muted-2);
+  font-size: 22px;
+  line-height: 1;
+}
+
+.queue-date-clear {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background: #fff;
+  color: var(--muted-2);
+  font: inherit;
+  line-height: 1;
+}
+
+.queue-export-button {
+  min-height: 56px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 22px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: #fff;
+  color: var(--ink);
+  box-shadow: var(--shadow-soft);
+  font: inherit;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.queue-export-icon,
+.queue-export-caret {
+  color: var(--muted-2);
+  font-weight: 700;
 }
 
 .fulfillment-filter-row {
@@ -3903,6 +4005,16 @@ textarea:focus {
     grid-template-columns: 1fr 1fr;
   }
 
+  .queue-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .queue-toolbar-actions {
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+
   .ct-order-detail-page-body {
     grid-template-columns: 1fr;
   }
@@ -3974,6 +4086,20 @@ textarea:focus {
   .finance-batch-bar {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .queue-toolbar-actions,
+  .queue-date-range,
+  .queue-export-button {
+    width: 100%;
+  }
+
+  .queue-date-range {
+    justify-content: space-between;
+  }
+
+  .queue-date-range input {
+    width: 118px;
   }
 
   .detail-form-grid {

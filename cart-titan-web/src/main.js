@@ -1094,7 +1094,10 @@ const downloadCsv = (filename, headers, rows) => {
 
 const exportSelectedOrderRows = () => {
   const rows = (state.orderQueue?.items || []).filter((row) => state.selectedOrderIds.has(row.id));
-  if (!rows.length) return;
+  if (!rows.length) {
+    showToast("Select at least one order row to export.", "warning");
+    return;
+  }
 
   downloadCsv(
     `orders-${state.orderBucket}-${new Date().toISOString().slice(0, 10)}.csv`,
@@ -1133,7 +1136,10 @@ const exportSelectedOrderRows = () => {
 
 const exportSelectedFinanceRows = () => {
   const rows = (state.financeQueue?.items || []).filter((row) => state.selectedFinanceIds.has(row.id));
-  if (!rows.length) return;
+  if (!rows.length) {
+    showToast("Select at least one finance row to export.", "warning");
+    return;
+  }
 
   const headers = ["Order", "Customer", "Channel", "Payment Status", "Settlement Status", "Last Updated"];
   downloadCsv(
@@ -2039,21 +2045,6 @@ const renderSearch = (placeholder) => `
   </div>
 `;
 
-const renderDateFilters = () => `
-  <div class="search-card queue-date-filter">
-    <label>
-      <span>From</span>
-      <input type="date" data-date-from value="${state.dateFrom}" />
-    </label>
-    <label>
-      <span>To</span>
-      <input type="date" data-date-to value="${state.dateTo}" />
-    </label>
-    <button class="dub-button dub-button-outline" data-date-filter-apply>Apply dates</button>
-    <button class="dub-button dub-button-ghost" data-date-filter-clear ${state.dateFrom || state.dateTo ? "" : "disabled"}>Clear</button>
-  </div>
-`;
-
 const renderFulfillmentFilters = (queue, mode) => {
   const filters = queue?.fulfillment_filters || [];
   if (!filters.length) return "";
@@ -2094,6 +2085,49 @@ const renderServiceLevelFilters = (queue, mode) => {
   `;
 };
 
+const renderQueueDateRange = () => `
+  <div class="queue-date-range">
+    <label>
+      <span>From</span>
+      <input type="date" data-date-from value="${state.dateFrom}" />
+    </label>
+    <span class="queue-date-arrow">→</span>
+    <label>
+      <span>To</span>
+      <input type="date" data-date-to value="${state.dateTo}" />
+    </label>
+    ${
+      state.dateFrom || state.dateTo
+        ? `<button class="queue-date-clear" data-date-filter-clear title="Clear date filter" aria-label="Clear date filter">×</button>`
+        : ""
+    }
+  </div>
+`;
+
+const renderQueueExportButton = (mode) => {
+  const attr = mode === "reports" ? "data-finance-export-selected" : "data-export-selected-orders";
+  return `
+    <button class="queue-export-button" ${attr}>
+      <span class="queue-export-icon">↓</span>
+      <span>Export</span>
+      <span class="queue-export-caret">⌄</span>
+    </button>
+  `;
+};
+
+const renderQueueToolbar = (queue, mode) => `
+  <div class="queue-toolbar">
+    <div class="queue-toolbar-filters">
+      ${mode === "reports" ? "" : renderFulfillmentFilters(queue, mode)}
+      ${mode === "reports" ? "" : renderServiceLevelFilters(queue, mode)}
+    </div>
+    <div class="queue-toolbar-actions">
+      ${renderQueueDateRange()}
+      ${mode === "deliveries" ? "" : renderQueueExportButton(mode)}
+    </div>
+  </div>
+`;
+
 const renderPagination = (queue, mode) => {
   const total = queue?.total ?? 0;
   const limit = queue?.limit ?? (mode === "orders" ? state.orderLimit : mode === "reports" ? state.financeLimit : state.deliveryLimit);
@@ -2124,7 +2158,6 @@ const renderOrders = () => {
   }
   if (selectedCount) {
     heroActions.push(`<button class="dub-button dub-button-primary" data-print-selected>Print selected (${selectedCount})</button>`);
-    heroActions.push(`<button class="dub-button dub-button-outline" data-export-selected-orders>Export selected (${selectedCount})</button>`);
   }
   return `
     ${renderTopHero({
@@ -2137,9 +2170,7 @@ const renderOrders = () => {
       actions: heroActions.join(""),
     })}
     ${renderSearch("Search order, customer, channel, or route")}
-    ${renderDateFilters()}
-    ${renderFulfillmentFilters(queue, "orders")}
-    ${renderServiceLevelFilters(queue, "orders")}
+    ${renderQueueToolbar(queue, "orders")}
     <section class="queue-layout">
       ${renderQueueRail(railQueue, state.orderBucket, "data-order-bucket")}
       ${renderTable(queue, "orders")}
@@ -2298,10 +2329,10 @@ const renderFinanceReview = () => {
       titleClass: "dub-display-wide",
       copy:
         "Use one restricted workspace to scan finance-relevant orders, then open the shared order detail page for payment evidence, settlement posture, refund context, and notes.",
-      actions: selectedCount ? `<button class="dub-button dub-button-outline" data-finance-export-selected>Export selected (${selectedCount})</button>` : "",
+      actions: "",
     })}
     ${renderSearch("Search order, customer, or payment reference")}
-    ${renderDateFilters()}
+    ${renderQueueToolbar(queue, "reports")}
     <section class="queue-layout">
       ${renderFinanceQueueRail(queue)}
       ${renderFinanceTable(queue)}
@@ -2322,9 +2353,7 @@ const renderDeliveries = () => {
       copy: "Track dispatch-ready work, assign providers, and record delivery movement without mixing it into packing or QC work.",
     })}
     ${renderSearch("Search delivery, customer, route, or channel")}
-    ${renderDateFilters()}
-    ${renderFulfillmentFilters(queue, "deliveries")}
-    ${renderServiceLevelFilters(queue, "deliveries")}
+    ${renderQueueToolbar(queue, "deliveries")}
     <section class="queue-layout">
       ${renderQueueRail(queue, state.deliveryBucket, "data-delivery-bucket")}
       ${renderTable(queue, "deliveries")}
@@ -5587,6 +5616,20 @@ const bindEvents = () => {
       invalidateUserPasswordDraft();
       return;
     }
+  });
+
+  app.addEventListener("change", async (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (!target.matches("[data-date-from], [data-date-to]")) return;
+    state.dateFrom = app.querySelector("[data-date-from]")?.value || "";
+    state.dateTo = app.querySelector("[data-date-to]")?.value || "";
+    resetOrderPager();
+    resetDeliveryPager();
+    state.selectedOrderIds.clear();
+    resetFinanceSelection();
+    resetFinancePager();
+    await loadQueue();
   });
 
   app.addEventListener("change", (event) => {
