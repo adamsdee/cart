@@ -1597,13 +1597,13 @@ def test_unresolved_delivery_area_blocks_printing_until_mapping_is_fixed() -> No
         processor = _client_with_seed(session)
         _login(processor, "processor@buybetter.ng")
 
-        queue = processor.get("/orders?bucket=needs_printing")
+        queue = processor.get("/orders?bucket=needs_reconciliation")
         assert queue.status_code == 200
         assert queue.json()["items"][0]["blocked_reason"] == "Delivery area mapping required before printing."
 
         blocked = processor.post("/orders/print-batches", json={"order_operation_ids": [str(operation.id)]})
         assert blocked.status_code == 409
-        assert blocked.json()["detail"] == "Delivery area mapping required before printing."
+        assert blocked.json()["detail"] == "only needs-printing orders can be printed"
 
 
 def test_print_batch_rejects_order_without_commercial_lines() -> None:
