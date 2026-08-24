@@ -1,0 +1,88 @@
+name: Cart Titan Live User Maintenance
+
+on:
+  workflow_dispatch:
+
+jobs:
+  update-felix-logistics-lead:
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
+    timeout-minutes: 3
+    steps:
+      - name: Rename checker account and set logistics lead role
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f ~/.ssh/ymir_internal
+          chmod 600 ~/.ssh/ymir_internal
+          timeout 60s ssh \
+            -i ~/.ssh/ymir_internal \
+            -o BatchMode=yes \
+            -o ConnectTimeout=10 \
+            -o ServerAliveInterval=5 \
+            -o ServerAliveCountMax=2 \
+            -o StrictHostKeyChecking=accept-new \
+            root@10.20.0.3 \
+            "env DEPLOY_ROOT=/srv/cart-titan/deploy/hetzner bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "${DEPLOY_ROOT}"
+          COMPOSE_FILE="docker-compose.cart-titan.runtime.yml"
+          SQL="
+          begin;
+          do \$\$
+          declare
+            target_user_id integer;
+            felix_user_id integer;
+            logistics_role_id integer;
+          begin
+            select id into target_user_id
+            from auth_user
+            where email = 'cart-titan-checker-20260824@buybetter.ng';
+
+            if target_user_id is null then
+              raise exception 'checker account not found';
+            end if;
+
+            select id into felix_user_id
+            from auth_user
+            where email = 'felix@buybetter.ng';
+
+            if felix_user_id is not null and felix_user_id <> target_user_id then
+              raise exception 'felix@buybetter.ng already exists as another user';
+            end if;
+
+            select id into logistics_role_id
+            from auth_role
+            where code = 'logistics_lead';
+
+            if logistics_role_id is null then
+              raise exception 'logistics_lead role not found';
+            end if;
+
+            update auth_user
+            set email = 'felix@buybetter.ng',
+                first_name = 'Felix',
+                last_name = 'Aondohemba',
+                name = 'Felix Aondohemba',
+                updated_at = now()
+            where id = target_user_id;
+
+            delete from auth_user_role
+            where user_id = target_user_id;
+
+            insert into auth_user_role (user_id, role_id)
+            values (target_user_id, logistics_role_id)
+            on conflict (user_id, role_id) do nothing;
+          end
+          \$\$;
+          commit;
+
+          select u.email || '|' || u.name || '|' || string_agg(r.code, ',' order by r.code)
+          from auth_user u
+          join auth_user_role ur on ur.user_id = u.id
+          join auth_role r on r.id = ur.role_id
+          where u.email = 'felix@buybetter.ng'
+          group by u.email, u.name;
+          "
+          docker compose --env-file stack.env -f "${COMPOSE_FILE}" exec -T cart-titan-postgres \
+            sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -Atc "$1"' sh "${SQL}"
+          REMOTE
