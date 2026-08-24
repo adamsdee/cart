@@ -4040,15 +4040,53 @@ textarea:focus {
   }
 }
 
-@media (max-width: 1180px) {
+@media (max-width: 1920px) {
   .dub-shell {
     grid-template-columns: 1fr;
   }
 
   .dub-sidebar {
     position: static;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 16px;
   }
 
+  .dub-sidebar-nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .dub-sidebar-item {
+    width: auto;
+    min-width: 128px;
+  }
+
+  .dub-side-card {
+    display: none;
+  }
+
+  .dub-content {
+    gap: 34px;
+  }
+}
+
+@media (max-width: 1300px) {
+  .queue-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .queue-rail {
+    min-height: 0;
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
+  }
+}
+
+@media (max-width: 1180px) {
   .dub-topbar,
   .dub-card-head {
     flex-direction: column;
@@ -4061,10 +4099,6 @@ textarea:focus {
   .dub-metrics,
   .dub-main-grid {
     grid-template-columns: 1fr 1fr;
-  }
-
-  .queue-layout {
-    grid-template-columns: 220px minmax(0, 1fr);
   }
 
   .queue-toolbar {
@@ -4087,6 +4121,118 @@ textarea:focus {
 
   .settings-form-grid {
     grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 900px) {
+  .dub-sidebar {
+    grid-template-columns: 1fr;
+  }
+
+  .dub-sidebar-nav {
+    display: grid;
+  }
+
+  .dub-sidebar-item {
+    width: 100%;
+  }
+
+  .dub-actions {
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .dub-actions .dub-button {
+    width: 100%;
+  }
+
+  .search-card {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .search-card .dub-button,
+  .search-card button {
+    width: 100%;
+  }
+
+  .queue-layout .table-card {
+    max-height: none;
+  }
+
+  .queue-layout .table-card .dub-table-wrap {
+    overflow: visible;
+  }
+
+  .queue-layout .table-card .dub-table {
+    min-width: 0;
+  }
+
+  .queue-layout .table-card .dub-table thead {
+    display: none;
+  }
+
+  .queue-layout .table-card .dub-table,
+  .queue-layout .table-card .dub-table tbody,
+  .queue-layout .table-card .dub-table tr,
+  .queue-layout .table-card .dub-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .queue-layout .table-card .dub-table tbody {
+    display: grid;
+    gap: 12px;
+  }
+
+  .queue-layout .table-card .dub-table tr {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px;
+    background: #fff;
+  }
+
+  .queue-layout .table-card .dub-table td {
+    border: 0;
+    padding: 8px 0;
+  }
+
+  .queue-layout .table-card .dub-table td + td {
+    border-top: 1px solid var(--line);
+  }
+
+  .queue-layout .table-card .dub-table td:nth-child(1)::before {
+    content: "Order";
+  }
+
+  .queue-layout .table-card .dub-table td:nth-child(2)::before {
+    content: "Customer";
+  }
+
+  .queue-layout .table-card .dub-table td:nth-child(3)::before {
+    content: "Status";
+  }
+
+  .queue-layout .table-card .dub-table td:nth-child(4)::before {
+    content: "Fulfillment";
+  }
+
+  .queue-layout .table-card .dub-table td:nth-child(5)::before {
+    content: "Payment";
+  }
+
+  .queue-layout .table-card .dub-table td:nth-child(6)::before {
+    content: "Total";
+  }
+
+  .queue-layout .table-card .dub-table td::before {
+    display: block;
+    margin-bottom: 4px;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.5;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
   }
 }
 
@@ -4175,6 +4321,10 @@ textarea:focus {
   .dub-table th:nth-child(3),
   .dub-table td:nth-child(3) {
     display: none;
+  }
+
+  .queue-layout .table-card .dub-table td:nth-child(3) {
+    display: block;
   }
 
   .search-card,
