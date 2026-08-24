@@ -24,6 +24,8 @@ const state = {
   financeBucket: "finance_all",
   orderFulfillmentFilter: "all",
   deliveryFulfillmentFilter: "all",
+  orderServiceLevelFilter: "all",
+  deliveryServiceLevelFilter: "all",
   orderLimit: 50,
   deliveryLimit: 50,
   financeLimit: 50,
@@ -33,6 +35,8 @@ const state = {
   financeOffset: 0,
   diagnosticsOffset: 0,
   search: "",
+  dateFrom: "",
+  dateTo: "",
   diagnosticsFilters: {
     storeCode: "",
     statusCode: "",
@@ -360,7 +364,8 @@ const needsDeliveryMapping = (detail) =>
   fulfillmentMethodGroup(detail?.fulfillment_method_code) === "delivery" &&
   (!detail?.delivery_area_code || !detail?.state_code || !detail?.coverage_code);
 const activeFulfillmentFilter = (mode) => (mode === "deliveries" ? state.deliveryFulfillmentFilter : state.orderFulfillmentFilter);
-const buildQueueQuery = ({ path, bucket, search, limit, offset, fulfillment }) => {
+const activeServiceLevelFilter = (mode) => (mode === "deliveries" ? state.deliveryServiceLevelFilter : state.orderServiceLevelFilter);
+const buildQueueQuery = ({ path, bucket, search, limit, offset, fulfillment, serviceLevel, dateFrom, dateTo }) => {
   const params = new URLSearchParams({
     bucket,
     search,
@@ -369,6 +374,15 @@ const buildQueueQuery = ({ path, bucket, search, limit, offset, fulfillment }) =
   });
   if (fulfillment && fulfillment !== "all") {
     params.set("fulfillment", fulfillment);
+  }
+  if (serviceLevel && serviceLevel !== "all") {
+    params.set("service_level", serviceLevel);
+  }
+  if (dateFrom) {
+    params.set("date_from", dateFrom);
+  }
+  if (dateTo) {
+    params.set("date_to", dateTo);
   }
   return `${path}?${params.toString()}`;
 };
@@ -789,6 +803,9 @@ const loadCurrentPageData = async () => {
         limit: state.deliveryLimit,
         offset: state.deliveryOffset,
         fulfillment: state.deliveryFulfillmentFilter,
+        serviceLevel: state.deliveryServiceLevelFilter,
+        dateFrom: state.dateFrom,
+        dateTo: state.dateTo,
       }),
     );
     return;
@@ -807,6 +824,9 @@ const loadCurrentPageData = async () => {
         limit: state.orderLimit,
         offset: state.orderOffset,
         fulfillment: state.orderFulfillmentFilter,
+        serviceLevel: state.orderServiceLevelFilter,
+        dateFrom: state.dateFrom,
+        dateTo: state.dateTo,
       }),
     );
     const visibleOrderBuckets = (state.orderQueue?.buckets || []).filter((bucket) => !isFinanceQueueKey(bucket.key));
@@ -820,6 +840,9 @@ const loadCurrentPageData = async () => {
           limit: state.orderLimit,
           offset: state.orderOffset,
           fulfillment: state.orderFulfillmentFilter,
+          serviceLevel: state.orderServiceLevelFilter,
+          dateFrom: state.dateFrom,
+          dateTo: state.dateTo,
         }),
       );
     }
@@ -828,7 +851,15 @@ const loadCurrentPageData = async () => {
 
   if (state.page === "reports") {
     state.financeQueue = await api(
-      `/orders?bucket=${state.financeBucket}&search=${encodeURIComponent(state.search)}&limit=${state.financeLimit}&offset=${state.financeOffset}`,
+      buildQueueQuery({
+        path: "/orders",
+        bucket: state.financeBucket,
+        search: state.search,
+        limit: state.financeLimit,
+        offset: state.financeOffset,
+        dateFrom: state.dateFrom,
+        dateTo: state.dateTo,
+      }),
     );
     const visibleIds = new Set((state.financeQueue?.items || []).map((row) => row.id));
     [...state.selectedFinanceIds].forEach((id) => {
@@ -1046,15 +1077,69 @@ const openCustomerCommsPage = async (orderId) => {
   await navigate("messages");
 };
 
+const escapeCsvCell = (value) => `"${String(value ?? "").replaceAll('"', '""')}"`;
+
+const downloadCsv = (filename, headers, rows) => {
+  const csv = [headers.join(","), ...rows.map((row) => row.map(escapeCsvCell).join(","))].join("\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.URL.revokeObjectURL(url);
+};
+
+const exportSelectedOrderRows = () => {
+  const rows = (state.orderQueue?.items || []).filter((row) => state.selectedOrderIds.has(row.id));
+  if (!rows.length) return;
+
+  downloadCsv(
+    `orders-${state.orderBucket}-${new Date().toISOString().slice(0, 10)}.csv`,
+    [
+      "Order",
+      "Customer",
+      "Channel",
+      "Route",
+      "Fulfillment",
+      "Service Level",
+      "Status",
+      "Payment",
+      "Items",
+      "Total",
+      "Proof",
+      "Provider",
+      "Latest Event At",
+    ],
+    rows.map((row) => [
+      row.external_order_ref,
+      row.customer_name,
+      titleCase(row.channel_code),
+      row.route_code,
+      fulfillmentLabel(row),
+      serviceLevelLabel(row.service_level_code) || fulfillmentOptionLabel(row),
+      titleCase(row.current_status),
+      titleCase(row.payment_state),
+      row.item_count,
+      row.order_total_amount,
+      row.proof_status,
+      row.latest_provider_code || "",
+      row.latest_operational_event_at ? new Date(row.latest_operational_event_at).toISOString() : "",
+    ]),
+  );
+};
+
 const exportSelectedFinanceRows = () => {
   const rows = (state.financeQueue?.items || []).filter((row) => state.selectedFinanceIds.has(row.id));
   if (!rows.length) return;
 
   const headers = ["Order", "Customer", "Channel", "Payment Status", "Settlement Status", "Last Updated"];
-  const escapeCell = (value) => `"${String(value ?? "").replaceAll('"', '""')}"`;
-  const csv = [
-    headers.join(","),
-    ...rows.map((row) =>
+  downloadCsv(
+    `finance-${state.financeBucket}-${new Date().toISOString().slice(0, 10)}.csv`,
+    headers,
+    rows.map((row) =>
       [
         row.external_order_ref,
         row.customer_name,
@@ -1063,20 +1148,8 @@ const exportSelectedFinanceRows = () => {
         titleCase(row.settlement_status || "not_captured_yet"),
         new Date(row.latest_operational_event_at).toISOString(),
       ]
-        .map(escapeCell)
-        .join(","),
     ),
-  ].join("\n");
-
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-  const url = window.URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `finance-${state.financeBucket}-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  window.URL.revokeObjectURL(url);
+  );
 };
 
 const loadProviderDetail = async (providerCode) => {
@@ -1966,6 +2039,21 @@ const renderSearch = (placeholder) => `
   </div>
 `;
 
+const renderDateFilters = () => `
+  <div class="search-card queue-date-filter">
+    <label>
+      <span>From</span>
+      <input type="date" data-date-from value="${state.dateFrom}" />
+    </label>
+    <label>
+      <span>To</span>
+      <input type="date" data-date-to value="${state.dateTo}" />
+    </label>
+    <button class="dub-button dub-button-outline" data-date-filter-apply>Apply dates</button>
+    <button class="dub-button dub-button-ghost" data-date-filter-clear ${state.dateFrom || state.dateTo ? "" : "disabled"}>Clear</button>
+  </div>
+`;
+
 const renderFulfillmentFilters = (queue, mode) => {
   const filters = queue?.fulfillment_filters || [];
   if (!filters.length) return "";
@@ -1978,6 +2066,26 @@ const renderFulfillmentFilters = (queue, mode) => {
           (filter) => `
             <button class="fulfillment-filter-pill ${active === filter.key ? "active" : ""}" ${attr}="${filter.key}">
               ${filter.label}
+            </button>
+          `,
+        )
+        .join("")}
+    </div>
+  `;
+};
+
+const renderServiceLevelFilters = (queue, mode) => {
+  const filters = queue?.service_level_filters || [];
+  if (!filters.length) return "";
+  const active = activeServiceLevelFilter(mode);
+  const attr = mode === "deliveries" ? "data-delivery-service-level" : "data-order-service-level";
+  return `
+    <div class="fulfillment-filter-row">
+      ${filters
+        .map(
+          (filter) => `
+            <button class="fulfillment-filter-pill ${active === filter.key ? "active" : ""}" ${attr}="${filter.key}">
+              ${filter.label}${typeof filter.count === "number" ? ` (${filter.count})` : ""}
             </button>
           `,
         )
@@ -2016,6 +2124,7 @@ const renderOrders = () => {
   }
   if (selectedCount) {
     heroActions.push(`<button class="dub-button dub-button-primary" data-print-selected>Print selected (${selectedCount})</button>`);
+    heroActions.push(`<button class="dub-button dub-button-outline" data-export-selected-orders>Export selected (${selectedCount})</button>`);
   }
   return `
     ${renderTopHero({
@@ -2028,7 +2137,9 @@ const renderOrders = () => {
       actions: heroActions.join(""),
     })}
     ${renderSearch("Search order, customer, channel, or route")}
+    ${renderDateFilters()}
     ${renderFulfillmentFilters(queue, "orders")}
+    ${renderServiceLevelFilters(queue, "orders")}
     <section class="queue-layout">
       ${renderQueueRail(railQueue, state.orderBucket, "data-order-bucket")}
       ${renderTable(queue, "orders")}
@@ -2067,6 +2178,13 @@ const financeRailBuckets = (queue) => {
   return queue?.buckets?.length
     ? queue.buckets.map((bucket) => ({ key: bucket.key, label: bucket.label, count: bucket.count }))
     : [{ key: "finance_all", label: "All finance records", count: queue?.total ?? 0 }];
+};
+
+const orderVisibleRows = () => state.orderQueue?.items || [];
+
+const areAllVisibleOrderRowsSelected = () => {
+  const rows = orderVisibleRows();
+  return rows.length > 0 && rows.every((row) => state.selectedOrderIds.has(row.id));
 };
 
 const financeVisibleRows = () => state.financeQueue?.items || [];
@@ -2183,6 +2301,7 @@ const renderFinanceReview = () => {
       actions: selectedCount ? `<button class="dub-button dub-button-outline" data-finance-export-selected>Export selected (${selectedCount})</button>` : "",
     })}
     ${renderSearch("Search order, customer, or payment reference")}
+    ${renderDateFilters()}
     <section class="queue-layout">
       ${renderFinanceQueueRail(queue)}
       ${renderFinanceTable(queue)}
@@ -2203,7 +2322,9 @@ const renderDeliveries = () => {
       copy: "Track dispatch-ready work, assign providers, and record delivery movement without mixing it into packing or QC work.",
     })}
     ${renderSearch("Search delivery, customer, route, or channel")}
+    ${renderDateFilters()}
     ${renderFulfillmentFilters(queue, "deliveries")}
+    ${renderServiceLevelFilters(queue, "deliveries")}
     <section class="queue-layout">
       ${renderQueueRail(queue, state.deliveryBucket, "data-delivery-bucket")}
       ${renderTable(queue, "deliveries")}
@@ -3662,7 +3783,7 @@ const renderTable = (queue, mode) => {
       <table class="dub-table">
         <thead>
           <tr>
-            ${mode === "orders" ? "<th></th>" : ""}
+            ${mode === "orders" ? `<th><input type="checkbox" data-select-all-orders ${areAllVisibleOrderRowsSelected() ? "checked" : ""} aria-label="Select all visible orders" /></th>` : ""}
             <th>Order</th>
             <th>Customer</th>
             <th>Status</th>
@@ -5774,6 +5895,14 @@ const bindEvents = () => {
       return;
     }
 
+    if (target.matches("[data-order-service-level]")) {
+      state.orderServiceLevelFilter = target.dataset.orderServiceLevel;
+      state.selectedOrderIds.clear();
+      resetOrderPager();
+      await loadQueue();
+      return;
+    }
+
     if (target.matches("[data-delivery-bucket]")) {
       state.deliveryBucket = target.dataset.deliveryBucket;
       resetDeliveryPager();
@@ -5783,6 +5912,13 @@ const bindEvents = () => {
 
     if (target.matches("[data-delivery-fulfillment]")) {
       state.deliveryFulfillmentFilter = target.dataset.deliveryFulfillment;
+      resetDeliveryPager();
+      await loadQueue();
+      return;
+    }
+
+    if (target.matches("[data-delivery-service-level]")) {
+      state.deliveryServiceLevelFilter = target.dataset.deliveryServiceLevel;
       resetDeliveryPager();
       await loadQueue();
       return;
@@ -5800,6 +5936,31 @@ const bindEvents = () => {
       state.search = app.querySelector("[data-search-input]")?.value || "";
       resetOrderPager();
       resetDeliveryPager();
+      state.selectedOrderIds.clear();
+      resetFinanceSelection();
+      resetFinancePager();
+      await loadQueue();
+      return;
+    }
+
+    if (target.matches("[data-date-filter-apply]")) {
+      state.dateFrom = app.querySelector("[data-date-from]")?.value || "";
+      state.dateTo = app.querySelector("[data-date-to]")?.value || "";
+      resetOrderPager();
+      resetDeliveryPager();
+      state.selectedOrderIds.clear();
+      resetFinanceSelection();
+      resetFinancePager();
+      await loadQueue();
+      return;
+    }
+
+    if (target.matches("[data-date-filter-clear]")) {
+      state.dateFrom = "";
+      state.dateTo = "";
+      resetOrderPager();
+      resetDeliveryPager();
+      state.selectedOrderIds.clear();
       resetFinanceSelection();
       resetFinancePager();
       await loadQueue();
@@ -5882,6 +6043,11 @@ const bindEvents = () => {
 
     if (target.matches("[data-print-selected]")) {
       await handlePrintOrderIds([...state.selectedOrderIds], "Batch printed from Cart Titan");
+      return;
+    }
+
+    if (target.matches("[data-export-selected-orders]")) {
+      exportSelectedOrderRows();
       return;
     }
 
@@ -5984,7 +6150,16 @@ const bindEvents = () => {
   });
 
   app.addEventListener("change", (event) => {
-    const input = event.target.closest("[data-select-order]");
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (target.matches("[data-select-all-orders]")) {
+      const rows = orderVisibleRows();
+      if (target.checked) rows.forEach((row) => state.selectedOrderIds.add(row.id));
+      else rows.forEach((row) => state.selectedOrderIds.delete(row.id));
+      render();
+      return;
+    }
+    const input = target.closest("[data-select-order]");
     if (!input) return;
     if (input.checked) state.selectedOrderIds.add(input.dataset.selectOrder);
     else state.selectedOrderIds.delete(input.dataset.selectOrder);

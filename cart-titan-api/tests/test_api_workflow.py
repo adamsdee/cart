@@ -2145,20 +2145,50 @@ def test_orders_queue_exposes_fulfillment_labels_and_filters() -> None:
             order_total_amount=Decimal("19000.00"),
             latest_operational_event_at=datetime.now(UTC) - timedelta(minutes=5),
         )
-        session.add_all([pickup_route, pickup_operation])
+        same_day_operation = OrderOperation(
+            external_order_ref="WOO-SAME-DAY-QUEUE-1",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="standard_delivery",
+            service_level_code="same_day",
+            coverage_code="lagos_mainland",
+            delivery_area_code="yaba",
+            state_code="LA",
+            current_status="needs_printing",
+            payment_state="cleared",
+            is_actionable=True,
+            customer_name_snapshot="Same Day Queue Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("21000.00"),
+            latest_operational_event_at=datetime.now(UTC) - timedelta(minutes=10),
+        )
+        session.add_all([pickup_route, pickup_operation, same_day_operation])
         session.flush()
-        session.add(
-            OrderOperationLine(
-                order_operation_id=pickup_operation.id,
-                external_line_ref="pickup-line-1",
-                product_ref="sku:PICKUP-001",
-                sku="PICKUP-001",
-                product_name_snapshot="Pickup Product",
-                variant_name_snapshot=None,
-                quantity_ordered=1,
-                unit_price_amount=Decimal("19000.00"),
-                line_total_amount=Decimal("19000.00"),
-            )
+        session.add_all(
+            [
+                OrderOperationLine(
+                    order_operation_id=pickup_operation.id,
+                    external_line_ref="pickup-line-1",
+                    product_ref="sku:PICKUP-001",
+                    sku="PICKUP-001",
+                    product_name_snapshot="Pickup Product",
+                    variant_name_snapshot=None,
+                    quantity_ordered=1,
+                    unit_price_amount=Decimal("19000.00"),
+                    line_total_amount=Decimal("19000.00"),
+                ),
+                OrderOperationLine(
+                    order_operation_id=same_day_operation.id,
+                    external_line_ref="same-day-line-1",
+                    product_ref="sku:SAME-DAY-001",
+                    sku="SAME-DAY-001",
+                    product_name_snapshot="Same Day Product",
+                    variant_name_snapshot=None,
+                    quantity_ordered=1,
+                    unit_price_amount=Decimal("21000.00"),
+                    line_total_amount=Decimal("21000.00"),
+                ),
+            ]
         )
         session.commit()
 
@@ -2169,23 +2199,129 @@ def test_orders_queue_exposes_fulfillment_labels_and_filters() -> None:
         assert queue.status_code == 200
         body = queue.json()
         assert body["fulfillment_filters"] == [
-            {"key": "all", "label": "All fulfillment", "count": 2},
+            {"key": "all", "label": "All fulfillment", "count": 3},
             {"key": "locker", "label": "Locker", "count": 0},
-            {"key": "delivery", "label": "Delivery", "count": 1},
+            {"key": "delivery", "label": "Delivery", "count": 2},
             {"key": "pickup", "label": "Pickup", "count": 1},
+        ]
+        assert body["service_level_filters"] == [
+            {"key": "all", "label": "All service levels", "count": 3},
+            {"key": "same_day", "label": "Same-day", "count": 1},
         ]
         pickup_row = next(row for row in body["items"] if row["external_order_ref"] == "WOO-PICKUP-QUEUE-1")
         delivery_row = next(row for row in body["items"] if row["external_order_ref"] == operation.external_order_ref)
+        same_day_row = next(row for row in body["items"] if row["external_order_ref"] == "WOO-SAME-DAY-QUEUE-1")
         assert pickup_row["fulfillment_method_code"] == "store_pickup"
         assert pickup_row["fulfillment_group_code"] == "pickup"
         assert pickup_row["fulfillment_label"] == "Pickup"
         assert pickup_row["fulfillment_option_label"] == "Surulere Store Pickup"
         assert delivery_row["fulfillment_group_code"] == "delivery"
         assert delivery_row["fulfillment_option_label"] == "Standard"
+        assert same_day_row["service_level_code"] == "same_day"
+        assert same_day_row["fulfillment_option_label"] == "Same-day"
 
         pickup_only = processor.get("/orders?bucket=needs_printing&fulfillment=pickup")
         assert pickup_only.status_code == 200
         assert [row["external_order_ref"] for row in pickup_only.json()["items"]] == ["WOO-PICKUP-QUEUE-1"]
+
+        same_day_only = processor.get("/orders?bucket=needs_printing&service_level=same_day")
+        assert same_day_only.status_code == 200
+        assert [row["external_order_ref"] for row in same_day_only.json()["items"]] == ["WOO-SAME-DAY-QUEUE-1"]
+
+
+def test_orders_queue_filters_by_placed_date_range() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.external_order_ref = "WOO-DATE-2026-08-11"
+        operation.placed_at = datetime(2026, 8, 11, 10, 0, tzinfo=UTC)
+        operation.latest_operational_event_at = operation.placed_at
+        next_day_operation = OrderOperation(
+            external_order_ref="WOO-DATE-2026-08-12",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="standard_delivery",
+            service_level_code="standard",
+            coverage_code="lagos_mainland",
+            delivery_area_code="yaba",
+            state_code="LA",
+            current_status="needs_printing",
+            payment_state="cleared",
+            is_actionable=True,
+            customer_name_snapshot="Next Day Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("22000.00"),
+            placed_at=datetime(2026, 8, 12, 10, 0, tzinfo=UTC),
+            latest_operational_event_at=datetime(2026, 8, 12, 10, 0, tzinfo=UTC),
+        )
+        no_date_operation = OrderOperation(
+            external_order_ref="WOO-DATE-MISSING",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="standard_delivery",
+            service_level_code="standard",
+            coverage_code="lagos_mainland",
+            delivery_area_code="yaba",
+            state_code="LA",
+            current_status="needs_printing",
+            payment_state="cleared",
+            is_actionable=True,
+            customer_name_snapshot="Missing Date Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("23000.00"),
+            latest_operational_event_at=datetime(2026, 8, 13, 10, 0, tzinfo=UTC),
+        )
+        session.add_all([next_day_operation, no_date_operation])
+        session.flush()
+        session.add_all(
+            [
+                OrderOperationLine(
+                    order_operation_id=next_day_operation.id,
+                    external_line_ref="date-line-2",
+                    product_ref="sku:DATE-002",
+                    sku="DATE-002",
+                    product_name_snapshot="Date Product 2",
+                    variant_name_snapshot=None,
+                    quantity_ordered=1,
+                    unit_price_amount=Decimal("22000.00"),
+                    line_total_amount=Decimal("22000.00"),
+                ),
+                OrderOperationLine(
+                    order_operation_id=no_date_operation.id,
+                    external_line_ref="date-line-3",
+                    product_ref="sku:DATE-003",
+                    sku="DATE-003",
+                    product_name_snapshot="Date Product 3",
+                    variant_name_snapshot=None,
+                    quantity_ordered=1,
+                    unit_price_amount=Decimal("23000.00"),
+                    line_total_amount=Decimal("23000.00"),
+                ),
+            ]
+        )
+        session.commit()
+
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        unfiltered = processor.get("/orders?bucket=needs_printing")
+        assert unfiltered.status_code == 200
+        assert {row["external_order_ref"] for row in unfiltered.json()["items"]} == {
+            "WOO-DATE-2026-08-11",
+            "WOO-DATE-2026-08-12",
+            "WOO-DATE-MISSING",
+        }
+
+        from_only = processor.get("/orders?bucket=needs_printing&date_from=2026-08-12")
+        assert from_only.status_code == 200
+        assert {row["external_order_ref"] for row in from_only.json()["items"]} == {"WOO-DATE-2026-08-12"}
+
+        to_only = processor.get("/orders?bucket=needs_printing&date_to=2026-08-11")
+        assert to_only.status_code == 200
+        assert {row["external_order_ref"] for row in to_only.json()["items"]} == {"WOO-DATE-2026-08-11"}
+
+        closed_range = processor.get("/orders?bucket=needs_printing&date_from=2026-08-11&date_to=2026-08-11")
+        assert closed_range.status_code == 200
+        assert {row["external_order_ref"] for row in closed_range.json()["items"]} == {"WOO-DATE-2026-08-11"}
 
 
 def test_order_detail_exposes_delivery_address_label() -> None:

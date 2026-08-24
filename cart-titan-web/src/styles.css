@@ -1603,6 +1603,24 @@ textarea:focus {
   flex: 1;
 }
 
+.queue-date-filter {
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+
+.queue-date-filter label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.queue-date-filter input {
+  min-width: 160px;
+}
+
 .fulfillment-filter-row {
   display: flex;
   flex-wrap: wrap;
