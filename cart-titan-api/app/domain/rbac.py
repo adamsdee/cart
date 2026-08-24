@@ -38,6 +38,7 @@ PERMISSION_DEFINITIONS: dict[str, str] = {
     "refund.initiate": "Initiate refund flow",
     "refund.approve": "Approve refund flow",
     "override.reopen": "Reopen or override restricted records",
+    "provider.settings.approve": "Approve or reject provider master data changes",
     "admin.settings": "Manage Cart Titan settings",
     "view_cart_titan_diagnostics": "View Cart Titan diagnostics and audit history",
 }
@@ -123,6 +124,7 @@ ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
             "refund.initiate",
             "override.reopen",
             "order.status.override",
+            "provider.settings.approve",
         ),
     ),
     RoleDefinition(

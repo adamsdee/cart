@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import get_db, require_permission
+from app.api.dependencies import get_db, require_any_permission, require_permission
 from app.services.auth_admin import create_auth_user, generate_password_draft, get_auth_user_directory, get_auth_user_role_options
 from app.services.provider_directory import (
     approve_provider,
@@ -74,6 +74,9 @@ from app.services.token_auth import AuthContext
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
+require_provider_settings_read = require_any_permission("admin.settings", "provider.settings.approve")
+require_provider_settings_approval = require_any_permission("admin.settings", "provider.settings.approve")
+
 
 def _ensure_seeded(db: Session) -> None:
     created = ensure_seeded_provider_directory(db)
@@ -88,7 +91,7 @@ def _ensure_seeded(db: Session) -> None:
 @router.get("/providers")
 def settings_list_providers(
     db: Session = Depends(get_db),
-    _: AuthContext = Depends(require_permission("admin.settings")),
+    _: AuthContext = Depends(require_provider_settings_read),
 ) -> dict:
     _ensure_seeded(db)
     return {"items": list_provider_directory(db)}
@@ -97,7 +100,7 @@ def settings_list_providers(
 @router.get("/providers/meta")
 def settings_provider_meta(
     db: Session = Depends(get_db),
-    _: AuthContext = Depends(require_permission("admin.settings")),
+    _: AuthContext = Depends(require_provider_settings_read),
 ) -> dict:
     _ensure_seeded(db)
     return get_provider_form_meta()
@@ -150,7 +153,7 @@ def settings_generate_user_password_draft(
 def settings_get_provider(
     provider_code: str,
     db: Session = Depends(get_db),
-    _: AuthContext = Depends(require_permission("admin.settings")),
+    _: AuthContext = Depends(require_provider_settings_read),
 ) -> dict:
     _ensure_seeded(db)
     return get_provider_directory_detail(db, provider_code)
@@ -234,7 +237,7 @@ def settings_submit_provider(
 def settings_approve_provider(
     provider_code: str,
     db: Session = Depends(get_db),
-    auth: AuthContext = Depends(require_permission("admin.settings")),
+    auth: AuthContext = Depends(require_provider_settings_approval),
 ) -> dict:
     _ensure_seeded(db)
     return approve_provider(db, auth=auth, provider_code=provider_code)
@@ -245,7 +248,7 @@ def settings_reject_provider(
     provider_code: str,
     payload: dict,
     db: Session = Depends(get_db),
-    auth: AuthContext = Depends(require_permission("admin.settings")),
+    auth: AuthContext = Depends(require_provider_settings_approval),
 ) -> dict:
     _ensure_seeded(db)
     return reject_provider(db, auth=auth, provider_code=provider_code, reason=str(payload.get("reason", "")).strip() or None)
