@@ -33,6 +33,7 @@ from app.models.operations import (
     RouteProofPolicy,
     SameDayEligibilityPolicy,
 )
+from app.models.productivity import ProductivityKpi
 from app.models.resolutions import (
     PaymentTransactionSnapshot,
     ResolutionCase,
@@ -75,6 +76,7 @@ __all__ = [
     "ProviderAllowedRoute",
     "ProviderAssignment",
     "ProviderStatusUpdate",
+    "ProductivityKpi",
     "ReferenceLga",
     "ReferenceState",
     "QualityCheck",

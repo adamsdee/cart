@@ -30,6 +30,8 @@ const state = {
   deliveryLimit: 50,
   financeLimit: 50,
   diagnosticsLimit: 50,
+  productivityStartDate: new Date().toISOString().slice(0, 10),
+  productivityEndDate: new Date().toISOString().slice(0, 10),
   orderOffset: 0,
   deliveryOffset: 0,
   financeOffset: 0,
@@ -105,6 +107,8 @@ const state = {
   settingsUserDraftToken: "",
   settingsUserGeneratedPassword: "",
   diagnosticsQuoteAudits: null,
+  productivityKpis: null,
+  productivitySummary: null,
   activeProviderCode: null,
   activeProviderDetail: null,
   activeProviderMode: null,
@@ -135,6 +139,7 @@ const navItems = [
   { key: "overview", label: "Overview" },
   { key: "orders", label: "Orders" },
   { key: "deliveries", label: "Logistics" },
+  { key: "productivity", label: "Productivity" },
   { key: "reports", label: "Finance review" },
   { key: "exports", label: "Exports" },
 ];
@@ -168,6 +173,7 @@ const pagePaths = {
   overview: "/",
   orders: "/orders",
   deliveries: "/logistics",
+  productivity: "/productivity",
   reports: "/finance-review",
   exports: "/exports",
   messages: "/customer-comms",
@@ -178,6 +184,7 @@ const pageAccess = {
   overview: () => true,
   orders: () => canAccessOrdersWorkspace(),
   deliveries: () => canAccessLogisticsWorkspace(),
+  productivity: () => can("productivity.read"),
   reports: () => canFinanceLane(),
   exports: () => canAccessExportsWorkspace(),
   messages: () => canAccessOrdersWorkspace() || canAccessLogisticsWorkspace() || canFinanceLane(),
@@ -868,6 +875,15 @@ const loadCurrentPageData = async () => {
     return;
   }
 
+  if (state.page === "productivity") {
+    const query = new URLSearchParams({
+      start_date: state.productivityStartDate,
+      end_date: state.productivityEndDate,
+    });
+    [state.productivityKpis, state.productivitySummary] = await Promise.all([api("/productivity/kpis"), api(`/productivity/summary?${query.toString()}`)]);
+    return;
+  }
+
   if (state.page === "messages") {
     if (!state.customerCommsPageOrderId) {
       state.customerCommsPageDetail = null;
@@ -1521,6 +1537,26 @@ const savePickupNotification = async (form) => {
       body: JSON.stringify(pickupNotificationFormPayload(form)),
     });
     await refresh();
+  });
+};
+
+const saveProductivityKpi = async (form) => {
+  const teamCode = form.dataset.productivityKpiTeam;
+  const metricCode = form.dataset.productivityKpiMetric;
+  if (!teamCode || !metricCode) return;
+  await safeRun(async () => {
+    await api(`/productivity/kpis/${teamCode}/${metricCode}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        target_value: form.querySelector('[name="target_value"]')?.value || "0",
+        period_code: "daily",
+        is_active: Boolean(form.querySelector('[name="is_active"]')?.checked),
+        notes: form.querySelector('[name="notes"]')?.value || "",
+      }),
+    });
+    state.error = "KPI target saved.";
+    state.toastTone = "success";
+    await loadCurrentPageData();
   });
 };
 
@@ -2337,6 +2373,144 @@ const renderFinanceReview = () => {
       ${renderFinanceQueueRail(queue)}
       ${renderFinanceTable(queue)}
     </section>
+  `;
+};
+
+const productivityProgressWidth = (metric) => {
+  if (metric.attainment_percent === null || metric.attainment_percent === undefined) return 0;
+  return Math.min(100, Math.max(0, Number(metric.attainment_percent)));
+};
+
+const renderProductivityMetricCard = (metric) => `
+  <article class="dub-card productivity-metric-card">
+    <div class="productivity-metric-head">
+      <div>
+        <p class="dub-card-label">${escapeHtml(metric.metric_label)}</p>
+        <div class="dub-metric-row">
+          <strong class="dub-metric">${Number(metric.actual_value || 0).toLocaleString("en-NG")}</strong>
+          <span class="dub-delta ${Number(metric.attainment_percent || 0) >= 100 ? "is-up" : "is-neutral"}">
+            ${metric.attainment_percent === null || metric.attainment_percent === undefined ? "no target" : `${Number(metric.attainment_percent).toLocaleString("en-NG", { maximumFractionDigits: 1 })}%`}
+          </span>
+        </div>
+      </div>
+      <span class="dub-mono">Target ${Number(metric.target_for_range || 0).toLocaleString("en-NG", { maximumFractionDigits: 2 })}</span>
+    </div>
+    <div class="productivity-progress" aria-hidden="true"><span style="width: ${productivityProgressWidth(metric)}%"></span></div>
+  </article>
+`;
+
+const renderProductivityActorTable = (team) => `
+  <div class="dub-table-wrap">
+    <table class="dub-table">
+      <thead>
+        <tr>
+          <th>Operator</th>
+          <th>Total</th>
+          ${team.metrics.map((metric) => `<th>${escapeHtml(metric.metric_label)}</th>`).join("")}
+        </tr>
+      </thead>
+      <tbody>
+        ${
+          team.actors.length
+            ? team.actors
+                .map(
+                  (actor) => `
+                    <tr>
+                      <td><strong>${escapeHtml(actor.actor_ref)}</strong></td>
+                      <td>${Number(actor.total_actions || 0).toLocaleString("en-NG")}</td>
+                      ${team.metrics
+                        .map((metric) => {
+                          const actorMetric = actor.metrics.find((row) => row.metric_code === metric.metric_code);
+                          return `<td>${Number(actorMetric?.actual_value || 0).toLocaleString("en-NG")}</td>`;
+                        })
+                        .join("")}
+                    </tr>
+                  `,
+                )
+                .join("")
+            : `<tr><td colspan="${team.metrics.length + 2}" class="empty-table">No tracked activity for this date range.</td></tr>`
+        }
+      </tbody>
+    </table>
+  </div>
+`;
+
+const renderProductivityKpiSettings = () => {
+  const rows = state.productivityKpis?.kpis || [];
+  if (!can("productivity.manage")) return "";
+  return `
+    <section class="dub-card table-card productivity-kpi-card">
+      <div class="dub-card-head">
+        <div>
+          <p class="dub-card-label">KPI settings</p>
+          <h3 class="dub-heading-sm">Daily targets</h3>
+        </div>
+      </div>
+      <div class="productivity-kpi-grid">
+        ${rows
+          .map(
+            (kpi) => `
+              <form class="productivity-kpi-form" data-productivity-kpi-form data-productivity-kpi-team="${kpi.team_code}" data-productivity-kpi-metric="${kpi.metric_code}">
+                <div>
+                  <strong>${escapeHtml(kpi.metric_label)}</strong>
+                  <span>${escapeHtml(kpi.team_label)}</span>
+                </div>
+                <label>Daily target<input name="target_value" type="number" min="0" step="1" value="${Number(kpi.target_value || 0)}" /></label>
+                <label>Note<input name="notes" value="${escapeHtml(kpi.notes || "")}" placeholder="Optional" /></label>
+                <label class="productivity-toggle"><input name="is_active" type="checkbox" ${kpi.is_active ? "checked" : ""} /> Active</label>
+                <button class="dub-button dub-button-outline compact-btn" type="submit">Save</button>
+              </form>
+            `,
+          )
+          .join("")}
+      </div>
+    </section>
+  `;
+};
+
+const renderProductivityPage = () => {
+  const summary = state.productivitySummary;
+  const teams = summary?.teams || [];
+  return `
+    ${renderTopHero({
+      chips: [
+        { label: "Productivity", tone: "dub-pill-green" },
+        { label: `${summary?.day_count || 1} day window`, tone: "dub-pill-violet" },
+      ],
+      title: "KPI tracking for order processing and logistics.",
+      titleClass: "dub-display-wide",
+      copy: "Measure real operator actions from Cart Titan workflow events and compare them against the daily targets set by team leads.",
+      actions: `
+        <div class="productivity-date-filter">
+          <label>Start<input data-productivity-start type="date" value="${state.productivityStartDate}" /></label>
+          <label>End<input data-productivity-end type="date" value="${state.productivityEndDate}" /></label>
+          <button class="dub-button dub-button-primary" data-productivity-filter-apply>Apply</button>
+        </div>
+      `,
+    })}
+    <section class="productivity-team-stack">
+      ${
+        teams.length
+          ? teams
+              .map(
+                (team) => `
+                  <section class="dub-card productivity-team-card">
+                    <div class="dub-card-head">
+                      <div>
+                        <p class="dub-card-label">${escapeHtml(team.team_label)}</p>
+                        <h3 class="dub-heading-sm">${Number(team.total_actions || 0).toLocaleString("en-NG")} tracked actions</h3>
+                      </div>
+                    </div>
+                    <div class="productivity-metrics-grid">${team.metrics.map(renderProductivityMetricCard).join("")}</div>
+                    ${renderProductivityActorTable(team)}
+                  </section>
+                `,
+              )
+              .join("")
+          : `<section class="dub-card table-card"><div class="empty-copy">No productivity data is available yet.</div></section>`
+      }
+    </section>
+    ${renderProductivityKpiSettings()}
   `;
 };
 
@@ -5493,6 +5667,7 @@ const renderPage = () => {
   if (state.page === "overview") return renderOverview();
   if (state.page === "orders") return renderOrders();
   if (state.page === "deliveries") return renderDeliveries();
+  if (state.page === "productivity") return renderProductivityPage();
   if (state.page === "messages") return renderCustomerCommsPage();
   if (state.page === "reports") {
     return renderFinanceReview();
@@ -5549,6 +5724,13 @@ const bindEvents = () => {
     if (financeNoteForm instanceof HTMLFormElement) {
       event.preventDefault();
       await saveFinanceNote(financeNoteForm);
+      return;
+    }
+
+    const productivityKpiForm = event.target instanceof HTMLFormElement ? event.target.closest("[data-productivity-kpi-form]") : null;
+    if (productivityKpiForm instanceof HTMLFormElement) {
+      event.preventDefault();
+      await saveProductivityKpi(productivityKpiForm);
       return;
     }
 
@@ -5971,6 +6153,13 @@ const bindEvents = () => {
       state.financeBucket = target.dataset.financeBucket;
       resetFinanceSelection();
       resetFinancePager();
+      await loadQueue();
+      return;
+    }
+
+    if (target.matches("[data-productivity-filter-apply]")) {
+      state.productivityStartDate = app.querySelector("[data-productivity-start]")?.value || state.productivityStartDate;
+      state.productivityEndDate = app.querySelector("[data-productivity-end]")?.value || state.productivityEndDate;
       await loadQueue();
       return;
     }

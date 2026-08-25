@@ -41,6 +41,8 @@ PERMISSION_DEFINITIONS: dict[str, str] = {
     "provider.settings.approve": "Approve or reject provider master data changes",
     "admin.settings": "Manage Cart Titan settings",
     "view_cart_titan_diagnostics": "View Cart Titan diagnostics and audit history",
+    "productivity.read": "View team productivity and KPI performance",
+    "productivity.manage": "Set productivity KPI targets",
 }
 
 
@@ -55,13 +57,13 @@ ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
         code="customer_service",
         label="Customer Service",
         description="Supports customers with order lookup, held-order source reconciliation, and first-line resolution cases.",
-        permission_keys=("queue.read", "order.read", "order.reconciliation.retry", "resolution.case.create"),
+        permission_keys=("queue.read", "order.read", "order.reconciliation.retry", "resolution.case.create", "productivity.read"),
     ),
     RoleDefinition(
         code="order_processor",
         label="Order Processor",
         description="Picks next actionable orders, prints packets, and marks orders packed.",
-        permission_keys=("queue.read", "order.read", "print_batch.create", "order.pack.mark", "resolution.case.create"),
+        permission_keys=("queue.read", "order.read", "print_batch.create", "order.pack.mark", "resolution.case.create", "productivity.read"),
     ),
     RoleDefinition(
         code="order_processing_lead",
@@ -77,13 +79,15 @@ ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
             "exchange.approve",
             "order.status.override",
             "order.reconciliation.retry",
+            "productivity.read",
+            "productivity.manage",
         ),
     ),
     RoleDefinition(
         code="qc_operator",
         label="QC Operator",
         description="Checks packed orders and records QC outcome.",
-        permission_keys=("queue.read", "order.read", "qc.perform"),
+        permission_keys=("queue.read", "order.read", "qc.perform", "productivity.read"),
     ),
     RoleDefinition(
         code="logistics_coordinator",
@@ -97,13 +101,14 @@ ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
             "pickup.notification.send",
             "pickup.collection.record",
             "proof.capture",
+            "productivity.read",
         ),
     ),
     RoleDefinition(
         code="logistics_tracker",
         label="Logistics Tracker",
         description="Tracks in-flight orders and records provider-side updates and actual cost.",
-        permission_keys=("queue.read", "order.read", "provider_status.update", "delivery_cost.record", "proof.capture"),
+        permission_keys=("queue.read", "order.read", "provider_status.update", "delivery_cost.record", "proof.capture", "productivity.read"),
     ),
     RoleDefinition(
         code="logistics_lead",
@@ -125,6 +130,8 @@ ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
             "override.reopen",
             "order.status.override",
             "provider.settings.approve",
+            "productivity.read",
+            "productivity.manage",
         ),
     ),
     RoleDefinition(
