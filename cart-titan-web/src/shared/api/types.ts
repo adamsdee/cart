@@ -1,0 +1,257 @@
+export type AuthUser = {
+  id: string;
+  email: string;
+  name: string;
+  provider_code?: string | null;
+  role_codes: string[];
+  permissions: string[];
+};
+
+export type BucketSummary = {
+  key: string;
+  label: string;
+  count: number;
+  is_visible?: boolean;
+};
+
+export type FulfillmentFilter = {
+  key: string;
+  label: string;
+  count: number;
+};
+
+export type OrderQueueItem = {
+  id: string;
+  external_order_ref: string;
+  customer_name: string;
+  channel_code: string;
+  route_code: string;
+  fulfillment_method_code?: string | null;
+  fulfillment_group_code?: string | null;
+  fulfillment_label?: string | null;
+  fulfillment_option_label?: string | null;
+  service_level_code?: string | null;
+  coverage_code?: string | null;
+  delivery_area_code?: string | null;
+  delivery_area_label?: string | null;
+  state_code?: string | null;
+  pickup_location_label?: string | null;
+  current_status: string;
+  payment_state: string;
+  verification_status?: string | null;
+  settlement_status?: string | null;
+  item_count: number;
+  order_total_amount: string | number;
+  checkout_delivery_charge_amount?: string | number | null;
+  latest_operational_event_at: string;
+  latest_provider_code?: string | null;
+  latest_provider_reference?: string | null;
+  proof_status: string;
+  is_actionable: boolean;
+  bucket: string;
+  blocked_reason?: string | null;
+  is_overdue?: boolean;
+  overdue_label?: string | null;
+};
+
+export type QueueResponse = {
+  buckets: BucketSummary[];
+  active_bucket: string;
+  fulfillment_filters: FulfillmentFilter[];
+  items: OrderQueueItem[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type TimelineEntry = {
+  source: string;
+  event_type: string;
+  occurred_at: string;
+  actor?: string | null;
+  from_status?: string | null;
+  to_status?: string | null;
+  note?: string | null;
+};
+
+export type OrderLine = {
+  id: string;
+  sku: string;
+  product_name_snapshot: string;
+  variant_name_snapshot?: string | null;
+  quantity_ordered: number;
+  line_total_amount: string | number;
+};
+
+export type Assignment = {
+  id: string;
+  provider_code: string;
+  provider_name?: string | null;
+  provider_mode: string;
+  assignment_status: string;
+  provider_reference?: string | null;
+  estimated_delivery_cost_amount?: string | number | null;
+  actual_delivery_cost_amount?: string | number | null;
+  assigned_at: string;
+  note?: string | null;
+};
+
+export type PaymentSnapshot = {
+  id: string;
+  payment_provider_code: string;
+  payment_method_code?: string | null;
+  provider_transaction_ref?: string | null;
+  amount_captured?: string | number | null;
+  currency_code: string;
+  payment_status: string;
+  verification_status: string;
+  settlement_status?: string | null;
+  verified_at?: string | null;
+};
+
+export type ResolutionCase = {
+  id: string;
+  resolution_type: string;
+  current_status: string;
+  request_channel: string;
+  request_source: string;
+  request_reason_code?: string | null;
+  request_reason_note?: string | null;
+  financial_effect_mode?: string | null;
+  created_at: string;
+};
+
+export type OrderDetail = {
+  id: string;
+  external_order_ref: string;
+  storefront_code: string;
+  channel_code: string;
+  route_code: string;
+  route_name?: string | null;
+  fulfillment_method_code?: string | null;
+  service_level_code?: string | null;
+  coverage_code?: string | null;
+  delivery_area_code?: string | null;
+  delivery_area_label?: string | null;
+  state_code?: string | null;
+  pickup_location_label?: string | null;
+  pickup_availability_state?: string | null;
+  pickup_available?: boolean;
+  fulfillment_label?: string | null;
+  fulfillment_option_label?: string | null;
+  destination_label?: string | null;
+  delivery_address_label?: string | null;
+  current_status: string;
+  payment_state: string;
+  customer_name_snapshot: string;
+  currency_code: string;
+  order_total_amount: string | number;
+  checkout_delivery_charge_amount?: string | number | null;
+  reconciliation_block_reasons: string[];
+  approved_zero_value_exception: boolean;
+  odoo_sale_order_ref?: string | null;
+  odoo_delivery_ref?: string | null;
+  placed_at?: string | null;
+  created_at?: string | null;
+  is_actionable: boolean;
+  lines: OrderLine[];
+  assignments: Assignment[];
+  resolutions: ResolutionCase[];
+  payment_snapshots: PaymentSnapshot[];
+  print_batch_ids: string[];
+};
+
+export type CustomerComms = {
+  status: string;
+  source_ref?: string | null;
+  customer_name?: string | null;
+  customer_email?: string | null;
+  unavailable_reason?: string | null;
+  summary: {
+    total_notifications: number;
+    sent: number;
+    pending: number;
+    processing: number;
+    failed: number;
+    suppressed: number;
+    retryable: number;
+    latest_status?: string | null;
+    latest_event_label?: string | null;
+    latest_at?: string | null;
+    latest_failure_reason?: string | null;
+  };
+  items: Array<{
+    notification_id: string;
+    event_type: string;
+    event_label: string;
+    status: string;
+    subject?: string | null;
+    recipient_email?: string | null;
+    attempt_count: number;
+    max_attempts: number;
+    created_at: string;
+    last_attempted_at?: string | null;
+    next_attempt_at?: string | null;
+    failure_reason?: string | null;
+    can_retry: boolean;
+  }>;
+};
+
+export type ProductivityKpi = {
+  id?: string | null;
+  team_code: string;
+  team_label: string;
+  metric_code: string;
+  metric_label: string;
+  target_value: string | number;
+  period_code: string;
+  is_active: boolean;
+  updated_by?: string | null;
+  notes?: string | null;
+};
+
+export type ProductivitySummary = {
+  start_date: string;
+  end_date: string;
+  day_count: number;
+  teams: Array<{
+    team_code: string;
+    team_label: string;
+    total_actions: number;
+    metrics: Array<{
+      metric_code: string;
+      metric_label: string;
+      actual_value: number;
+      target_value: string | number;
+      period_code: string;
+      target_for_range: string | number;
+      attainment_percent?: string | number | null;
+    }>;
+    actors: Array<{
+      actor_ref: string;
+      total_actions: number;
+      metrics: Array<{ metric_code: string; metric_label: string; actual_value: number }>;
+    }>;
+  }>;
+};
+
+export type OverviewResponse = {
+  ready_to_pack: number;
+  picked: number;
+  ready: number;
+  in_progress: number;
+  needs_attention: number;
+  overdue_summary?: {
+    scope?: string;
+    total?: number;
+    items?: Array<{ label?: string; count?: number; reason_code?: string }>;
+  };
+};
+
+export type ListResponse<T = Record<string, unknown>> = {
+  items: T[];
+  total?: number;
+  limit?: number;
+  offset?: number;
+  [key: string]: unknown;
+};
