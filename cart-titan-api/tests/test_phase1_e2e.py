@@ -6,7 +6,7 @@ from app.api.dependencies import get_db
 from app.config import RuntimeSettings
 from app.db.session import build_engine, build_session_factory
 from app.main import app
-from app.models import Base, Provider
+from app.models import Base, DeliveryArea, Provider
 from app.services.auth_bootstrap import bootstrap_auth
 
 
@@ -34,13 +34,22 @@ def _client() -> TestClient:
             provider_name="Fez",
             provider_mode="sheet_update",
             requires_manual_update=True,
-            service_codes=["lagos_standard"],
+            service_codes=["standard"],
             coverage_codes=["lagos_mainland"],
             fulfillment_method_codes=["provider_delivery"],
             contact_name="Fez Desk",
             contact_phone="08000000000",
             office_address="Lekki Hub",
             approval_status="approved",
+        )
+    )
+    session.add(
+        DeliveryArea(
+            store_code="woocommerce",
+            delivery_area_code="yaba",
+            state_code="LA",
+            city_label="Yaba",
+            zone_group_code="lagos_mainland",
         )
     )
     session.commit()
@@ -70,6 +79,10 @@ def _ymir_payload(order_id: str, sku: str) -> dict:
         "payload": {
             "external_order_id": order_id,
             "occurred_at": "2026-07-09T10:30:00",
+            "service_level_code": "standard",
+            "coverage_code": "lagos_mainland",
+            "delivery_area_code": "yaba",
+            "state_code": "LA",
             "checkout_delivery_charge_amount": 2500.0,
             "customer": {"name": "Jane Doe", "email": "jane@example.com", "phone": "08000000000"},
             "line_items": [{"sku": sku, "quantity": 2.0, "unit_price": 4500.0, "name": "CeraVe Cream 200ml"}],

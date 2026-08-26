@@ -11,7 +11,18 @@ from app.config import RuntimeSettings
 from app.db.session import build_engine, build_session_factory
 from app.main import app
 from app.models import Base
-from app.models.operations import DeliveryArea, DeliveryAreaCoverage, DeliveryFallbackRule, DeliveryPriceRule, DeliveryRouteEligibility, ReferenceLga, ReferenceState, SameDayEligibilityPolicy
+from app.models.operations import (
+    DeliveryArea,
+    DeliveryAreaCoverage,
+    DeliveryFallbackRule,
+    DeliveryPriceRule,
+    DeliveryPricingRule,
+    DeliveryRouteEligibility,
+    FulfillmentLogicRule,
+    ReferenceLga,
+    ReferenceState,
+    SameDayEligibilityPolicy,
+)
 from app.repositories.delivery_rules import (
     create_delivery_area,
     create_delivery_area_coverage,
@@ -22,10 +33,14 @@ from app.repositories.delivery_rules import (
     create_reference_state,
     create_same_day_eligibility_policy,
 )
+from app.repositories.settings import create_fulfillment_rule, create_pricing_rule
 from app.services.settings_workspace import ensure_seeded_settings_workspace
+from app.services.storefront_config_cache import clear_in_process_storefront_config_cache
 
 
 def _build_session() -> Session:
+    app.dependency_overrides.clear()
+    clear_in_process_storefront_config_cache()
     engine = build_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
     session_factory = build_session_factory(engine)
@@ -38,6 +53,99 @@ def _client(session: Session) -> TestClient:
 
     app.dependency_overrides[get_db] = override_db
     return TestClient(app)
+
+
+def _seed_trr_pickup_options(session: Session) -> None:
+    create_fulfillment_rule(
+        session,
+        FulfillmentLogicRule(
+            rule_name="TRR store pickup",
+            store_code="trr",
+            scope_type="pickup_point",
+            area_code="trr_store_pickup",
+            area_label="TRR store pickup",
+            alias_texts=[],
+            fulfillment_method_code="store_pickup",
+            service_level_codes=[],
+            available_day_codes=["mon", "tue", "wed", "thu", "fri", "sat"],
+            pickup_location_code="trr_store",
+            pickup_location_label="TRR store",
+            approval_status="approved",
+            approved_by="system_seed",
+            is_active=True,
+        ),
+    )
+    create_pricing_rule(
+        session,
+        DeliveryPricingRule(
+            rule_name="TRR store pickup",
+            store_code="trr",
+            scope_type="pickup_point",
+            area_code="trr_store_pickup",
+            area_label="TRR store pickup",
+            fulfillment_method_code="store_pickup",
+            service_level_code=None,
+            customer_charge_amount=Decimal("0.00"),
+            currency_code="NGN",
+            priority=100,
+            approval_status="approved",
+            approved_by="system_seed",
+            is_active=True,
+        ),
+    )
+    create_fulfillment_rule(
+        session,
+        FulfillmentLogicRule(
+            rule_name="TRR locker pickup",
+            store_code="trr",
+            scope_type="pickup_point",
+            area_code="trr_smart_locker",
+            area_label="TRR Smart Locker",
+            alias_texts=[],
+            fulfillment_method_code="locker_pickup",
+            service_level_codes=[],
+            available_day_codes=["mon", "tue", "wed", "thu", "fri", "sat"],
+            pickup_location_code="trr_smart_locker",
+            pickup_location_label="TRR Smart Locker",
+            approval_status="approved",
+            approved_by="system_seed",
+            is_active=True,
+        ),
+    )
+    create_pricing_rule(
+        session,
+        DeliveryPricingRule(
+            rule_name="TRR locker pickup",
+            store_code="trr",
+            scope_type="pickup_point",
+            area_code="trr_smart_locker",
+            area_label="TRR Smart Locker",
+            fulfillment_method_code="locker_pickup",
+            service_level_code=None,
+            customer_charge_amount=Decimal("0.00"),
+            currency_code="NGN",
+            priority=100,
+            approval_status="approved",
+            approved_by="system_seed",
+            is_active=True,
+        ),
+    )
+
+
+def _seed_trr_state_fallback(session: Session, *, amount: str = "3500.00") -> None:
+    create_delivery_fallback_rule(
+        session,
+        DeliveryFallbackRule(
+            store_code="trr",
+            state_code="LA",
+            fulfillment_method_code="delivery",
+            service_level_code="standard",
+            customer_charge_amount=Decimal(amount),
+            currency_code="NGN",
+            requires_unresolved_area=True,
+            source_note="lagos fallback",
+        ),
+    )
 
 
 def _seed_quote_foundation(session: Session) -> None:
@@ -140,6 +248,8 @@ def test_storefront_woo_quotes_requires_storefront_secret() -> None:
 def test_storefront_woo_quotes_returns_delivery_and_pickup_options() -> None:
     with _build_session() as session:
         _seed_quote_foundation(session)
+        _seed_trr_pickup_options(session)
+        session.commit()
         client = _client(session)
         client.headers.update({"Authorization": "Bearer storefront-secret"})
 
@@ -259,18 +369,7 @@ def test_storefront_woo_quotes_does_not_apply_free_delivery_when_discounted_subt
 def test_storefront_woo_quotes_applies_free_delivery_to_state_fallback_quotes() -> None:
     with _build_session() as session:
         _seed_quote_foundation(session)
-        create_delivery_fallback_rule(
-            session,
-            DeliveryFallbackRule(
-                store_code="trr",
-                state_code="FC",
-                fulfillment_method_code="delivery",
-                service_level_code="standard",
-                customer_charge_amount=Decimal("6000.00"),
-                currency_code="NGN",
-                source_note="abuja fallback",
-            ),
-        )
+        _seed_trr_state_fallback(session, amount="6000.00")
         session.commit()
         client = _client(session)
         client.headers.update({"Authorization": "Bearer storefront-secret"})
@@ -283,7 +382,7 @@ def test_storefront_woo_quotes_applies_free_delivery_to_state_fallback_quotes() 
                 "currency": "NGN",
                 "requested_at": "2026-07-14T10:00:00+01:00",
                 "cart": {"subtotal_amount": 250000, "discounted_subtotal_amount": 250000, "lines": []},
-                "customer_context": {"country_code": "NG", "state_code": "FC", "city_name": "Garki"},
+                "customer_context": {"country_code": "NG", "state_code": "LA", "city_name": "Unknown Area"},
                 "fulfillment_intent": {"mode": "delivery"},
             },
         )
@@ -351,6 +450,8 @@ def test_storefront_woo_quotes_emits_extended_option_code_for_legacy_extreme_row
 def test_storefront_woo_quotes_falls_back_when_area_is_unresolved() -> None:
     with _build_session() as session:
         _seed_quote_foundation(session)
+        _seed_trr_state_fallback(session)
+        session.commit()
         client = _client(session)
         client.headers.update({"Authorization": "Bearer storefront-secret"})
 
@@ -379,6 +480,8 @@ def test_storefront_woo_quotes_falls_back_when_area_is_unresolved() -> None:
 def test_storefront_woo_quotes_returns_only_requested_mode_options() -> None:
     with _build_session() as session:
         _seed_quote_foundation(session)
+        _seed_trr_pickup_options(session)
+        session.commit()
         client = _client(session)
         client.headers.update({"Authorization": "Bearer storefront-secret"})
 
