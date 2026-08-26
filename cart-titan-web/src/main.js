@@ -2439,7 +2439,7 @@ const renderProductivityKpiSettings = () => {
   const rows = state.productivityKpis?.kpis || [];
   if (!can("productivity.manage")) return "";
   return `
-    <section class="dub-card table-card productivity-kpi-card">
+    <section class="dub-card productivity-kpi-card">
       <div class="dub-card-head">
         <div>
           <p class="dub-card-label">KPI settings</p>

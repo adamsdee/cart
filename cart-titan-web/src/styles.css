@@ -1918,7 +1918,13 @@ textarea:focus {
 }
 
 .productivity-kpi-card {
+  display: grid;
+  align-content: start;
+  gap: 16px;
   margin-top: 18px;
+  min-height: 0;
+  max-height: none;
+  overflow: visible;
 }
 
 .productivity-kpi-grid {
