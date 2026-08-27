@@ -1,0 +1,187 @@
+name: Cart Titan Set FEZ Locker Env
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Target environment
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      auto_submit_enabled:
+        description: Enable automatic FEZ locker submission
+        required: true
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
+
+jobs:
+  update:
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
+    timeout-minutes: 15
+    steps:
+      - name: Configure target
+        id: target
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ inputs.target }}" in
+            production)
+              echo "host=10.20.0.3" >> "$GITHUB_OUTPUT"
+              echo "user=root" >> "$GITHUB_OUTPUT"
+              echo "deploy_root=/srv/cart-titan/deploy/hetzner" >> "$GITHUB_OUTPUT"
+              ;;
+            staging)
+              echo "host=${{ secrets.CART_TITAN_STAGING_HOST || '10.20.0.2' }}" >> "$GITHUB_OUTPUT"
+              echo "user=${{ secrets.CART_TITAN_STAGING_USER || 'root' }}" >> "$GITHUB_OUTPUT"
+              echo "deploy_root=/srv/cart-titan-staging/deploy/hetzner" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "unsupported target" >&2
+              exit 2
+              ;;
+          esac
+
+      - name: Configure SSH
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          STAGING_SSH_KEY: ${{ secrets.CART_TITAN_STAGING_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          chmod 700 ~/.ssh
+          if [ "${TARGET}" = "staging" ] && [ -n "${STAGING_SSH_KEY}" ]; then
+            install -m 600 /dev/null "${RUNNER_TEMP}/cart_titan_staging_key"
+            printf '%s\n' "${STAGING_SSH_KEY}" > "${RUNNER_TEMP}/cart_titan_staging_key"
+            echo "SSH_IDENTITY=${RUNNER_TEMP}/cart_titan_staging_key" >> "$GITHUB_ENV"
+          else
+            test -f ~/.ssh/ymir_internal
+            chmod 600 ~/.ssh/ymir_internal
+            echo "SSH_IDENTITY=$HOME/.ssh/ymir_internal" >> "$GITHUB_ENV"
+          fi
+
+      - name: Update FEZ env and restart API
+        shell: bash
+        env:
+          TARGET_HOST: ${{ steps.target.outputs.host }}
+          TARGET_USER: ${{ steps.target.outputs.user }}
+          DEPLOY_ROOT: ${{ steps.target.outputs.deploy_root }}
+          FEZ_AUTO_SUBMIT_ENABLED: ${{ inputs.auto_submit_enabled }}
+          CART_TITAN_FEZ_API_BASE_URL: ${{ secrets.CART_TITAN_FEZ_API_BASE_URL }}
+          CART_TITAN_FEZ_USER_ID: ${{ secrets.CART_TITAN_FEZ_USER_ID }}
+          CART_TITAN_FEZ_PASSWORD: ${{ secrets.CART_TITAN_FEZ_PASSWORD }}
+          CART_TITAN_FEZ_SECRET_KEY: ${{ secrets.CART_TITAN_FEZ_SECRET_KEY }}
+          CART_TITAN_FEZ_SENDER_NAME: ${{ secrets.CART_TITAN_FEZ_SENDER_NAME }}
+          CART_TITAN_FEZ_SENDER_PHONE: ${{ secrets.CART_TITAN_FEZ_SENDER_PHONE }}
+          CART_TITAN_FEZ_SENDER_ADDRESS: ${{ secrets.CART_TITAN_FEZ_SENDER_ADDRESS }}
+          CART_TITAN_FEZ_WEBHOOK_SECRET: ${{ secrets.CART_TITAN_FEZ_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          ssh -i "${SSH_IDENTITY}" -o StrictHostKeyChecking=accept-new "${TARGET_USER}@${TARGET_HOST}" \
+            "env DEPLOY_ROOT='${DEPLOY_ROOT}' FEZ_AUTO_SUBMIT_ENABLED='${FEZ_AUTO_SUBMIT_ENABLED}' bash -s" <<'EOF'
+          set -euo pipefail
+
+          BACKEND_ENV="${DEPLOY_ROOT}/backend.env"
+          STACK_ENV="${DEPLOY_ROOT}/stack.env"
+          COMPOSE_FILE="${DEPLOY_ROOT}/docker-compose.cart-titan.runtime.yml"
+          export BACKEND_ENV
+          test -f "${BACKEND_ENV}"
+          test -f "${STACK_ENV}"
+          test -f "${COMPOSE_FILE}"
+
+          cp "${BACKEND_ENV}" "${BACKEND_ENV}.bak.$(date -u +%Y%m%dT%H%M%SZ)"
+
+          CART_TITAN_FEZ_API_BASE_URL='${{ secrets.CART_TITAN_FEZ_API_BASE_URL }}' \
+          CART_TITAN_FEZ_USER_ID='${{ secrets.CART_TITAN_FEZ_USER_ID }}' \
+          CART_TITAN_FEZ_PASSWORD='${{ secrets.CART_TITAN_FEZ_PASSWORD }}' \
+          CART_TITAN_FEZ_SECRET_KEY='${{ secrets.CART_TITAN_FEZ_SECRET_KEY }}' \
+          CART_TITAN_FEZ_SENDER_NAME='${{ secrets.CART_TITAN_FEZ_SENDER_NAME }}' \
+          CART_TITAN_FEZ_SENDER_PHONE='${{ secrets.CART_TITAN_FEZ_SENDER_PHONE }}' \
+          CART_TITAN_FEZ_SENDER_ADDRESS='${{ secrets.CART_TITAN_FEZ_SENDER_ADDRESS }}' \
+          CART_TITAN_FEZ_WEBHOOK_SECRET='${{ secrets.CART_TITAN_FEZ_WEBHOOK_SECRET }}' \
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+
+          env_path = Path(os.environ["BACKEND_ENV"])
+          updates = {
+              "CART_TITAN_FEZ_API_BASE_URL": os.environ["CART_TITAN_FEZ_API_BASE_URL"].strip(),
+              "CART_TITAN_FEZ_USER_ID": os.environ["CART_TITAN_FEZ_USER_ID"].strip(),
+              "CART_TITAN_FEZ_PASSWORD": os.environ["CART_TITAN_FEZ_PASSWORD"].strip(),
+              "CART_TITAN_FEZ_SECRET_KEY": os.environ["CART_TITAN_FEZ_SECRET_KEY"].strip(),
+              "CART_TITAN_FEZ_SENDER_NAME": os.environ["CART_TITAN_FEZ_SENDER_NAME"].strip(),
+              "CART_TITAN_FEZ_SENDER_PHONE": os.environ["CART_TITAN_FEZ_SENDER_PHONE"].strip(),
+              "CART_TITAN_FEZ_SENDER_STATE": "Lagos",
+              "CART_TITAN_FEZ_SENDER_ADDRESS": os.environ["CART_TITAN_FEZ_SENDER_ADDRESS"].strip(),
+              "CART_TITAN_FEZ_DEFAULT_WEIGHT": "1",
+              "CART_TITAN_FEZ_REQUEST_TIMEOUT_SECONDS": "30",
+              "CART_TITAN_FEZ_AUTO_SUBMIT_ENABLED": os.environ["FEZ_AUTO_SUBMIT_ENABLED"].strip(),
+              "CART_TITAN_FEZ_WEBHOOK_SECRET": os.environ["CART_TITAN_FEZ_WEBHOOK_SECRET"].strip(),
+          }
+          missing = [key for key, value in updates.items() if key != "CART_TITAN_FEZ_SECRET_KEY" and not value]
+          if missing:
+              raise SystemExit("missing FEZ env values: " + ", ".join(missing))
+
+          lines = env_path.read_text().splitlines()
+          seen = set()
+          rendered = []
+          for line in lines:
+              key = line.split("=", 1)[0] if "=" in line else ""
+              if key in updates:
+                  rendered.append(f"{key}={updates[key]}")
+                  seen.add(key)
+              else:
+                  rendered.append(line)
+          for key, value in updates.items():
+              if key not in seen:
+                  rendered.append(f"{key}={value}")
+          env_path.write_text("\n".join(rendered) + "\n")
+          PY
+
+          cd "${DEPLOY_ROOT}"
+          CART_TITAN_API_IMAGE="$(docker inspect --format '{{.Config.Image}}' cart-titan-api)"
+          export CART_TITAN_API_IMAGE
+          docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml up -d --no-deps --pull never cart-titan-api
+          for attempt in $(seq 1 12); do
+            if curl -fsS "http://127.0.0.1:${CART_TITAN_API_PORT:-18100}/api/health" | grep -q '"status"'; then
+              break
+            fi
+            test "$attempt" -lt 12
+            sleep 5
+          done
+
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          keys = [
+              "CART_TITAN_FEZ_API_BASE_URL",
+              "CART_TITAN_FEZ_USER_ID",
+              "CART_TITAN_FEZ_PASSWORD",
+              "CART_TITAN_FEZ_SECRET_KEY",
+              "CART_TITAN_FEZ_SENDER_NAME",
+              "CART_TITAN_FEZ_SENDER_PHONE",
+              "CART_TITAN_FEZ_SENDER_ADDRESS",
+              "CART_TITAN_FEZ_AUTO_SUBMIT_ENABLED",
+              "CART_TITAN_FEZ_WEBHOOK_SECRET",
+          ]
+          values = {}
+          for line in Path(os.environ["BACKEND_ENV"]).read_text().splitlines():
+              if "=" not in line or line.lstrip().startswith("#"):
+                  continue
+              key, value = line.split("=", 1)
+              if key in keys:
+                  values[key] = value
+          for key in keys:
+              value = values.get(key)
+              if value is None:
+                  print(f"{key}=MISSING")
+              elif key == "CART_TITAN_FEZ_AUTO_SUBMIT_ENABLED":
+                  print(f"{key}={value}")
+              else:
+                  print(f"{key}=SET({len(value)})" if value else f"{key}=EMPTY")
+          PY
+          EOF
