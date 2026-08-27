@@ -67,6 +67,7 @@ from app.schemas.operations import (
     OrderSourceReconciliationRetryResponse,
     PaymentSnapshotResponse,
     PickupWorkspaceLookupResponse,
+    ProviderOrderSubmissionResponse,
     ProviderWorkspaceOrderResponse,
     ProviderWorkspaceOrdersResponse,
     QueueBucketSummary,
@@ -700,6 +701,21 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
                 verified_at=row.verified_at,
             )
             for row in context.payment_snapshots
+        ],
+        provider_order_submissions=[
+            ProviderOrderSubmissionResponse(
+                id=row.id,
+                provider_code=row.provider_code,
+                provider_location_id=row.provider_location_id,
+                provider_reference=row.provider_reference,
+                submission_status=row.submission_status,
+                attempt_count=row.attempt_count,
+                failure_reason=row.failure_reason,
+                submitted_by=row.submitted_by,
+                submitted_at=row.submitted_at,
+                last_attempted_at=row.last_attempted_at,
+            )
+            for row in context.provider_order_submissions
         ],
         print_batch_ids=context.print_batch_ids,
         feedback=get_order_feedback_summary(db, order_operation_id=operation.id),

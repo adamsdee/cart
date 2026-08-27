@@ -400,6 +400,8 @@ class OrderOperation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     payment_state: Mapped[str] = mapped_column(String(64), nullable=False)
     is_actionable: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     customer_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    customer_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    customer_phone: Mapped[str | None] = mapped_column(String(120), nullable=True)
     customer_name_snapshot: Mapped[str] = mapped_column(String(255), nullable=False)
     delivery_address_line_1: Mapped[str | None] = mapped_column(String(255), nullable=True)
     delivery_address_line_2: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -503,6 +505,28 @@ class ProviderStatusUpdate(UUIDPrimaryKeyMixin, Base):
     actual_delivery_cost_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
+
+
+class ProviderOrderSubmission(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "provider_order_submission"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_provider_order_submission_idempotency_key"),
+        Index("ix_provider_order_submission_order_provider", "order_operation_id", "provider_code"),
+    )
+
+    order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), nullable=False)
+    provider_code: Mapped[str] = mapped_column(ForeignKey("provider.provider_code"), nullable=False)
+    provider_location_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    provider_reference: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    submission_status: Mapped[str] = mapped_column(String(64), nullable=False, default="pending")
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    request_payload_json: Mapped[dict | list | None] = mapped_column(JSON, nullable=True)
+    response_payload_json: Mapped[dict | list | None] = mapped_column(JSON, nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    submitted_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
+    last_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class HandoverRecord(UUIDPrimaryKeyMixin, Base):

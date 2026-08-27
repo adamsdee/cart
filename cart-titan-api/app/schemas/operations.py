@@ -124,6 +124,19 @@ class PaymentSnapshotResponse(BaseModel):
     verified_at: datetime | None
 
 
+class ProviderOrderSubmissionResponse(BaseModel):
+    id: UUID
+    provider_code: str
+    provider_location_id: str | None = None
+    provider_reference: str | None = None
+    submission_status: str
+    attempt_count: int
+    failure_reason: str | None = None
+    submitted_by: str
+    submitted_at: datetime
+    last_attempted_at: datetime | None = None
+
+
 class OrderFeedbackRequestSummaryResponse(BaseModel):
     id: UUID
     status: str
@@ -230,6 +243,7 @@ class OrderDetailResponse(BaseModel):
     assignments: list[AssignmentResponse]
     resolutions: list[ResolutionCaseResponse]
     payment_snapshots: list[PaymentSnapshotResponse]
+    provider_order_submissions: list[ProviderOrderSubmissionResponse] = []
     print_batch_ids: list[UUID]
     feedback: OrderFeedbackSummaryResponse | None = None
 
@@ -376,6 +390,20 @@ class StatusNoteRequest(BaseModel):
 
 class PickupCompletionRequest(BaseModel):
     note: str | None = None
+
+
+class FezLockerSubmissionResponse(BaseModel):
+    status: str
+    submission_id: UUID | None = None
+    order_operation_id: UUID
+    provider_code: str
+    provider_reference: str | None = None
+    provider_location_id: str | None = None
+    failure_reason: str | None = None
+
+
+class FezStatusIngestResponse(FezLockerSubmissionResponse):
+    pass
 
 
 class OrderFeedbackCreateRequest(BaseModel):

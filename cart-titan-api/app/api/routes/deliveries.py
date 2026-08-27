@@ -10,6 +10,7 @@ from app.api.dependencies import get_db, require_permission
 from app.schemas.operations import (
     DeliveryAssignmentOptionsResponse,
     DeliveryCostRequest,
+    FezLockerSubmissionResponse,
     HandoverRequest,
     OrderQueueResponse,
     PickupCompletionRequest,
@@ -18,6 +19,7 @@ from app.schemas.operations import (
     StatusNoteRequest,
     WorkflowMutationResponse,
 )
+from app.services.fez_locker import submit_fez_locker_order
 from app.services.operations import (
     add_provider_status_update,
     assign_provider,
@@ -195,6 +197,19 @@ def locker_deposit(
 ) -> WorkflowMutationResponse:
     record_locker_deposit(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
     return WorkflowMutationResponse(status="locker_deposited", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/fez-locker/submit", response_model=FezLockerSubmissionResponse)
+def fez_locker_submit(
+    order_operation_id: UUID,
+    payload: StatusNoteRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("provider.assign")),
+) -> FezLockerSubmissionResponse:
+    if not can_access_logistics_workspace(auth):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+    result = submit_fez_locker_order(db, order_operation_id=order_operation_id, actor_ref=auth.email)
+    return FezLockerSubmissionResponse(**result.__dict__)
 
 
 @router.post("/{order_operation_id}/collect", response_model=WorkflowMutationResponse)
