@@ -331,4 +331,14 @@ describe("route-owned Cart Titan frontend", () => {
     expect(container.querySelector(".ct-order-detail-page")).toBeInTheDocument();
     expect(container.querySelector(".ct-order-drawer")).not.toBeInTheDocument();
   });
+
+  it("renders routed pages inside the sticky desktop shell", async () => {
+    const { container } = renderRoute("/orders");
+
+    expect(await screen.findByRole("heading", { name: "Orders", level: 1 })).toBeInTheDocument();
+    const shell = container.querySelector(".sticky-sidebar-shell");
+    expect(shell).toBeInTheDocument();
+    expect(shell?.querySelector(".dub-sidebar")).toBeInTheDocument();
+    expect(shell?.querySelector(".dub-content")).toBeInTheDocument();
+  });
 });

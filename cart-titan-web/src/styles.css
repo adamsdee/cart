@@ -4245,3 +4245,52 @@ textarea:focus {
     width: auto;
   }
 }
+
+@media (min-width: 761px) {
+  .sticky-sidebar-shell {
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  .sticky-sidebar-shell .dub-shell {
+    height: calc(100vh - 48px);
+    min-height: 0;
+    align-items: stretch;
+  }
+
+  .sticky-sidebar-shell .dub-sidebar {
+    position: sticky;
+    top: 0;
+    max-height: calc(100vh - 48px);
+    overflow-y: auto;
+  }
+
+  .sticky-sidebar-shell .dub-content {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 4px;
+  }
+}
+
+@media (min-width: 761px) and (max-width: 1024px) {
+  .sticky-sidebar-shell .dub-shell {
+    grid-template-columns: 220px minmax(0, 1fr);
+  }
+
+  .sticky-sidebar-shell .dub-sidebar {
+    position: sticky;
+    top: 0;
+    display: flex;
+    align-items: stretch;
+  }
+
+  .sticky-sidebar-shell .dub-sidebar-nav {
+    display: grid;
+  }
+
+  .sticky-sidebar-shell .dub-sidebar-item {
+    width: 100%;
+    min-width: 0;
+  }
+}

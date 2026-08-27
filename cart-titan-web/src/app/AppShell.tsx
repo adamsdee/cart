@@ -72,7 +72,7 @@ export const AppShell = () => {
   const visibleRoutes = routes.filter((route) => route.nav && route.canAccess(user));
 
   return (
-    <div className="dub-page">
+    <div className="dub-page sticky-sidebar-shell">
       <div className="dub-grid-bg" aria-hidden="true" />
       <div className="dub-shell">
         <aside className="dub-sidebar">
