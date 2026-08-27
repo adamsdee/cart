@@ -55,11 +55,31 @@ final class CT_Woo_Order_Ingest
     private function send_order_ingest(WC_Order $order, string $context): void
     {
         try {
-            $this->client->ingest_order($this->build_ingest_payload($order));
+            $response = $this->client->ingest_order($this->build_ingest_payload($order));
+            $this->persist_ingest_response($order, $response);
         } catch (Throwable $exception) {
             if ($this->settings->is_enabled('debug_logging')) {
                 wc_get_logger()->error($exception->getMessage(), ['source' => 'cart-titan-woo', 'context' => $context]);
             }
+        }
+    }
+
+    private function persist_ingest_response(WC_Order $order, array $response): void
+    {
+        if (! method_exists($order, 'update_meta_data')) {
+            return;
+        }
+
+        if (! empty($response['order_operation_id'])) {
+            $order->update_meta_data('_ct_order_operation_id', sanitize_text_field((string) $response['order_operation_id']));
+        }
+        if (! empty($response['status'])) {
+            $order->update_meta_data('_ct_order_ingest_status', sanitize_text_field((string) $response['status']));
+        }
+        $order->update_meta_data('_ct_order_ingested_at', gmdate('c'));
+
+        if (method_exists($order, 'save')) {
+            $order->save();
         }
     }
 

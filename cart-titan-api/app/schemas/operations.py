@@ -406,6 +406,16 @@ class FezStatusIngestResponse(FezLockerSubmissionResponse):
     pass
 
 
+class ExternalOrderProviderSubmissionStatusResponse(BaseModel):
+    external_order_ref: str
+    order_operation_id: UUID
+    current_status: str
+    route_code: str
+    fulfillment_method_code: str | None = None
+    latest_provider_status_code: str | None = None
+    provider_order_submissions: list[ProviderOrderSubmissionResponse] = []
+
+
 class OrderFeedbackCreateRequest(BaseModel):
     trigger_event_type: str = "manual"
 

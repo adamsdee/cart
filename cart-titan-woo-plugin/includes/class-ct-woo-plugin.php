@@ -54,7 +54,7 @@ final class CT_Woo_Plugin
         $this->checkout = new CT_Woo_Checkout($this->settings, $this->client, $this->session, $this->quote_cache);
         $this->order_meta = new CT_Woo_Order_Meta($this->settings, $this->session);
         $this->order_ingest = new CT_Woo_Order_Ingest($this->settings, $this->client, $this->session);
-        $this->order_admin = new CT_Woo_Order_Admin();
+        $this->order_admin = new CT_Woo_Order_Admin($this->settings, $this->client);
 
         $this->settings->register();
         $this->checkout->register();

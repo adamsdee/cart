@@ -8,6 +8,7 @@ Thin WooCommerce adapter that:
 - revalidates the chosen option on place order
 - writes normalized quote facts to Woo order meta
 - relays completed orders into `Cart Titan`
+- shows Cart Titan fulfillment and FEZ locker submission status on Woo orders
 
 ## Settings
 
@@ -43,9 +44,10 @@ Operational rules already enforced:
 - order placement revalidates the selected option
 - normalized order meta is persisted for downstream ingest
 - post-order ingest forwards canonical `service_level_code` from Woo order meta into `Cart Titan`
+- post-order ingest stores the returned Cart Titan operation id on the Woo order
+- FEZ locker Woo rows can show Cart Titan internal status plus FEZ submission/webhook status when the backend lookup endpoint is deployed
 
 ## Remaining follow-on work
 
 - richer storefront UX for explicit pickup or locker context when needed
-- stronger ingest acknowledgement and retry visibility
 - packaging and live install workflow

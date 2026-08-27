@@ -75,7 +75,7 @@ final class CT_Woo_Client
         return is_array($body) ? $body : [];
     }
 
-    public function ingest_order(array $payload): void
+    public function ingest_order(array $payload): array
     {
         $response = wp_remote_post(
             trailingslashit($this->settings->get('api_base_url')) . 'ingest/ymir/orders',
@@ -97,5 +97,41 @@ final class CT_Woo_Client
         if ($status_code >= 400) {
             throw new RuntimeException((string) wp_remote_retrieve_body($response));
         }
+
+        $body = json_decode((string) wp_remote_retrieve_body($response), true);
+
+        return is_array($body) ? $body : [];
+    }
+
+    public function request_provider_submission_status(string $external_order_ref): array
+    {
+        $query = http_build_query(['source_system' => 'woocommerce']);
+        $response = wp_remote_get(
+            trailingslashit($this->settings->get('api_base_url'))
+            . 'ingest/ymir/orders/'
+            . rawurlencode($external_order_ref)
+            . '/provider-submissions?'
+            . $query,
+            [
+                'timeout' => max(1, (int) $this->settings->get('request_timeout')),
+                'headers' => [
+                    'X-Cart-Titan-Ingest-Secret' => $this->settings->get('ingest_secret'),
+                    'Content-Type' => 'application/json',
+                ],
+            ]
+        );
+
+        if (is_wp_error($response)) {
+            throw new RuntimeException($response->get_error_message());
+        }
+
+        $status_code = (int) wp_remote_retrieve_response_code($response);
+        $body = json_decode((string) wp_remote_retrieve_body($response), true);
+        if ($status_code >= 400) {
+            $message = is_array($body) ? wp_json_encode($body) : (string) wp_remote_retrieve_body($response);
+            throw new RuntimeException($message ?: 'Cart Titan provider status request failed.');
+        }
+
+        return is_array($body) ? $body : [];
     }
 }

@@ -7,6 +7,7 @@ if (! defined('ABSPATH')) {
 final class CT_Woo_Order_Admin
 {
     private const COLUMN_KEY = 'ct_fulfillment';
+    private const STATUS_CACHE_TTL = 60;
 
     private const LOCKER_LABELS = [
         'abuja_apo_ap_locker' => 'AP Filling Station, Apo',
@@ -18,6 +19,15 @@ final class CT_Woo_Order_Admin
         'lekki_store' => 'Lekki store',
         'surulere_store' => 'Surulere store',
     ];
+
+    private ?CT_Woo_Settings $settings;
+    private ?CT_Woo_Client $client;
+
+    public function __construct(?CT_Woo_Settings $settings = null, ?CT_Woo_Client $client = null)
+    {
+        $this->settings = $settings;
+        $this->client = $client;
+    }
 
     public function register(): void
     {
@@ -102,9 +112,15 @@ final class CT_Woo_Order_Admin
         if ($mode === 'locker_pickup' || $locker_code !== '') {
             $is_fez = $provider === 'fez' || str_starts_with($locker_code, 'abuja_') || $locker_id !== '';
             $location = $locker_label ?: (self::LOCKER_LABELS[$locker_code] ?? $locker_code);
+            $secondary = $locker_id !== '' ? $location . ' / ' . $locker_id : $location;
+            $status_line = $is_fez ? $this->provider_status_line($order) : '';
+            if ($status_line !== '') {
+                $secondary = trim($secondary . ' | ' . $status_line, ' |');
+            }
+
             return [
                 'primary' => $is_fez ? 'FEZ Locker' : 'Locker pickup',
-                'secondary' => $locker_id !== '' ? $location . ' / ' . $locker_id : $location,
+                'secondary' => $secondary,
                 'badge' => $is_fez ? 'FEZ' : 'Locker',
             ];
         }
@@ -169,5 +185,89 @@ final class CT_Woo_Order_Admin
         }
 
         return trim((string) $value);
+    }
+
+    private function provider_status_line($order): string
+    {
+        $status = $this->provider_status_lookup($order);
+        if ($status === null) {
+            return '';
+        }
+
+        $cart_status = $this->human_status($this->normalize($status['current_status'] ?? ''));
+        $submissions = is_array($status['provider_order_submissions'] ?? null) ? $status['provider_order_submissions'] : [];
+        $latest = $this->normalize($status['latest_provider_status_code'] ?? '');
+        $submission = $submissions[0] ?? [];
+        $submission_status = is_array($submission) ? $this->normalize($submission['submission_status'] ?? '') : '';
+        $provider_ref = is_array($submission) ? $this->normalize($submission['provider_reference'] ?? '') : '';
+        $failure = is_array($submission) ? $this->normalize($submission['failure_reason'] ?? '') : '';
+
+        if ($latest !== '') {
+            $fez_status = $this->human_status($latest);
+        } elseif ($submission_status === 'succeeded') {
+            $fez_status = 'Submitted';
+        } elseif ($submission_status === 'failed') {
+            $fez_status = 'Failed';
+        } elseif ($submission_status !== '') {
+            $fez_status = $this->human_status($submission_status);
+        } else {
+            $fez_status = 'Not submitted';
+        }
+
+        if ($provider_ref !== '') {
+            $fez_status .= ' / ' . $provider_ref;
+        } elseif ($failure !== '') {
+            $fez_status .= ' / ' . $failure;
+        }
+
+        return trim(($cart_status !== '' ? 'Cart: ' . $cart_status . ' | ' : '') . 'FEZ: ' . $fez_status);
+    }
+
+    private function provider_status_lookup($order): ?array
+    {
+        if ($this->client === null || $this->settings === null || $this->settings->get('ingest_secret') === '') {
+            return null;
+        }
+        if (! is_object($order) || ! method_exists($order, 'get_id')) {
+            return null;
+        }
+
+        $order_id = $this->normalize($order->get_id());
+        if ($order_id === '') {
+            return null;
+        }
+
+        $cache_key = 'ct_woo_provider_submission_' . md5($order_id);
+        if (function_exists('get_transient')) {
+            $cached = get_transient($cache_key);
+            if (is_array($cached)) {
+                return $cached;
+            }
+        }
+
+        try {
+            $status = $this->client->request_provider_submission_status($order_id);
+        } catch (Throwable $exception) {
+            if ($this->settings->is_enabled('debug_logging') && function_exists('wc_get_logger')) {
+                wc_get_logger()->error($exception->getMessage(), ['source' => 'cart-titan-woo', 'context' => 'provider_submission_status']);
+            }
+
+            return null;
+        }
+
+        if (function_exists('set_transient')) {
+            set_transient($cache_key, $status, self::STATUS_CACHE_TTL);
+        }
+
+        return $status;
+    }
+
+    private function human_status(string $status): string
+    {
+        if ($status === '') {
+            return '';
+        }
+
+        return ucwords(str_replace('_', ' ', $status));
     }
 }

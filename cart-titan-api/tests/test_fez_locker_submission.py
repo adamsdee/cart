@@ -312,6 +312,7 @@ def test_fez_status_webhook_maps_reference_and_advances_locker_flow() -> None:
         idempotency_key=f"fez-locker:{operation.id}",
         submission_status="succeeded",
         attempt_count=1,
+        response_payload_json={"orderNo": "FEZ-519999", "status": "ready_for_pickup"},
         submitted_by="ops@buybetter.ng",
     )
     session.add(submission)
@@ -330,4 +331,57 @@ def test_fez_status_webhook_maps_reference_and_advances_locker_flow() -> None:
     event_types = [row.event_type for row in session.query(FulfillmentEvent).all()]
     assert "locker_deposited" in event_types
     assert "fez_locker_pickup_completed" in event_types
+    app.dependency_overrides.clear()
+
+
+def test_woo_status_lookup_returns_provider_order_submissions(monkeypatch) -> None:
+    session = _build_session()
+    operation = _seed_fez_foundation(session, current_status="ready")
+    submission = ProviderOrderSubmission(
+        order_operation_id=operation.id,
+        provider_code="fez",
+        provider_location_id="2100016566",
+        provider_reference="FEZ-519999",
+        idempotency_key=f"fez-locker:{operation.id}",
+        submission_status="succeeded",
+        attempt_count=1,
+        response_payload_json={"orderNo": "FEZ-519999", "status": "ready_for_pickup"},
+        submitted_by="ops@buybetter.ng",
+    )
+    session.add(submission)
+    session.commit()
+    client = _client(session)
+    monkeypatch.setattr("app.api.routes.ingest.get_settings", lambda: RuntimeSettings(ymir_ingest_secret="shared"))
+
+    response = client.get(
+        "/ingest/ymir/orders/519999/provider-submissions",
+        headers={"X-Cart-Titan-Ingest-Secret": "shared"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["external_order_ref"] == "519999"
+    assert body["order_operation_id"] == str(operation.id)
+    assert body["current_status"] == "ready"
+    assert body["route_code"] == "abuja_fez_locker_pickup"
+    assert body["fulfillment_method_code"] == "locker_pickup"
+    assert body["latest_provider_status_code"] == "ready_for_pickup"
+    assert body["provider_order_submissions"][0]["provider_code"] == "fez"
+    assert body["provider_order_submissions"][0]["provider_reference"] == "FEZ-519999"
+    assert body["provider_order_submissions"][0]["submission_status"] == "succeeded"
+    app.dependency_overrides.clear()
+
+
+def test_woo_status_lookup_requires_ingest_secret(monkeypatch) -> None:
+    session = _build_session()
+    _seed_fez_foundation(session, current_status="ready")
+    client = _client(session)
+    monkeypatch.setattr("app.api.routes.ingest.get_settings", lambda: RuntimeSettings(ymir_ingest_secret="shared"))
+
+    response = client.get(
+        "/ingest/ymir/orders/519999/provider-submissions",
+        headers={"X-Cart-Titan-Ingest-Secret": "wrong"},
+    )
+
+    assert response.status_code == 401
     app.dependency_overrides.clear()
