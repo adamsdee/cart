@@ -146,6 +146,9 @@ jobs:
           PY
 
           cd "${DEPLOY_ROOT}"
+          set -a
+          . "${STACK_ENV}"
+          set +a
           CART_TITAN_API_IMAGE="$(docker inspect --format '{{.Config.Image}}' cart-titan-api)"
           export CART_TITAN_API_IMAGE
           docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml up -d --no-deps --pull never cart-titan-api
