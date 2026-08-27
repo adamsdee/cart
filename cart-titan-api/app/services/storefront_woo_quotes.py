@@ -71,6 +71,7 @@ REFERENCE_STATE_ZONE_CODES = {
     "YO": "north_east",
     "ZA": "north_west",
 }
+ABUJA_CITY_ALIASES = frozenset({"utako", "jabi", "wuse"})
 
 
 @dataclass(frozen=True)
@@ -536,7 +537,14 @@ def _customer_context_is_abuja(payload: WooQuoteRequest, area: ResolvedArea) -> 
         return True
     city_name = _normalize(payload.customer_context.city_name)
     area_label = _normalize(area.delivery_area_label)
-    return "abuja" in city_name or "fct" in city_name or "abuja" in area_label or "fct" in area_label
+    return (
+        "abuja" in city_name
+        or "fct" in city_name
+        or city_name in ABUJA_CITY_ALIASES
+        or "abuja" in area_label
+        or "fct" in area_label
+        or area_label in ABUJA_CITY_ALIASES
+    )
 
 
 def _resolve_area(snapshot, delivery_area_code: str | None, city_name: str | None) -> ResolvedArea:

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from decimal import Decimal
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -218,6 +219,38 @@ def test_abuja_locker_intent_for_default_woo_store_does_not_show_lagos_locker() 
                     "country_code": "NG",
                     "state_code": "FC",
                     "city_name": "Abuja Municipal Area Council",
+                },
+                "fulfillment_intent": {"mode": "locker_pickup"},
+            },
+        )
+
+        assert response.status_code == 200
+        assert [option["locker_location_code"] for option in response.json()["options"]] == [
+            "abuja_apo_ap_locker",
+            "abuja_maitama_ap_locker",
+        ]
+
+
+@pytest.mark.parametrize("city_name", ["Utako", "Jabi", "Wuse"])
+def test_abuja_neighbourhood_city_names_return_fez_locker_options(city_name: str) -> None:
+    clear_in_process_storefront_config_cache()
+    with _build_session() as session:
+        ensure_seeded_settings_workspace(session)
+        session.commit()
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.post(
+            "/api/v1/storefront/woo/quotes",
+            json={
+                "channel": "woocommerce",
+                "store_code": "uby",
+                "currency": "NGN",
+                "requested_at": "2026-08-27T10:30:00+01:00",
+                "cart": {"subtotal_amount": 35500, "lines": []},
+                "customer_context": {
+                    "country_code": "NG",
+                    "city_name": city_name,
                 },
                 "fulfillment_intent": {"mode": "locker_pickup"},
             },
