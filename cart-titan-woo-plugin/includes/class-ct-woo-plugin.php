@@ -11,7 +11,6 @@ require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-quote-cache.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-checkout.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-order-meta.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-order-ingest.php';
-require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-order-admin.php';
 
 final class CT_Woo_Plugin
 {
@@ -24,7 +23,6 @@ final class CT_Woo_Plugin
     private CT_Woo_Checkout $checkout;
     private CT_Woo_Order_Meta $order_meta;
     private CT_Woo_Order_Ingest $order_ingest;
-    private CT_Woo_Order_Admin $order_admin;
 
     public static function boot(): self
     {
@@ -54,13 +52,11 @@ final class CT_Woo_Plugin
         $this->checkout = new CT_Woo_Checkout($this->settings, $this->client, $this->session, $this->quote_cache);
         $this->order_meta = new CT_Woo_Order_Meta($this->settings, $this->session);
         $this->order_ingest = new CT_Woo_Order_Ingest($this->settings, $this->client, $this->session);
-        $this->order_admin = new CT_Woo_Order_Admin();
 
         $this->settings->register();
         $this->checkout->register();
         $this->order_meta->register();
         $this->order_ingest->register();
-        $this->order_admin->register();
     }
 
     public function add_settings_link(array $links): array
