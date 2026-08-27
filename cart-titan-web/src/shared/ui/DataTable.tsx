@@ -23,38 +23,40 @@ export const DataTable = <T extends { id?: string | number }>({
 
   return (
     <div className="dub-card table-card">
-      <table className="dub-table">
-        <thead>
-          <tr>
-            {columns.map((column) => (
-              <th key={column.key} className={column.className}>
-                {column.header}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, index) => (
-            <tr
-              key={String(row.id ?? index)}
-              tabIndex={onRowClick ? 0 : undefined}
-              onClick={() => onRowClick?.(row)}
-              onKeyDown={(event) => {
-                if (!onRowClick) return;
-                if (event.key !== "Enter" && event.key !== " ") return;
-                event.preventDefault();
-                onRowClick(row);
-              }}
-            >
+      <div className="dub-table-wrap">
+        <table className="dub-table">
+          <thead>
+            <tr>
               {columns.map((column) => (
-                <td key={column.key} className={column.className}>
-                  {column.render(row)}
-                </td>
+                <th key={column.key} className={column.className}>
+                  {column.header}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr
+                key={String(row.id ?? index)}
+                tabIndex={onRowClick ? 0 : undefined}
+                onClick={() => onRowClick?.(row)}
+                onKeyDown={(event) => {
+                  if (!onRowClick) return;
+                  if (event.key !== "Enter" && event.key !== " ") return;
+                  event.preventDefault();
+                  onRowClick(row);
+                }}
+              >
+                {columns.map((column) => (
+                  <td key={column.key} className={column.className}>
+                    {column.render(row)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 };

@@ -1,7 +1,11 @@
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { firstAccessibleRoute, routes } from "./access";
 import { useAuth } from "../shared/auth/AuthContext";
 import { BlockedState, LoadingState } from "../shared/ui/StateViews";
+import { api } from "../shared/api/client";
+import type { OverviewResponse } from "../shared/api/types";
 
 const getGreeting = () => {
   const hour = new Date().getHours();
@@ -15,11 +19,11 @@ export const LoginPage = () => {
 
   return (
     <main className="auth-shell">
-      <section className="auth-card">
-        <div className="brand-mark">BB</div>
-        <p className="eyebrow">Cart Titan</p>
-        <h1>Sign in</h1>
-        <p className="muted">Use your Cart Titan staff account to access order operations.</p>
+      <section className="auth-card page-enter">
+        <div className="brand-mark">B</div>
+        <p className="eyebrow">BuyBetter operations</p>
+        <h1>Run order work from one clean queue.</h1>
+        <p className="muted">Sign in to print packing slips, move orders through QC, manage dispatch, and handle finance-sensitive exceptions.</p>
         <form
           className="login-form"
           onSubmit={(event) => {
@@ -30,15 +34,15 @@ export const LoginPage = () => {
         >
           <label>
             Email
-            <input name="email" type="email" autoComplete="username" required />
+            <input name="email" type="email" autoComplete="email" required placeholder="name@buybetter.ng" />
           </label>
           <label>
             Password
-            <input name="password" type="password" autoComplete="current-password" required />
+            <input name="password" type="password" autoComplete="current-password" required placeholder="••••••••" />
           </label>
           {error ? <p className="form-error">{error}</p> : null}
-          <button className="dub-button primary" type="submit" disabled={loading}>
-            {loading ? "Signing in" : "Sign in"}
+          <button className="dub-button dub-button-primary" type="submit" disabled={loading}>
+            {loading ? "Signing in..." : "Sign in"}
           </button>
         </form>
       </section>
@@ -50,55 +54,87 @@ export const AppShell = () => {
   const { user, loading, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const overviewQuery = useQuery({
+    queryKey: ["overview", "sidebar"],
+    queryFn: () => api<OverviewResponse>("/overview"),
+    enabled: Boolean(user),
+  });
 
   if (loading) return <LoadingState />;
   if (!user) return <LoginPage />;
 
-  const currentRoute = routes.find((route) => route.path === location.pathname) || firstAccessibleRoute(user);
+  const currentRoute =
+    routes.find((route) => route.path === location.pathname) ||
+    routes.find((route) => route.path !== "/" && location.pathname.startsWith(`${route.path}/`)) ||
+    firstAccessibleRoute(user);
   const canAccessCurrentRoute = currentRoute.canAccess(user);
   const visibleRoutes = routes.filter((route) => route.nav && route.canAccess(user));
-  const firstName = (user.name || "Operator").split(" ")[0];
 
   return (
     <div className="dub-page">
-      <div className="dub-grid-bg" />
+      <div className="dub-grid-bg" aria-hidden="true" />
       <div className="dub-shell">
         <aside className="dub-sidebar">
           <div className="dub-brand">
-            <div className="dub-brand-mark">BB</div>
+            <div className="dub-brand-mark">B</div>
             <div>
-              <p className="dub-kicker">Cart Titan</p>
-              <h2 className="dub-brand-title">Operations</h2>
+              <p className="dub-kicker">BuyBetter</p>
+              <h1 className="dub-brand-title">Ops Console</h1>
             </div>
           </div>
           <nav className="dub-sidebar-nav" aria-label="Main navigation">
             {visibleRoutes.map((route) => (
-              <NavLink key={route.key} to={route.path} end={route.path === "/"} className={({ isActive }) => `dub-sidebar-item ${isActive ? "active" : ""}`}>
+              <button
+                key={route.key}
+                className={`dub-sidebar-item ${currentRoute.key === route.key ? "is-active" : ""}`}
+                type="button"
+                onClick={() => navigate(route.path)}
+              >
                 <span>{route.label}</span>
-              </NavLink>
+              </button>
             ))}
           </nav>
           <div className="dub-side-card">
-            <p className="dub-card-label">{getGreeting()}, {firstName}</p>
-            <p className="muted">{user.email}</p>
-            <div className="sidebar-actions">
-              {routes.find((route) => route.key === "settings")?.canAccess(user) ? (
-                <button className="dub-button secondary" type="button" onClick={() => navigate("/settings")}>
-                  Settings
-                </button>
-              ) : null}
-              {routes.find((route) => route.key === "diagnostics")?.canAccess(user) ? (
-                <button className="dub-button secondary" type="button" onClick={() => navigate("/diagnostics")}>
-                  Diagnostics
-                </button>
-              ) : null}
-              <button className="dub-button secondary" type="button" onClick={() => void logout()}>
-                Log out
+            <div className="dub-side-card-top">
+              <span className="dub-feature-pill dub-pill-green">Daily pulse</span>
+              <span className="dub-mono">{new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short" })}</span>
+            </div>
+            <p className="dub-side-stat">{overviewQuery.data?.ready_to_pack ?? 0}</p>
+            <p className="dub-side-copy">Orders currently waiting to enter the pack-ready lane across the live operation.</p>
+          </div>
+          <div className="sidebar-user dub-sidebar-user">
+            <div>
+              <strong>{user.name || "Operator"}</strong>
+              <span>{user.role_codes?.map((role) => role.replaceAll("_", " ")).join(", ") || "Signed in"}</span>
+            </div>
+            <div className="account-menu-shell">
+              <button className="icon-btn" type="button" onClick={() => setAccountMenuOpen((open) => !open)} aria-label="Open account menu">
+                ⋯
               </button>
+              {accountMenuOpen ? (
+                <div className="account-menu">
+                  {routes.find((route) => route.key === "settings")?.canAccess(user) ? (
+                    <button className="account-menu-item" type="button" onClick={() => navigate("/settings")}>
+                      Settings
+                    </button>
+                  ) : null}
+                  {routes.find((route) => route.key === "diagnostics")?.canAccess(user) ? (
+                    <button className="account-menu-item" type="button" onClick={() => navigate("/diagnostics")}>
+                      Diagnostics
+                    </button>
+                  ) : null}
+                  <button className="account-menu-item" type="button" onClick={() => void logout()}>
+                    Logout
+                  </button>
+                </div>
+              ) : null}
             </div>
           </div>
         </aside>
-        <main className="dub-content workspace-column">{canAccessCurrentRoute ? <Outlet /> : <BlockedState />}</main>
+        <main className="dub-content workspace-column">
+          <div className="page-stage">{canAccessCurrentRoute ? <Outlet /> : <BlockedState />}</div>
+        </main>
       </div>
     </div>
   );

@@ -186,27 +186,71 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const isPickupOrder = isStorePickup(detail);
   const canSendPickupNotification = isPickupOrder && can("pickup.notification.send") && detail.current_status === "ready";
   const canCompletePickup = isPickupOrder && can("pickup.collection.record") && ["ready", "in_progress"].includes(detail.current_status);
+  const placedAt = detail.placed_at || detail.created_at;
+  const fulfillmentKind = fulfillmentGroup(detail.fulfillment_method_code);
+  const destination = detail.destination_label || detail.delivery_area_label || detail.delivery_address_label || detail.pickup_location_label;
 
   const Wrapper = variant === "page" ? "section" : "aside";
 
   return (
-    <Wrapper className={variant === "page" ? "order-detail-page" : "drawer order-detail-drawer"} data-route-detail={routeKind}>
-      <div className="dub-card-head">
-        <div>
-          <p className="dub-card-label">{detail.external_order_ref}</p>
-          <h2 className="dub-heading-sm">{detail.customer_name_snapshot}</h2>
+    <Wrapper className={variant === "page" ? "ct-order-detail-page" : "drawer drawer-enter ct-order-drawer"} data-route-detail={routeKind}>
+      {variant === "page" ? (
+        <div className="ct-order-detail-topbar">
+          <button className="ct-back-link" type="button" onClick={onClose}>
+            <span aria-hidden="true">‹</span>
+            Back to {routeKind === "logistics" ? "logistics" : routeKind === "finance" ? "finance review" : "orders"}
+          </button>
+          <div className="ct-detail-crumb">Orders / <b>{detail.external_order_ref}</b></div>
         </div>
-        <button className={variant === "page" ? "dub-button secondary" : "icon-btn"} type="button" onClick={onClose} aria-label="Close order detail">
-          {variant === "page" ? "Back to queue" : "x"}
-        </button>
+      ) : null}
+      <div className="ct-id-band">
+        <div className="ct-id-top">
+          <div className="ct-chip-strip">
+            <span className="ct-chip ct-chip-muted">{detail.external_order_ref}</span>
+            <span className="ct-chip ct-chip-status">{titleCase(detail.current_status)}</span>
+            <span className={`ct-chip ct-chip-${fulfillmentKind}`}>{detail.fulfillment_option_label || detail.fulfillment_label || titleCase(detail.route_code)}</span>
+          </div>
+          <div className="ct-id-actions">
+            {can("print_batch.create") ? (
+              <button className={`dub-button dub-button-outline compact-btn ct-id-print-btn ${printReadiness.state === "blocked" ? "ct-id-print-btn-blocked" : ""}`} disabled={printMutation.isPending || printReadiness.state === "blocked"} onClick={() => printMutation.mutate(detail)}>
+                {printReadiness.state === "blocked" ? "Printing blocked" : detail.print_batch_ids?.length ? "Reprint slip" : "Print slip"}
+              </button>
+            ) : null}
+            <button className="icon-btn" type="button" onClick={onClose} aria-label="Close order detail">×</button>
+          </div>
+        </div>
+        <h1 className="ct-id-customer">{detail.customer_name_snapshot}</h1>
+        <div className="ct-id-meta">
+          <span><b>Total</b> {money(detail.order_total_amount)}</span>
+          {placedAt ? <span><b>Placed</b> {dateTime(placedAt)}</span> : null}
+          <span><b>Channel</b> {titleCase(detail.channel_code)}</span>
+          {destination ? <span><b>{fulfillmentKind === "delivery" ? "Destination" : "Pickup point"}</b> {destination}</span> : null}
+          {detail.odoo_sale_order_ref ? <span><b>Odoo sale</b> {detail.odoo_sale_order_ref}</span> : null}
+          <span><b>Cart Titan ID</b> <span className="ct-mono">{detail.id}</span></span>
+          <button className="icon-btn order-detail-copy-btn" type="button" onClick={() => navigator.clipboard?.writeText(detail.id)} aria-label="Copy Cart Titan ID">⧉</button>
+        </div>
       </div>
+      {variant === "page" ? (
+        <nav className="ct-order-detail-tabs" aria-label="Order detail sections">
+          <a href="#sec-workflow">Workflow</a>
+          <a href="#sec-items">Items</a>
+          <a href="#sec-payment">Payment</a>
+          <a href="#sec-comms">Customer comms</a>
+          <a href="#sec-finance">Finance review</a>
+          <a href="#sec-resolution">Resolution cases</a>
+          <a href="#sec-feedback">Feedback</a>
+          <a href="#sec-audit">Audit history</a>
+        </nav>
+      ) : null}
+      <div className={variant === "page" ? "ct-order-detail-page-body" : "ct-order-drawer-scroll"}>
+        <main className="ct-order-detail-main">
 
       {actionMutation.isError ? <p className="form-error">{actionMutation.error.message}</p> : null}
       {printMutation.isError ? <p className="form-error">{printMutation.error.message}</p> : null}
       {replayMutation.isError ? <p className="form-error">{replayMutation.error.message}</p> : null}
       {feedbackMutation.isError ? <p className="form-error">{feedbackMutation.error.message}</p> : null}
 
-      <section className="order-drawer-card">
+      <section id="sec-workflow" className="order-detail-card">
         <h3>Operational state</h3>
         <div className="settings-pills">
           <span className="status-chip">{titleCase(detail.current_status)}</span>
@@ -223,20 +267,19 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
         </dl>
       </section>
 
-      <section className="order-drawer-card">
+      <section className="order-detail-card">
         <h3>Actions</h3>
         <div className="action-row">
-          {can("print_batch.create") ? <button className="dub-button secondary" disabled={printMutation.isPending || printReadiness.state === "blocked"} onClick={() => printMutation.mutate(detail)}>{detail.print_batch_ids?.length ? "Reprint slip" : "Print slip"}</button> : null}
-          {can("order.pack.mark") ? <button className="dub-button secondary" onClick={() => postAction(`/orders/${detail.id}/mark-picked`, { note: "Packed by picker and sent for QC" })}>Mark picked</button> : null}
-          {can("qc.perform") ? <button className="dub-button secondary" onClick={() => postAction(`/orders/${detail.id}/mark-ready`, { qc_note: "QC passed" })}>QC passed</button> : null}
-          {can("qc.perform") ? <button className="dub-button secondary" onClick={() => postAction(`/orders/${detail.id}/return-for-rework`, { qc_note: "Returned for packing correction" })}>Return for rework</button> : null}
-          {can("payment_verification.review") || can("exception.manage") ? <button className="dub-button secondary" onClick={() => postAction(`/orders/${detail.id}/send-to-finance-review`, { note: "Flagged for finance-side review from Cart Titan." })}>Finance review</button> : null}
-          {can("resolution.case.create") ? <button className="dub-button secondary" onClick={() => postAction(`/orders/${detail.id}/resolution-cases`, { resolution_type: "cancellation", request_source: "customer_contact", request_channel: "operator", request_reason_code: "customer_request", request_reason_note: "Opened from order detail.", financial_effect_mode: "refund_required" })}>Open cancellation</button> : null}
+          {can("order.pack.mark") ? <button className="dub-button dub-button-outline" onClick={() => postAction(`/orders/${detail.id}/mark-picked`, { note: "Packed by picker and sent for QC" })}>Mark picked</button> : null}
+          {can("qc.perform") ? <button className="dub-button dub-button-outline" onClick={() => postAction(`/orders/${detail.id}/mark-ready`, { qc_note: "QC passed" })}>QC passed</button> : null}
+          {can("qc.perform") ? <button className="dub-button dub-button-outline" onClick={() => postAction(`/orders/${detail.id}/return-for-rework`, { qc_note: "Returned for packing correction" })}>Return for rework</button> : null}
+          {can("payment_verification.review") || can("exception.manage") ? <button className="dub-button dub-button-outline" onClick={() => postAction(`/orders/${detail.id}/send-to-finance-review`, { note: "Flagged for finance-side review from Cart Titan." })}>Finance review</button> : null}
+          {can("resolution.case.create") ? <button className="dub-button dub-button-outline" onClick={() => postAction(`/orders/${detail.id}/resolution-cases`, { resolution_type: "cancellation", request_source: "customer_contact", request_channel: "operator", request_reason_code: "customer_request", request_reason_note: "Opened from order detail.", financial_effect_mode: "refund_required" })}>Open cancellation</button> : null}
         </div>
       </section>
 
       {isDeliveryOrder && (can("provider.assign") || can("handover.record") || can("provider_status.update")) ? (
-        <section className="order-drawer-card">
+        <section className="order-detail-card">
           <h3>Delivery execution</h3>
           {latestAssignment ? (
             <dl className="detail-grid">
@@ -270,7 +313,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
               </select></label>
               <label>Estimated cost<input name="estimated_delivery_cost_amount" type="number" min="0" step="0.01" placeholder="0.00" /></label>
               <label className="settings-form-span">Note<textarea name="note" rows={3} placeholder="Assignment note" /></label>
-              <button className="dub-button secondary" type="submit" disabled={actionMutation.isPending || !assignmentOptions.length}>Assign provider</button>
+              <button className="dub-button dub-button-outline" type="submit" disabled={actionMutation.isPending || !assignmentOptions.length}>Assign provider</button>
               {!assignmentOptions.length ? <p className="muted settings-form-span">No eligible delivery providers returned for this order.</p> : null}
             </form>
           ) : null}
@@ -287,7 +330,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
             }}>
               <label>Handover party<input name="handover_party_ref" defaultValue={latestAssignment.provider_name || latestAssignment.provider_code.toUpperCase()} /></label>
               <label className="settings-form-span">Note<textarea name="note" rows={3} placeholder="Handover note" /></label>
-              <button className="dub-button secondary" type="submit" disabled={actionMutation.isPending}>Record handover</button>
+              <button className="dub-button dub-button-outline" type="submit" disabled={actionMutation.isPending}>Record handover</button>
             </form>
           ) : null}
           {can("provider_status.update") && latestAssignment && ["in_progress", "delivery_exception"].includes(detail.current_status) ? (
@@ -311,8 +354,8 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
               <label>Actual delivery cost<input name="actual_delivery_cost_amount" type="number" min="0" step="0.01" placeholder="0.00" /></label>
               <label className="settings-form-span">Status note<textarea name="status_note" rows={3} placeholder="Provider status update" /></label>
               <div className="action-row settings-form-span">
-                <button className="dub-button secondary" type="submit" name="mapped_internal_status" value="delivered" disabled={actionMutation.isPending}>Delivered</button>
-                <button className="dub-button secondary" type="submit" name="mapped_internal_status" value="delivery_exception" disabled={actionMutation.isPending}>Delivery exception</button>
+                <button className="dub-button dub-button-outline" type="submit" name="mapped_internal_status" value="delivered" disabled={actionMutation.isPending}>Delivered</button>
+                <button className="dub-button dub-button-outline" type="submit" name="mapped_internal_status" value="delivery_exception" disabled={actionMutation.isPending}>Delivery exception</button>
               </div>
             </form>
           ) : null}
@@ -320,7 +363,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
       ) : null}
 
       {isPickupOrder && (canSendPickupNotification || canCompletePickup) ? (
-        <section className="order-drawer-card">
+        <section className="order-detail-card">
           <h3>Pickup execution</h3>
           <dl className="detail-grid">
             <div><dt>Location</dt><dd>{detail.pickup_location_label || detail.destination_label || "-"}</dd></div>
@@ -333,17 +376,17 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
               postAction(`/deliveries/${detail.id}/pickup-notification`, { note: String(form.get("note") || "") || "Pickup ready at selected location." });
             }}>
               <label className="settings-form-span">Notification note<textarea name="note" rows={3} placeholder="Pickup ready note" /></label>
-              <button className="dub-button secondary" type="submit" disabled={actionMutation.isPending}>Send pickup notification</button>
+              <button className="dub-button dub-button-outline" type="submit" disabled={actionMutation.isPending}>Send pickup notification</button>
             </form>
           ) : null}
           {canCompletePickup ? (
-            <button className="dub-button secondary" type="button" disabled={actionMutation.isPending} onClick={() => postAction(`/deliveries/${detail.id}/pickup-complete`, { note: "Pickup completed by operator." })}>Complete pickup</button>
+            <button className="dub-button dub-button-outline" type="button" disabled={actionMutation.isPending} onClick={() => postAction(`/deliveries/${detail.id}/pickup-complete`, { note: "Pickup completed by operator." })}>Complete pickup</button>
           ) : null}
         </section>
       ) : null}
 
       {needsDeliveryMapping(detail) && can("order.reconciliation.retry") ? (
-        <section className="order-drawer-card">
+        <section className="order-detail-card">
           <h3>Delivery mapping repair</h3>
           <p className="muted">Repair the missing area/coverage mapping before the order moves further through dispatch.</p>
           <form className="detail-form-grid" onSubmit={(event) => {
@@ -366,12 +409,12 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
               ))}
             </select></label>
             <label className="settings-form-span">Note<textarea name="note" rows={3} placeholder="Mapping repair note" /></label>
-            <button className="dub-button secondary" type="submit" disabled={actionMutation.isPending || !mappingOptions.length}>Save mapping</button>
+            <button className="dub-button dub-button-outline" type="submit" disabled={actionMutation.isPending || !mappingOptions.length}>Save mapping</button>
           </form>
         </section>
       ) : null}
 
-      <section className="order-drawer-card">
+      <section id="sec-items" className="order-detail-card">
         <h3>Items</h3>
         <div className="detail-list">
           {detail.lines.map((line) => (
@@ -383,7 +426,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
         </div>
       </section>
 
-      <section className="order-drawer-card">
+      <section id="sec-payment" className="order-detail-card">
         <h3>Payment</h3>
         <div className="detail-list">
           {detail.payment_snapshots.length ? detail.payment_snapshots.map((snapshot) => (
@@ -413,13 +456,13 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
             <label>Amount<input name="amount_captured" type="number" min="0" step="0.01" /></label>
             <label>Status<select name="payment_status"><option value="paid">Paid</option><option value="manual_review">Manual review</option><option value="failed">Failed</option></select></label>
             <label>Verification<select name="verification_status"><option value="verified">Verified</option><option value="mismatch">Mismatch</option><option value="pending">Pending</option></select></label>
-            <button className="dub-button secondary" type="submit">Record payment</button>
+            <button className="dub-button dub-button-outline" type="submit">Record payment</button>
           </form>
         ) : null}
       </section>
 
       {can("payment_verification.review") ? (
-        <section className="order-drawer-card">
+        <section id="sec-finance" className="order-detail-card">
           <h3>Finance note</h3>
           <form className="settings-form" onSubmit={(event) => {
             event.preventDefault();
@@ -428,13 +471,13 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
             event.currentTarget.reset();
           }}>
             <label>Note<textarea name="note" rows={3} placeholder="Finance review note" /></label>
-            <button className="dub-button secondary" type="submit">Add note</button>
+            <button className="dub-button dub-button-outline" type="submit">Add note</button>
           </form>
         </section>
       ) : null}
 
       {detail.resolutions.length ? (
-        <section className="order-drawer-card">
+        <section id="sec-resolution" className="order-detail-card">
           <h3>Resolution cases</h3>
           <div className="detail-list">
             {detail.resolutions.map((resolution) => (
@@ -442,10 +485,10 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
                 <span>{titleCase(resolution.resolution_type)} · {titleCase(resolution.current_status)}</span>
                 <span className="action-row">
                   {can("refund.approve") || can("cancellation.approve") || can("exchange.approve") ? (
-                    <button className="dub-button secondary" type="button" onClick={() => postAction(`/resolution-cases/${resolution.id}/approve`, { note: "Approved from Cart Titan", customer_visible_outcome: "Approved" })}>Approve</button>
+                    <button className="dub-button dub-button-outline" type="button" onClick={() => postAction(`/resolution-cases/${resolution.id}/approve`, { note: "Approved from Cart Titan", customer_visible_outcome: "Approved" })}>Approve</button>
                   ) : null}
                   {can("refund.initiate") ? (
-                    <button className="dub-button secondary" type="button" onClick={() => postAction(`/resolution-cases/${resolution.id}/effects`, { effect_type: "refund", effect_status: "succeeded", target_system: "manual_finance", target_reference: detail.payment_snapshots[0]?.provider_transaction_ref || null, note: "Refund/reversal recorded by finance." })}>Record refund</button>
+                    <button className="dub-button dub-button-outline" type="button" onClick={() => postAction(`/resolution-cases/${resolution.id}/effects`, { effect_type: "refund", effect_status: "succeeded", target_system: "manual_finance", target_reference: detail.payment_snapshots[0]?.provider_transaction_ref || null, note: "Refund/reversal recorded by finance." })}>Record refund</button>
                   ) : null}
                 </span>
               </div>
@@ -454,11 +497,11 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
         </section>
       ) : null}
 
-      <section className="order-drawer-card">
+      <section id="sec-comms" className="order-detail-card">
         <h3>Customer comms</h3>
         <p className="muted">{commsQuery.data?.summary.total_notifications || 0} notifications · {commsQuery.data?.summary.retryable || 0} retryable</p>
         <div className="action-row">
-          <button className="dub-button secondary" type="button" disabled={replayMutation.isPending} onClick={() => replayMutation.mutate()}>Replay missing email</button>
+          <button className="dub-button dub-button-outline" type="button" disabled={replayMutation.isPending} onClick={() => replayMutation.mutate()}>Replay missing email</button>
           {replayMutation.data ? <span className="status-chip">{titleCase(replayMutation.data.status || replayMutation.data.reason || "Replay requested")}</span> : null}
         </div>
         <div className="detail-list">
@@ -471,7 +514,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
         </div>
       </section>
 
-      <section className="order-drawer-card">
+      <section id="sec-feedback" className="order-detail-card">
         <h3>Order feedback</h3>
         {detail.feedback?.request ? (
           <div className="detail-list">
@@ -494,12 +537,14 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
           </div>
         ) : <p className="muted">No feedback link has been created for this order.</p>}
         <div className="action-row">
-          {detail.feedback?.request?.public_url ? <button className="dub-button secondary" type="button" onClick={() => navigator.clipboard?.writeText(detail.feedback?.request?.public_url || "")}>Copy link</button> : null}
-          <button className="dub-button secondary" type="button" disabled={feedbackMutation.isPending} onClick={() => feedbackMutation.mutate()}>{detail.feedback?.request ? "Create new link" : "Create link"}</button>
+          {detail.feedback?.request?.public_url ? <button className="dub-button dub-button-outline" type="button" onClick={() => navigator.clipboard?.writeText(detail.feedback?.request?.public_url || "")}>Copy link</button> : null}
+          <button className="dub-button dub-button-outline" type="button" disabled={feedbackMutation.isPending} onClick={() => feedbackMutation.mutate()}>{detail.feedback?.request ? "Create new link" : "Create link"}</button>
         </div>
       </section>
 
-      <section className="order-drawer-card">
+        </main>
+        <aside className="ct-order-detail-side">
+      <section id="sec-audit" className="order-detail-card">
         <h3>Timeline</h3>
         <div className="detail-list">
           {(timelineQuery.data || []).map((entry, index) => (
@@ -510,6 +555,8 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
           ))}
         </div>
       </section>
+        </aside>
+      </div>
     </Wrapper>
   );
 };

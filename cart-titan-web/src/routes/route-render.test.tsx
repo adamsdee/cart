@@ -253,7 +253,7 @@ describe("route-owned Cart Titan frontend", () => {
 
     renderRoute("/");
 
-    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Run order work from one clean queue." })).toBeInTheDocument();
   });
 
   it("keeps print, QC, and handover action flows wired to backend routes", async () => {
@@ -328,7 +328,7 @@ describe("route-owned Cart Titan frontend", () => {
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/orders/11111111-1111-1111-1111-111111111111"));
     expect(await screen.findByRole("heading", { name: "Ada Buyer" })).toBeInTheDocument();
-    expect(container.querySelector(".order-detail-page")).toBeInTheDocument();
-    expect(container.querySelector(".order-detail-drawer")).not.toBeInTheDocument();
+    expect(container.querySelector(".ct-order-detail-page")).toBeInTheDocument();
+    expect(container.querySelector(".ct-order-drawer")).not.toBeInTheDocument();
   });
 });

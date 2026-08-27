@@ -41,6 +41,8 @@ const routeConfig = {
   },
 } satisfies Record<QueueKind, Record<string, string>>;
 
+const routePath = (kind: QueueKind) => (kind === "finance" ? "/finance-review" : `/${kind}`);
+
 const csv = (rows: OrderQueueItem[]) => {
   const header = ["Order", "Customer", "Status", "Payment", "Total", "Delivery", "Provider", "Fulfillment", "Service level", "Latest event"];
   const body = rows.map((row) => [
@@ -180,78 +182,92 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
         actions={
           <div className="hero-actions">
             {kind === "orders" && hasPermission(user, "order.pack.mark") ? (
-              <button className="dub-button secondary" type="button" onClick={() => setQuickPickOpen((open) => !open)}>
+              <button className="dub-button dub-button-outline" type="button" onClick={() => setQuickPickOpen((open) => !open)}>
                 Quick pick scan
               </button>
             ) : null}
             {kind === "orders" && hasPermission(user, "print_batch.create") ? (
-              <button className="dub-button primary" type="button" disabled={!selected.size || printMutation.isPending} onClick={() => printMutation.mutate([...selected])}>
-                Print selected
+              <button className="dub-button dub-button-primary" type="button" disabled={!selected.size || printMutation.isPending} onClick={() => printMutation.mutate([...selected])}>
+                Print selected{selected.size ? ` (${selected.size})` : ""}
               </button>
             ) : null}
             {kind === "orders" || kind === "finance" ? (
-              <button className="dub-button secondary" type="button" disabled={!selectedRows.length} onClick={() => downloadCsv(selectedRows, kind === "finance" ? "cart-titan-finance-review.csv" : "cart-titan-orders.csv")}>
-                Export selected
+              <button className="dub-button dub-button-outline" type="button" disabled={!selectedRows.length} onClick={() => downloadCsv(selectedRows, kind === "finance" ? "cart-titan-finance-review.csv" : "cart-titan-orders.csv")}>
+                Export selected{selectedRows.length ? ` (${selectedRows.length})` : ""}
               </button>
             ) : null}
           </div>
         }
       />
-      <section className="orders-list-body">
-        {query.data ? (
-          <QueueRail
-            buckets={query.data.buckets}
-            activeBucket={bucket}
-            onBucketChange={(nextBucket) => {
-              setSelected(new Set());
-              setRouteState({ bucket: nextBucket, offset: 0 });
-            }}
-            fulfillmentFilters={query.data.fulfillment_filters}
-            activeFulfillment={fulfillment}
-            onFulfillmentChange={(nextFulfillment) => setRouteState({ fulfillment: nextFulfillment, offset: 0 })}
-            serviceLevelFilters={kind === "finance" ? [] : query.data.service_level_filters || []}
-            activeServiceLevel={serviceLevel}
-            onServiceLevelChange={kind === "finance" ? undefined : (nextServiceLevel) => setRouteState({ service_level: nextServiceLevel, offset: 0 })}
-          />
-        ) : null}
-        <div className="queue-main">
-          {queueError ? <p className="form-error">{queueError}</p> : null}
-          {quickPickOpen ? (
-            <section className="dub-card quick-pick-panel">
-              <div className="dub-card-head">
-                <div>
-                  <p className="dub-card-label">Orders</p>
-                  <h2 className="dub-heading-sm">Quick pick scan</h2>
-                </div>
-                <button className="icon-btn" type="button" onClick={() => setQuickPickOpen(false)} aria-label="Close quick pick">x</button>
-              </div>
-              <form className="settings-search" onSubmit={(event) => {
-                event.preventDefault();
-                setQueueError("");
-                const form = new FormData(event.currentTarget);
-                const orderOperationId = String(form.get("order_operation_id") || "").trim();
-                if (!orderOperationId) {
-                  setQueueError("Scan or enter a Cart Titan order operation ID first.");
-                  return;
-                }
-                quickPickMutation.mutate(orderOperationId);
-                event.currentTarget.reset();
-              }}>
-                <input name="order_operation_id" placeholder="Paste or scan Cart Titan order UUID" autoComplete="off" autoFocus />
-                <button className="dub-button primary" type="submit" disabled={quickPickMutation.isPending}>Mark picked</button>
-              </form>
-              {quickPickFeedback ? <p className="muted">{quickPickFeedback}</p> : null}
-            </section>
-          ) : null}
-          <form className="settings-search" onSubmit={(event) => {
+      {queueError ? <p className="form-error">{queueError}</p> : null}
+      {quickPickOpen ? (
+        <section className="drawer drawer-enter quick-pick-drawer">
+          <div className="drawer-header">
+            <div>
+              <p className="eyebrow">Orders</p>
+              <h2>Quick pick scan</h2>
+              <p className="muted">Scan once to move a ready-to-pack order into picked without opening the full order detail page.</p>
+            </div>
+            <button className="icon-btn" type="button" onClick={() => setQuickPickOpen(false)} aria-label="Close quick pick">x</button>
+          </div>
+          <form className="detail-form-grid" onSubmit={(event) => {
+            event.preventDefault();
+            setQueueError("");
+            const form = new FormData(event.currentTarget);
+            const orderOperationId = String(form.get("order_operation_id") || "").trim();
+            if (!orderOperationId) {
+              setQueueError("Scan or enter a Cart Titan order operation ID first.");
+              return;
+            }
+            quickPickMutation.mutate(orderOperationId);
+            event.currentTarget.reset();
+          }}>
+            <label className="detail-form-span">Cart Titan order ID<input name="order_operation_id" placeholder="Paste or scan Cart Titan order UUID" autoComplete="off" autoFocus /></label>
+            <button className="dub-button dub-button-primary" type="submit" disabled={quickPickMutation.isPending}>Mark picked</button>
+          </form>
+          {quickPickFeedback ? <p className="muted">{quickPickFeedback}</p> : null}
+        </section>
+      ) : null}
+      <form className="search-card" onSubmit={(event) => {
             event.preventDefault();
             const form = new FormData(event.currentTarget);
             setRouteState({ search: String(form.get("search") || ""), offset: 0 });
           }}>
-            <input name="search" defaultValue={search} placeholder="Search order, customer, channel, or provider" />
-            <button className="dub-button secondary" type="submit">Search</button>
-          </form>
-          <form className="queue-toolbar" onSubmit={(event) => {
+        <input name="search" defaultValue={search} placeholder={kind === "logistics" ? "Search delivery, customer, route, or channel" : kind === "finance" ? "Search order, customer, or payment reference" : "Search order, customer, channel, or route"} />
+        <button className="dub-button dub-button-outline" type="submit">Search</button>
+      </form>
+      {query.data?.fulfillment_filters?.length ? (
+        <div className="fulfillment-filter-row">
+          {query.data.fulfillment_filters.map((filter) => (
+            <button
+              key={filter.key}
+              className={`fulfillment-filter-pill ${fulfillment === filter.key ? "active" : ""}`}
+              type="button"
+              onClick={() => setRouteState({ fulfillment: filter.key, offset: 0 })}
+            >
+              {filter.label || titleCase(filter.key)}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {kind !== "finance" && query.data?.service_level_filters?.length ? (
+        <div className="fulfillment-filter-row">
+          <button className={`fulfillment-filter-pill ${!serviceLevel ? "active" : ""}`} type="button" onClick={() => setRouteState({ service_level: null, offset: 0 })}>
+            All service levels
+          </button>
+          {query.data.service_level_filters.map((filter) => (
+            <button
+              key={filter.key}
+              className={`fulfillment-filter-pill ${serviceLevel === filter.key ? "active" : ""}`}
+              type="button"
+              onClick={() => setRouteState({ service_level: filter.key, offset: 0 })}
+            >
+              {filter.label || titleCase(filter.key)}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <form className="search-card compact-search-card" onSubmit={(event) => {
             event.preventDefault();
             const form = new FormData(event.currentTarget);
             setRouteState({
@@ -260,35 +276,42 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
               offset: 0,
             });
           }}>
-            <div className="queue-date-range">
-              <label><span>From</span><input name="date_from" type="date" defaultValue={dateFrom} /></label>
-              <span className="queue-date-arrow">to</span>
-              <label><span>To</span><input name="date_to" type="date" defaultValue={dateTo} /></label>
-              <button className="dub-button secondary" type="submit">Apply</button>
-              {dateFrom || dateTo ? <button className="dub-button secondary" type="button" onClick={() => setRouteState({ date_from: null, date_to: null, offset: 0 })}>Clear</button> : null}
-            </div>
-          </form>
-          {query.isLoading ? <LoadingState label={`Loading ${config.title.toLowerCase()}`} /> : null}
-          {query.isError ? <ErrorState message={query.error.message} onRetry={() => void query.refetch()} /> : null}
-          {query.data ? (
-            <>
+        <input name="date_from" type="date" defaultValue={dateFrom} aria-label="From" />
+        <input name="date_to" type="date" defaultValue={dateTo} aria-label="To" />
+        <button className="dub-button dub-button-outline" type="submit">Apply dates</button>
+        {dateFrom || dateTo ? <button className="dub-button dub-button-outline" type="button" onClick={() => setRouteState({ date_from: null, date_to: null, offset: 0 })}>Clear</button> : null}
+      </form>
+      {query.isLoading ? <LoadingState label={`Loading ${config.title.toLowerCase()}`} /> : null}
+      {query.isError ? <ErrorState message={query.error.message} onRetry={() => void query.refetch()} /> : null}
+      {query.data ? (
+        <>
+          <section className="queue-layout">
+            <QueueRail
+              buckets={query.data.buckets}
+              activeBucket={bucket}
+              onBucketChange={(nextBucket) => {
+                setSelected(new Set());
+                setRouteState({ bucket: nextBucket, offset: 0 });
+              }}
+            />
+            <div className="table-stack">
               <DataTable
                 rows={visibleRows}
                 columns={columns}
                 emptyTitle="No orders in this bucket"
-                onRowClick={(row) => navigate(`${kind === "finance" ? "/finance-review" : `/${kind}`}/${row.id}`)}
+                onRowClick={(row) => navigate(`${routePath(kind)}/${row.id}`)}
               />
-              <div className="pagination-row">
-                <span>{query.data.total} total · showing {query.data.offset + 1}-{Math.min(query.data.offset + query.data.limit, query.data.total)}</span>
-                <div className="action-row">
-                  <button className="dub-button secondary" type="button" disabled={offset <= 0} onClick={() => setRouteState({ offset: Math.max(0, offset - limit) })}>Previous</button>
-                  <button className="dub-button secondary" type="button" disabled={offset + limit >= query.data.total} onClick={() => setRouteState({ offset: offset + limit })}>Next</button>
+              <div className="table-pagination">
+                <span className="dub-mono">Rows {query.data.total === 0 ? 0 : query.data.offset + 1}-{Math.min(query.data.offset + query.data.limit, query.data.total)} of {query.data.total}</span>
+                <div className="table-pagination-actions">
+                  <button className="icon-btn table-page-btn" type="button" aria-label="Previous page" disabled={offset <= 0} onClick={() => setRouteState({ offset: Math.max(0, offset - limit) })}>‹</button>
+                  <button className="icon-btn table-page-btn" type="button" aria-label="Next page" disabled={offset + limit >= query.data.total} onClick={() => setRouteState({ offset: offset + limit })}>›</button>
                 </div>
               </div>
-            </>
-          ) : null}
-        </div>
-      </section>
+            </div>
+          </section>
+        </>
+      ) : null}
     </div>
   );
 };

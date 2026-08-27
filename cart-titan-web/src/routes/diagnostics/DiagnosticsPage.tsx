@@ -62,8 +62,8 @@ export const DiagnosticsPage = () => {
           <div className="pagination-row">
             <span>{listQuery.data.total ?? listQuery.data.items.length} total</span>
             <div className="action-row">
-              <button className="dub-button secondary" disabled={offset <= 0} onClick={() => setOffset(Math.max(0, offset - limit))}>Previous</button>
-              <button className="dub-button secondary" disabled={listQuery.data.items.length < limit} onClick={() => setOffset(offset + limit)}>Next</button>
+              <button className="dub-button dub-button-outline" disabled={offset <= 0} onClick={() => setOffset(Math.max(0, offset - limit))}>Previous</button>
+              <button className="dub-button dub-button-outline" disabled={listQuery.data.items.length < limit} onClick={() => setOffset(offset + limit)}>Next</button>
             </div>
           </div>
         </>

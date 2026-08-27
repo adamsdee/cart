@@ -116,7 +116,7 @@ const KpiForm = ({ kpi, disabled, onSave }: { kpi: ProductivityKpi; disabled: bo
       <label>Target<input type="number" min="0" value={target} disabled={disabled} onChange={(event) => setTarget(event.target.value)} /></label>
       <label>Notes<textarea value={notes} disabled={disabled} onChange={(event) => setNotes(event.target.value)} /></label>
       <label className="productivity-toggle"><input type="checkbox" checked={active} disabled={disabled} onChange={(event) => setActive(event.target.checked)} /> Active</label>
-      <button className="dub-button secondary" type="submit" disabled={disabled}>Save</button>
+      <button className="dub-button dub-button-outline" type="submit" disabled={disabled}>Save</button>
     </form>
   );
 };

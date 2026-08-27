@@ -154,18 +154,18 @@ export const SettingsPage = () => {
   return (
     <div className={`route-stack ${activeId ? "has-route-drawer" : ""}`} data-route="settings">
       <PageHeader kicker="Settings" title={effectiveConfig.label} copy="Staff-managed operational settings with route-owned lists, details, and approval actions." />
-      <section className="settings-layout">
-        <aside className="settings-section-rail">
+      <section className="queue-layout settings-layout">
+        <aside className="queue-rail">
           {visibleSections.map((key) => (
             <button key={key} className={`queue-pill ${section === key ? "active" : ""}`} type="button" onClick={() => { setSection(key); setActiveId(null); }}>
               <span>{sections[key].label}</span>
             </button>
           ))}
         </aside>
-        <div className="queue-main">
+        <section className="settings-directory">
           <form className="settings-search" onSubmit={(event) => event.preventDefault()}>
             <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={`Search ${config.label.toLowerCase()}`} />
-            {config.create ? <button className="dub-button secondary" type="button" onClick={() => setActiveId("__new__")}>New</button> : null}
+            {config.create ? <button className="dub-button dub-button-outline" type="button" onClick={() => setActiveId("__new__")}>New</button> : null}
           </form>
           {listQuery.isLoading ? <LoadingState label={`Loading ${config.label}`} /> : null}
           {listQuery.isError ? <ErrorState message={listQuery.error.message} onRetry={() => void listQuery.refetch()} /> : null}
@@ -218,7 +218,7 @@ export const SettingsPage = () => {
               onRowClick={(row) => setActiveId(rowId(row))}
             />
           ) : null}
-        </div>
+        </section>
       </section>
       {activeId ? (
         <SettingsDetail
@@ -282,14 +282,14 @@ const CoverageDirectory = ({
         <span className="status-chip">{Number(summary?.reference_lga_count || 0)} LGAs</span>
       </div>
       <div className="action-row">
-        <button className="dub-button secondary" type="button" disabled={saving} onClick={onBootstrapStates}>Bootstrap states</button>
+        <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onBootstrapStates}>Bootstrap states</button>
       </div>
       <form className="settings-form" onSubmit={(event) => {
         event.preventDefault();
         onImportGeography();
       }}>
         <label className="settings-form-span">Reference geography JSON<textarea rows={4} value={geographyPayload} onChange={(event) => onGeographyPayloadChange(event.target.value)} placeholder='{"states": [], "lgas": []}' /></label>
-        <button className="dub-button secondary" type="submit" disabled={saving || !geographyPayload.trim()}>Import geography</button>
+        <button className="dub-button dub-button-outline" type="submit" disabled={saving || !geographyPayload.trim()}>Import geography</button>
       </form>
       <form className="settings-form" onSubmit={(event) => {
         event.preventDefault();
@@ -319,7 +319,7 @@ const CoverageDirectory = ({
           <label className="settings-checkbox-row"><input name="serviceable" type="checkbox" defaultChecked /> Serviceable</label>
           <label className="settings-form-span">Source note<textarea name="source_note" rows={3} /></label>
         </div>
-        <button className="dub-button secondary" type="submit" disabled={saving}>Save coverage mapping</button>
+        <button className="dub-button dub-button-outline" type="submit" disabled={saving}>Save coverage mapping</button>
       </form>
       <DataTable
         rows={rows}
@@ -407,8 +407,8 @@ const UsersDirectory = ({
           </div>
         ) : null}
         <div className="settings-form-actions">
-          <button className="dub-button secondary" type="button" disabled={saving || !canGenerate} onClick={onGeneratePassword}>Generate password</button>
-          <button className="dub-button primary" type="submit" disabled={saving || !passwordDraft}>Create user and send invite</button>
+          <button className="dub-button dub-button-outline" type="button" disabled={saving || !canGenerate} onClick={onGeneratePassword}>Generate password</button>
+          <button className="dub-button dub-button-primary" type="submit" disabled={saving || !passwordDraft}>Create user and send invite</button>
         </div>
       </form>
       <DataTable
@@ -475,10 +475,10 @@ const SettingsDetail = ({
       }}>
         <label className="settings-form-span">Payload JSON<textarea name="payload" rows={18} value={rawValue} onChange={(event) => setRaw(event.target.value)} /></label>
         <div className="settings-form-actions">
-          <button className="dub-button primary" type="submit" disabled={saving || (!detail && !canCreate)}>Save</button>
-          {detail ? <button className="dub-button secondary" type="button" disabled={saving} onClick={onSubmit}>Submit</button> : null}
-          {detail ? <button className="dub-button secondary" type="button" disabled={saving} onClick={onApprove}>Approve</button> : null}
-          {detail ? <button className="dub-button secondary" type="button" disabled={saving} onClick={onReject}>Reject</button> : null}
+          <button className="dub-button dub-button-primary" type="submit" disabled={saving || (!detail && !canCreate)}>Save</button>
+          {detail ? <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onSubmit}>Submit</button> : null}
+          {detail ? <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onApprove}>Approve</button> : null}
+          {detail ? <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onReject}>Reject</button> : null}
         </div>
       </form>
       {onUpload ? (
@@ -490,7 +490,7 @@ const SettingsDetail = ({
               {(detail.contracts as Array<Record<string, unknown>>).map((contract) => (
                 <div className="detail-list-row" key={String(contract.id || contract.storage_key || contract.file_name)}>
                   <span>{String(contract.file_name || contract.storage_key || "Provider contract")}</span>
-                  {onRemoveContract && contract.id ? <button className="dub-button secondary" type="button" onClick={() => onRemoveContract(String(contract.id))}>Remove</button> : <strong>{titleCase(contract.document_status || contract.document_type)}</strong>}
+                  {onRemoveContract && contract.id ? <button className="dub-button dub-button-outline" type="button" onClick={() => onRemoveContract(String(contract.id))}>Remove</button> : <strong>{titleCase(contract.document_status || contract.document_type)}</strong>}
                 </div>
               ))}
             </div>
@@ -504,7 +504,7 @@ const SettingsDetail = ({
         }}>
           <label className="settings-form-span">Provider contract<input name="document_file" type="file" required /></label>
           <label className="settings-form-span">Upload note<textarea name="note" rows={3} /></label>
-          <button className="dub-button secondary" type="submit" disabled={saving}>Upload contract</button>
+          <button className="dub-button dub-button-outline" type="submit" disabled={saving}>Upload contract</button>
         </form>
         </>
       ) : null}

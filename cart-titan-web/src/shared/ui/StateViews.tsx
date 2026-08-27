@@ -12,7 +12,7 @@ export const ErrorState = ({ message, onRetry }: { message: string; onRetry?: ()
     <p className="dub-card-label">Request failed</p>
     <h2 className="dub-heading-sm">{message}</h2>
     {onRetry ? (
-      <button className="dub-button secondary" type="button" onClick={onRetry}>
+      <button className="dub-button dub-button-outline" type="button" onClick={onRetry}>
         Retry
       </button>
     ) : null}

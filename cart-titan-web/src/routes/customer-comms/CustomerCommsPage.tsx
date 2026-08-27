@@ -27,7 +27,7 @@ export const CustomerCommsPage = () => {
         setParams({ order: String(form.get("order") || "").trim() });
       }}>
         <input name="order" defaultValue={orderId} placeholder="Cart Titan order operation ID" />
-        <button className="dub-button secondary" type="submit">Load</button>
+        <button className="dub-button dub-button-outline" type="submit">Load</button>
       </form>
       {!orderId ? <EmptyState title="Enter an order operation ID" copy="Open this page from an order detail drawer or paste the Cart Titan operation ID." /> : null}
       {detailQuery.isLoading || commsQuery.isLoading ? <LoadingState label="Loading customer comms" /> : null}
@@ -48,7 +48,7 @@ export const CustomerCommsPage = () => {
               { key: "recipient", header: "Recipient", render: (item) => item.recipient_email || "-" },
               { key: "status", header: "Status", render: (item) => <span className="status-chip">{titleCase(item.status)}</span> },
               { key: "last", header: "Last attempt", render: (item) => dateTime(item.last_attempted_at || item.created_at) },
-              { key: "action", header: "", render: (item) => item.can_retry ? <button className="dub-button secondary" type="button" disabled={retryMutation.isPending} onClick={() => retryMutation.mutate(item.notification_id)}>Retry</button> : null },
+              { key: "action", header: "", render: (item) => item.can_retry ? <button className="dub-button dub-button-outline" type="button" disabled={retryMutation.isPending} onClick={() => retryMutation.mutate(item.notification_id)}>Retry</button> : null },
             ]}
             emptyTitle="No customer notifications recorded"
           />

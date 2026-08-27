@@ -70,7 +70,7 @@ const PreviewCard = ({ title, href, query }: { title: string; href: string; quer
         <p className="dub-card-label">{title}</p>
         <h2 className="dub-heading-sm">{query.data?.total || 0} records</h2>
       </div>
-      <Link className="dub-button secondary" to={href}>Open</Link>
+      <Link className="dub-button dub-button-outline" to={href}>Open</Link>
     </div>
     {query.isLoading ? <p className="muted">Loading preview</p> : null}
     {query.isError ? <p className="form-error">{query.error.message}</p> : null}
