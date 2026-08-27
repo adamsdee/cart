@@ -1,0 +1,134 @@
+name: Cart Titan Set Free Delivery Policy
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Target environment
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      store_code:
+        description: Store code
+        required: true
+        default: uby
+      channel_code:
+        description: Channel code
+        required: true
+        default: woocommerce
+      is_enabled:
+        description: Enable free delivery policy
+        required: true
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
+      threshold_amount:
+        description: Threshold amount
+        required: true
+        default: "120000.00"
+
+jobs:
+  update:
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
+    timeout-minutes: 10
+    environment: ${{ inputs.target == 'production' && 'cart-titan-production' || 'cart-titan-staging' }}
+    steps:
+      - name: Configure target
+        id: target
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ inputs.target }}" in
+            production)
+              echo "host=10.20.0.3" >> "$GITHUB_OUTPUT"
+              echo "user=root" >> "$GITHUB_OUTPUT"
+              echo "deploy_root=/srv/cart-titan/deploy/hetzner" >> "$GITHUB_OUTPUT"
+              ;;
+            staging)
+              echo "host=${{ secrets.CART_TITAN_STAGING_HOST || '10.20.0.2' }}" >> "$GITHUB_OUTPUT"
+              echo "user=${{ secrets.CART_TITAN_STAGING_USER || 'root' }}" >> "$GITHUB_OUTPUT"
+              echo "deploy_root=/srv/cart-titan-staging/deploy/hetzner" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "unsupported target" >&2
+              exit 2
+              ;;
+          esac
+
+      - name: Configure SSH
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          STAGING_SSH_KEY: ${{ secrets.CART_TITAN_STAGING_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          chmod 700 ~/.ssh
+          if [ "${TARGET}" = "staging" ] && [ -n "${STAGING_SSH_KEY}" ]; then
+            install -m 600 /dev/null "${RUNNER_TEMP}/cart_titan_staging_key"
+            printf '%s\n' "${STAGING_SSH_KEY}" > "${RUNNER_TEMP}/cart_titan_staging_key"
+            echo "SSH_IDENTITY=${RUNNER_TEMP}/cart_titan_staging_key" >> "$GITHUB_ENV"
+          else
+            test -f ~/.ssh/ymir_internal
+            chmod 600 ~/.ssh/ymir_internal
+            echo "SSH_IDENTITY=$HOME/.ssh/ymir_internal" >> "$GITHUB_ENV"
+          fi
+
+      - name: Upsert policy through API service layer
+        shell: bash
+        env:
+          TARGET_HOST: ${{ steps.target.outputs.host }}
+          TARGET_USER: ${{ steps.target.outputs.user }}
+          DEPLOY_ROOT: ${{ steps.target.outputs.deploy_root }}
+          STORE_CODE: ${{ inputs.store_code }}
+          CHANNEL_CODE: ${{ inputs.channel_code }}
+          IS_ENABLED: ${{ inputs.is_enabled }}
+          THRESHOLD_AMOUNT: ${{ inputs.threshold_amount }}
+        run: |
+          set -euo pipefail
+          ssh -i "${SSH_IDENTITY}" -o StrictHostKeyChecking=accept-new "${TARGET_USER}@${TARGET_HOST}" \
+            "env DEPLOY_ROOT='${DEPLOY_ROOT}' STORE_CODE='${STORE_CODE}' CHANNEL_CODE='${CHANNEL_CODE}' IS_ENABLED='${IS_ENABLED}' THRESHOLD_AMOUNT='${THRESHOLD_AMOUNT}' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "${DEPLOY_ROOT}"
+
+          docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T cart-titan-api python - <<'PY'
+          from __future__ import annotations
+
+          import json
+          import os
+
+          from app.db.session import SessionLocal
+          from app.services.free_delivery_policy import upsert_free_delivery_policy
+          from app.services.token_auth import AuthContext
+
+          enabled_raw = os.environ["IS_ENABLED"].strip().lower()
+          if enabled_raw not in {"true", "false"}:
+              raise SystemExit("IS_ENABLED must be true or false")
+
+          payload = {
+              "policy_name": f"{os.environ['STORE_CODE'].strip().upper()} free delivery threshold",
+              "store_code": os.environ["STORE_CODE"].strip().lower(),
+              "channel_code": os.environ["CHANNEL_CODE"].strip().lower(),
+              "is_enabled": enabled_raw == "true",
+              "threshold_amount": os.environ["THRESHOLD_AMOUNT"].strip(),
+              "currency_code": "NGN",
+              "effective_from": None,
+              "effective_to": None,
+              "notes": "Set by Cart Titan maintenance workflow.",
+          }
+          auth = AuthContext(
+              user_id=0,
+              email="github-actions@buybetter.ng",
+              name="GitHub Actions",
+              provider_code=None,
+              role_codes=("head_ops",),
+              permissions=frozenset({"admin.settings"}),
+          )
+          with SessionLocal() as db:
+              policy = upsert_free_delivery_policy(db, auth=auth, payload=payload)
+          print("FREE_DELIVERY_POLICY=" + json.dumps(policy, sort_keys=True))
+          PY
+          REMOTE
