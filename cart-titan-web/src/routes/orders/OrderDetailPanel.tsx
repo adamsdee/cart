@@ -10,6 +10,7 @@ type Props = {
   orderId: string;
   routeKind: "orders" | "logistics" | "finance";
   onClose: () => void;
+  variant?: "drawer" | "page";
 };
 
 const commsFallback = (detail?: OrderDetail): CustomerComms => ({
@@ -28,7 +29,7 @@ const commsFallback = (detail?: OrderDetail): CustomerComms => ({
   unavailable_reason: "Customer comms are temporarily unavailable from Ymir.",
 });
 
-export const OrderDetailPanel = ({ orderId, routeKind, onClose }: Props) => {
+export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawer" }: Props) => {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const detailQuery = useQuery({
@@ -72,15 +73,17 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose }: Props) => {
   const can = (permission: string) => hasPermission(user, permission);
   const postAction = (path: string, payload?: unknown) => actionMutation.mutate({ path, payload });
 
+  const Wrapper = variant === "page" ? "section" : "aside";
+
   return (
-    <aside className="drawer order-detail-drawer" data-route-detail={routeKind}>
+    <Wrapper className={variant === "page" ? "order-detail-page" : "drawer order-detail-drawer"} data-route-detail={routeKind}>
       <div className="dub-card-head">
         <div>
           <p className="dub-card-label">{detail.external_order_ref}</p>
           <h2 className="dub-heading-sm">{detail.customer_name_snapshot}</h2>
         </div>
-        <button className="icon-btn" type="button" onClick={onClose} aria-label="Close order detail">
-          x
+        <button className={variant === "page" ? "dub-button secondary" : "icon-btn"} type="button" onClick={onClose} aria-label="Close order detail">
+          {variant === "page" ? "Back to queue" : "x"}
         </button>
       </div>
 
@@ -228,6 +231,6 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose }: Props) => {
           ))}
         </div>
       </section>
-    </aside>
+    </Wrapper>
   );
 };

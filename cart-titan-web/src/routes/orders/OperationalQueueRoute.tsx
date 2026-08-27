@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, postJson } from "../../shared/api/client";
 import type { OrderQueueItem, QueueResponse } from "../../shared/api/types";
 import { money, dateTime, titleCase } from "../../shared/formatting/format";
@@ -8,7 +8,6 @@ import { PageHeader } from "../../shared/ui/PageHeader";
 import { QueueRail } from "../../shared/ui/QueueRail";
 import { DataTable } from "../../shared/ui/DataTable";
 import { ErrorState, LoadingState } from "../../shared/ui/StateViews";
-import { OrderDetailPanel } from "./OrderDetailPanel";
 import { hasPermission } from "../../app/access";
 import { useAuth } from "../../shared/auth/AuthContext";
 
@@ -60,8 +59,8 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const { user } = useAuth();
   const config = routeConfig[kind];
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [activeOrderId, setActiveOrderId] = useState<string | null>(null);
   const [params, setParams] = useSearchParams();
   const bucket = params.get("bucket") || config.defaultBucket;
   const search = params.get("search") || "";
@@ -132,7 +131,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   ];
 
   return (
-    <div className={`route-stack ${activeOrderId ? "has-route-drawer" : ""}`} data-route={kind}>
+    <div className="route-stack" data-route={kind}>
       <PageHeader
         kicker={config.kicker}
         title={config.title}
@@ -187,7 +186,12 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
           {query.isError ? <ErrorState message={query.error.message} onRetry={() => void query.refetch()} /> : null}
           {query.data ? (
             <>
-              <DataTable rows={visibleRows} columns={columns} emptyTitle="No orders in this bucket" onRowClick={(row) => setActiveOrderId(row.id)} />
+              <DataTable
+                rows={visibleRows}
+                columns={columns}
+                emptyTitle="No orders in this bucket"
+                onRowClick={(row) => navigate(`${kind === "finance" ? "/finance-review" : `/${kind}`}/${row.id}`)}
+              />
               <div className="pagination-row">
                 <span>{query.data.total} total · showing {query.data.offset + 1}-{Math.min(query.data.offset + query.data.limit, query.data.total)}</span>
                 <div className="action-row">
@@ -199,7 +203,6 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
           ) : null}
         </div>
       </section>
-      {activeOrderId ? <OrderDetailPanel orderId={activeOrderId} routeKind={kind} onClose={() => setActiveOrderId(null)} /> : null}
     </div>
   );
 };

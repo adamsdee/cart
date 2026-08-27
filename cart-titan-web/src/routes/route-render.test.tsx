@@ -9,6 +9,7 @@ import { DiagnosticsPage } from "./diagnostics/DiagnosticsPage";
 import { ExportsPage } from "./exports/ExportsPage";
 import { FinanceReviewPage } from "./finance-review/FinanceReviewPage";
 import { LogisticsPage } from "./logistics/LogisticsPage";
+import { OrderDetailPage } from "./orders/OrderDetailPage";
 import { OrdersPage } from "./orders/OrdersPage";
 import { OverviewPage } from "./overview/OverviewPage";
 import { ProductivityPage } from "./productivity/ProductivityPage";
@@ -140,9 +141,12 @@ const renderRoute = (path: string) => {
         children: [
           { index: true, element: <OverviewPage /> },
           { path: "orders", element: <OrdersPage /> },
+          { path: "orders/:orderId", element: <OrderDetailPage routeKind="orders" /> },
           { path: "logistics", element: <LogisticsPage /> },
+          { path: "logistics/:orderId", element: <OrderDetailPage routeKind="logistics" /> },
           { path: "productivity", element: <ProductivityPage /> },
           { path: "finance-review", element: <FinanceReviewPage /> },
+          { path: "finance-review/:orderId", element: <OrderDetailPage routeKind="finance" /> },
           { path: "exports", element: <ExportsPage /> },
           { path: "customer-comms", element: <CustomerCommsPage /> },
           { path: "settings", element: <SettingsPage /> },
@@ -153,13 +157,15 @@ const renderRoute = (path: string) => {
     { initialEntries: [path] },
   );
 
-  return render(
+  const result = render(
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <RouterProvider router={router} />
       </AuthProvider>
     </QueryClientProvider>,
   );
+
+  return { ...result, router };
 };
 
 describe("route-owned Cart Titan frontend", () => {
@@ -221,5 +227,17 @@ describe("route-owned Cart Titan frontend", () => {
       expect(calls.some((url) => url.endsWith(`/orders/${orderId}/mark-ready`))).toBe(true);
       expect(calls.some((url) => url.endsWith(`/deliveries/${orderId}/handover`))).toBe(true);
     });
+  });
+
+  it("opens order detail as a routed full page, not a drawer", async () => {
+    installFetchMock(fullAccessUser, queueWithItem);
+    const { container, router } = renderRoute("/orders");
+
+    fireEvent.click(await screen.findByText("BB-100"));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/orders/11111111-1111-1111-1111-111111111111"));
+    expect(await screen.findByRole("heading", { name: "Ada Buyer" })).toBeInTheDocument();
+    expect(container.querySelector(".order-detail-page")).toBeInTheDocument();
+    expect(container.querySelector(".order-detail-drawer")).not.toBeInTheDocument();
   });
 });
