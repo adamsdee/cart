@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -14,6 +15,8 @@ from app.models.resolutions import PaymentTransactionSnapshot
 from app.repositories.operations import get_order_operation_by_source
 from app.services.service_levels import canonical_service_level_code
 from app.services.source_reconciliation import fetch_source_reconciliation_envelope
+
+logger = logging.getLogger(__name__)
 
 
 class YmirOrderIngestValidationError(ValueError):
@@ -150,6 +153,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     _replace_operation_lines(db, operation=operation, line_items=line_items)
     if reconciliation_block_reasons:
         _attempt_auto_source_reconciliation(db, operation=operation, occurred_at=occurred_at)
+    _maybe_auto_submit_fez_from_woo_completed(db, operation=operation, payload=payload, envelope=envelope)
     db.commit()
     return operation.id, True
 
@@ -350,10 +354,33 @@ def _update_existing_operation_from_ymir(
             operation.is_actionable = operation.payment_state == "cleared"
         updated = True
 
+    _maybe_auto_submit_fez_from_woo_completed(db, operation=operation, payload=payload, envelope=envelope)
     if updated and commit:
         db.commit()
     if allow_auto_reconcile and operation.current_status == "needs_reconciliation":
         _attempt_auto_source_reconciliation(db, operation=operation, occurred_at=occurred_at)
+
+
+def _maybe_auto_submit_fez_from_woo_completed(db: Session, *, operation: OrderOperation, payload: dict, envelope: dict) -> None:
+    if not _is_woo_completed_ingest(payload=payload, envelope=envelope):
+        return
+    db.flush()
+    try:
+        from app.services.fez_locker import auto_submit_fez_locker_order
+
+        auto_submit_fez_locker_order(db, operation=operation, actor_ref="woocommerce_order_completed")
+    except Exception:
+        logger.exception("FEZ locker auto-submit from Woo completed failed for operation %s", operation.id)
+
+
+def _is_woo_completed_ingest(*, payload: dict, envelope: dict) -> bool:
+    source_system = str(envelope.get("source_system") or "").strip().lower()
+    if source_system != "woocommerce":
+        return False
+    source_status = str(payload.get("source_order_status") or payload.get("order_status") or "").strip().lower()
+    source_context = str(payload.get("source_ingest_context") or "").strip().lower()
+    return source_status == "completed" or source_context == "order_ingest_completed"
+
 
 def retry_ymir_source_reconciliation(
     db: Session,
@@ -954,4 +981,3 @@ def _resolve_delivery_address_snapshot(payload: dict) -> dict[str, str]:
         if cleaned:
             return cleaned
     return {}
-

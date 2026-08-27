@@ -7,7 +7,7 @@ Thin WooCommerce adapter that:
 - exposes them as native Woo shipping rates
 - revalidates the chosen option on place order
 - writes normalized quote facts to Woo order meta
-- relays completed orders into `Cart Titan`
+- relays checkout, paid, processing, and completed order facts into `Cart Titan`
 - shows Cart Titan fulfillment and FEZ locker submission status on Woo orders
 
 ## Settings
@@ -44,6 +44,7 @@ Operational rules already enforced:
 - order placement revalidates the selected option
 - normalized order meta is persisted for downstream ingest
 - post-order ingest forwards canonical `service_level_code` from Woo order meta into `Cart Titan`
+- completed-order ingest forwards `source_order_status=completed` and `source_ingest_context=order_ingest_completed`; Cart Titan uses that as the current Woo-processing stopgap trigger for Abuja FEZ locker submission
 - post-order ingest stores the returned Cart Titan operation id on the Woo order
 - FEZ locker Woo rows can show Cart Titan internal status plus FEZ submission/webhook status when the backend lookup endpoint is deployed
 

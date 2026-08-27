@@ -80,6 +80,11 @@ final class WC_Order
         return true;
     }
 
+    public function get_status(): string
+    {
+        return 'completed';
+    }
+
     public function get_shipping_state(): string
     {
         return 'FC';
@@ -153,9 +158,11 @@ $settings_property->setValue($ingest, $settings);
 
 $method = new ReflectionMethod(CT_Woo_Order_Ingest::class, 'build_ingest_payload');
 $method->setAccessible(true);
-$payload = $method->invoke($ingest, $order);
+$payload = $method->invoke($ingest, $order, 'order_ingest_completed');
 
 assert_true($payload['payload']['store_code'] === 'uby', 'store code should be relayed');
+assert_true($payload['payload']['source_order_status'] === 'completed', 'Woo order status should be relayed');
+assert_true($payload['payload']['source_ingest_context'] === 'order_ingest_completed', 'Woo ingest context should be relayed');
 assert_true($payload['payload']['route_code'] === 'abuja_fez_locker_pickup', 'Abuja locker should map to Fez route');
 assert_true($payload['payload']['fulfillment_method_code'] === 'locker_pickup', 'fulfillment method should stay locker pickup');
 assert_true($payload['payload']['locker_location_code'] === 'abuja_apo_ap_locker', 'selected Abuja locker should be relayed');

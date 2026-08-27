@@ -249,6 +249,68 @@ def test_woo_ingest_preserves_fez_locker_order_without_provider_submission(monke
     app.dependency_overrides.clear()
 
 
+def test_woo_completed_ingest_auto_submits_fez_locker_order_when_enabled(monkeypatch) -> None:
+    session = _build_session()
+    _seed_fez_foundation(session)
+    client = _client(session)
+    monkeypatch.setattr("app.services.fez_locker.get_settings", lambda: _settings(auto_submit=True))
+    calls: list[dict] = []
+
+    def fake_post(url, **kwargs):
+        calls.append({"url": url, **kwargs})
+        if str(url).endswith("/user/authenticate"):
+            return httpx.Response(
+                200,
+                json={"status": "Success", "authDetails": {"authToken": "token"}, "orgDetails": {"secret-key": "secret"}},
+            )
+        assert str(url).endswith("/order")
+        payload = kwargs["json"][0]
+        assert payload["lockerID"] == "2100016566"
+        assert payload["uniqueID"] == "520001"
+        assert payload["recipientName"] == "Woo Completed"
+        assert payload["recipientPhone"] == "08111111111"
+        return httpx.Response(200, json={"status": "Success", "orderNos": {"520001": "FEZ-520001"}})
+
+    monkeypatch.setattr("app.services.fez_locker.httpx.post", fake_post)
+    response = client.post(
+        "/ingest/ymir/orders",
+        json={
+            "channel_code": "ECOM",
+            "external_id": "woo_order:520001",
+            "source_system": "woocommerce",
+            "payload": {
+                "external_order_id": "520001",
+                "source_order_status": "completed",
+                "source_ingest_context": "order_ingest_completed",
+                "total": 15500,
+                "payment_state": "cleared",
+                "is_actionable": True,
+                "store_code": "uby",
+                "route_code": "abuja_fez_locker_pickup",
+                "route_name": "Abuja Fez Locker Pickup",
+                "fulfillment_method_code": "locker_pickup",
+                "fulfillment_mode": "locker_pickup",
+                "service_level_code": "locker",
+                "locker_location_code": "abuja_apo_ap_locker",
+                "locker_location_label": "AP Filling Station, Apo",
+                "customer": {"name": "Woo Completed", "email": "completed@example.com", "phone": "08111111111"},
+                "line_items": [{"id": "1", "sku": "SKU", "name": "Product", "quantity": 1, "unit_price": 15500}],
+            },
+        },
+    )
+
+    assert response.status_code == 202
+    operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "520001").one()
+    assert operation.current_status == "needs_printing"
+    submission = session.query(ProviderOrderSubmission).filter(ProviderOrderSubmission.order_operation_id == operation.id).one()
+    assert submission.submission_status == "succeeded"
+    assert submission.provider_location_id == "2100016566"
+    assert submission.provider_reference == "FEZ-520001"
+    assert submission.submitted_by == "woocommerce_order_completed"
+    assert len(calls) == 2
+    app.dependency_overrides.clear()
+
+
 def test_mark_ready_auto_submits_fez_locker_order_when_enabled(monkeypatch) -> None:
     session = _build_session()
     _seed_auth(session)

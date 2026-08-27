@@ -22,7 +22,7 @@ final class CT_Woo_Order_Ingest
         add_action('woocommerce_checkout_order_processed', [$this, 'ingest_order'], 20, 3);
         add_action('woocommerce_payment_complete', [$this, 'ingest_paid_order'], 20, 1);
         add_action('woocommerce_order_status_processing', [$this, 'ingest_paid_order'], 20, 1);
-        add_action('woocommerce_order_status_completed', [$this, 'ingest_paid_order'], 20, 1);
+        add_action('woocommerce_order_status_completed', [$this, 'ingest_completed_order'], 20, 1);
     }
 
     public function ingest_order(int $order_id, array $posted_data, WC_Order $order): void
@@ -52,10 +52,28 @@ final class CT_Woo_Order_Ingest
         $this->send_order_ingest($wc_order, 'order_ingest_paid');
     }
 
+    public function ingest_completed_order($order): void
+    {
+        if (! $this->settings->is_enabled('enable_post_order_ingest')) {
+            return;
+        }
+
+        $wc_order = $order instanceof WC_Order ? $order : wc_get_order($order);
+        if (! $wc_order instanceof WC_Order) {
+            return;
+        }
+
+        if (! $wc_order->is_paid()) {
+            return;
+        }
+
+        $this->send_order_ingest($wc_order, 'order_ingest_completed');
+    }
+
     private function send_order_ingest(WC_Order $order, string $context): void
     {
         try {
-            $response = $this->client->ingest_order($this->build_ingest_payload($order));
+            $response = $this->client->ingest_order($this->build_ingest_payload($order, $context));
             $this->persist_ingest_response($order, $response);
         } catch (Throwable $exception) {
             if ($this->settings->is_enabled('debug_logging')) {
@@ -83,7 +101,7 @@ final class CT_Woo_Order_Ingest
         }
     }
 
-    private function build_ingest_payload(WC_Order $order): array
+    private function build_ingest_payload(WC_Order $order, string $context = 'order_ingest'): array
     {
         $snapshot_json = (string) $order->get_meta('_ct_quote_snapshot_json', true);
         $snapshot = $snapshot_json ? json_decode($snapshot_json, true) : [];
@@ -101,6 +119,8 @@ final class CT_Woo_Order_Ingest
             'occurred_at' => gmdate('c'),
             'payload' => [
                 'external_order_id' => (string) $order->get_id(),
+                'source_order_status' => method_exists($order, 'get_status') ? $this->normalize_string($order->get_status()) : null,
+                'source_ingest_context' => $context,
                 'currency_code' => $order->get_currency(),
                 'payment_state' => $order->is_paid() ? 'cleared' : 'pending',
                 'is_actionable' => $order->is_paid(),
