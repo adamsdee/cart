@@ -20,6 +20,9 @@ final class CT_Woo_Order_Ingest
     public function register(): void
     {
         add_action('woocommerce_checkout_order_processed', [$this, 'ingest_order'], 20, 3);
+        add_action('woocommerce_payment_complete', [$this, 'ingest_paid_order'], 20, 1);
+        add_action('woocommerce_order_status_processing', [$this, 'ingest_paid_order'], 20, 1);
+        add_action('woocommerce_order_status_completed', [$this, 'ingest_paid_order'], 20, 1);
     }
 
     public function ingest_order(int $order_id, array $posted_data, WC_Order $order): void
@@ -28,11 +31,34 @@ final class CT_Woo_Order_Ingest
             return;
         }
 
+        $this->send_order_ingest($order, 'order_ingest');
+    }
+
+    public function ingest_paid_order($order): void
+    {
+        if (! $this->settings->is_enabled('enable_post_order_ingest')) {
+            return;
+        }
+
+        $wc_order = $order instanceof WC_Order ? $order : wc_get_order($order);
+        if (! $wc_order instanceof WC_Order) {
+            return;
+        }
+
+        if (! $wc_order->is_paid()) {
+            return;
+        }
+
+        $this->send_order_ingest($wc_order, 'order_ingest_paid');
+    }
+
+    private function send_order_ingest(WC_Order $order, string $context): void
+    {
         try {
             $this->client->ingest_order($this->build_ingest_payload($order));
         } catch (Throwable $exception) {
             if ($this->settings->is_enabled('debug_logging')) {
-                wc_get_logger()->error($exception->getMessage(), ['source' => 'cart-titan-woo', 'context' => 'order_ingest']);
+                wc_get_logger()->error($exception->getMessage(), ['source' => 'cart-titan-woo', 'context' => $context]);
             }
         }
     }
@@ -80,6 +106,9 @@ final class CT_Woo_Order_Ingest
                 'state_code' => $state_code,
                 'coverage_code' => $this->normalize_string($order->get_meta('_ct_coverage_code', true)),
                 'provider_hint' => $this->normalize_string($order->get_meta('_ct_provider_hint', true)),
+                'provider_location_id' => $this->normalize_string($order->get_meta('_ct_provider_location_id', true)),
+                'provider_location_label' => $this->normalize_string($order->get_meta('_ct_provider_location_label', true)),
+                'provider_location_address' => $this->normalize_string($order->get_meta('_ct_provider_location_address', true)),
                 'customer' => [
                     'name' => trim($order->get_billing_first_name() . ' ' . $order->get_billing_last_name()),
                     'email' => $order->get_billing_email(),

@@ -23,16 +23,6 @@ function esc_html(string $text): string
     return htmlspecialchars($text, ENT_QUOTES);
 }
 
-function add_filter(string $hook, callable $callback, int $priority = 10): void
-{
-    unset($hook, $callback, $priority);
-}
-
-function add_action(string $hook, callable $callback, int $priority = 10, int $accepted_args = 1): void
-{
-    unset($hook, $callback, $priority, $accepted_args);
-}
-
 final class WC_Order
 {
     private array $meta;
@@ -50,7 +40,7 @@ final class WC_Order
     }
 }
 
-require_once dirname(__DIR__) . '/cart-titan-woo-order-column.php';
+require_once dirname(__DIR__) . '/includes/class-ct-woo-order-admin.php';
 
 function assert_true(bool $condition, string $message): void
 {
@@ -60,7 +50,7 @@ function assert_true(bool $condition, string $message): void
     }
 }
 
-$admin = new CT_Woo_Order_Column();
+$admin = new CT_Woo_Order_Admin();
 
 $columns = $admin->add_order_column([
     'order_number' => 'Order',
@@ -75,10 +65,12 @@ $fez = $admin->build_fulfillment_summary(new WC_Order([
     '_ct_fulfillment_mode' => 'locker_pickup',
     '_ct_locker_location_code' => 'abuja_apo_ap_locker',
     '_ct_provider_hint' => 'fez',
+    '_ct_provider_location_id' => '2100016566',
+    '_ct_provider_location_label' => 'AP Filling Station, Apo',
 ]));
 
 assert_true($fez['primary'] === 'FEZ Locker', 'FEZ locker should be explicit');
-assert_true($fez['secondary'] === 'AP Filling Station, Apo', 'FEZ locker code should show human location');
+assert_true($fez['secondary'] === 'AP Filling Station, Apo / 2100016566', 'FEZ locker ID should be visible');
 assert_true($fez['badge'] === 'FEZ', 'FEZ badge should be explicit');
 
 $delivery = $admin->build_fulfillment_summary(new WC_Order([
@@ -90,4 +82,4 @@ $delivery = $admin->build_fulfillment_summary(new WC_Order([
 assert_true($delivery['primary'] === 'ABC Delivery', 'ABC delivery should be explicit');
 assert_true($delivery['secondary'] === 'FC', 'state should show for delivery rows');
 
-echo "order-column-test: ok\n";
+echo "order-admin-column-test: ok\n";

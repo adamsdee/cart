@@ -10,6 +10,7 @@ final class CT_Woo_Session
     private const SESSION_SELECTED = 'ct_selected_option';
     private const SESSION_INTENT = 'ct_fulfillment_intent';
     private const SESSION_QUOTE_FINGERPRINT = 'ct_quote_request_fingerprint';
+    private const SESSION_DELIVERY_AREA_CODE = 'ct_delivery_area_code';
 
     public function set_quote_response(array $quote_response): void
     {
@@ -93,6 +94,25 @@ final class CT_Woo_Session
         WC()->session->set(self::SESSION_SELECTED, null);
         WC()->session->set(self::SESSION_INTENT, null);
         WC()->session->set(self::SESSION_QUOTE_FINGERPRINT, null);
+        WC()->session->set(self::SESSION_DELIVERY_AREA_CODE, null);
+    }
+
+    public function set_delivery_area_code(?string $delivery_area_code): void
+    {
+        if (WC()->session) {
+            WC()->session->set(self::SESSION_DELIVERY_AREA_CODE, $delivery_area_code ?: null);
+        }
+    }
+
+    public function get_delivery_area_code(): ?string
+    {
+        if (! WC()->session) {
+            return null;
+        }
+
+        $value = WC()->session->get(self::SESSION_DELIVERY_AREA_CODE);
+
+        return is_string($value) && $value !== '' ? $value : null;
     }
 
     private function default_fulfillment_intent(): array
