@@ -32,9 +32,12 @@ const fullAccessUser: AuthUser = {
     "handover.record",
     "proof.capture",
     "delivery_cost.record",
+    "pickup.notification.send",
+    "pickup.collection.record",
     "payment_verification.review",
     "refund.initiate",
     "refund.approve",
+    "order.reconciliation.retry",
     "admin.settings",
     "view_cart_titan_diagnostics",
     "productivity.read",
@@ -51,9 +54,13 @@ const queueItem = {
   channel_code: "woo",
   route_code: "lagos",
   fulfillment_method_code: "delivery",
+  service_level_code: "same_day",
+  coverage_code: "lagos_mainland",
+  delivery_area_code: "ikeja",
+  state_code: "LA",
   fulfillment_label: "Delivery",
   current_status: "needs_printing",
-  payment_state: "paid",
+  payment_state: "cleared",
   verification_status: "verified",
   item_count: 1,
   order_total_amount: "12000",
@@ -70,6 +77,7 @@ const emptyQueue: QueueResponse = {
   buckets: [{ key: "needs_printing", label: "Needs printing", count: 0, is_visible: true }],
   active_bucket: "needs_printing",
   fulfillment_filters: [],
+  service_level_filters: [],
   items: [],
   total: 0,
   limit: 25,
@@ -79,6 +87,8 @@ const emptyQueue: QueueResponse = {
 const queueWithItem: QueueResponse = {
   ...emptyQueue,
   buckets: [{ key: "needs_printing", label: "Needs printing", count: 1, is_visible: true }],
+  fulfillment_filters: [{ key: "delivery", label: "Delivery", count: 1 }],
+  service_level_filters: [{ key: "same_day", label: "Same day", count: 1 }],
   items: [queueItem],
   total: 1,
 };
@@ -102,25 +112,58 @@ const orderDetail = {
   print_batch_ids: [],
 };
 
+const assignmentOptions = {
+  required_fulfillment_method_code: "provider_delivery",
+  required_service_code: "same_day",
+  required_coverage_code: "lagos_mainland",
+  items: [
+    {
+      provider_code: "abc",
+      provider_name: "ABC",
+      provider_mode: "sheet_update",
+      service_codes: ["same_day"],
+      coverage_codes: ["lagos_mainland"],
+      supports_api: false,
+      requires_manual_update: true,
+      integration_enabled: true,
+    },
+    {
+      provider_code: "fez",
+      provider_name: "FEZ",
+      provider_mode: "provider_form",
+      service_codes: ["same_day"],
+      coverage_codes: ["lagos_mainland"],
+      supports_api: false,
+      requires_manual_update: false,
+      integration_enabled: true,
+    },
+  ],
+};
+
 const response = (payload: unknown, status = 200) =>
   new Response(JSON.stringify(payload), {
     status,
     headers: { "Content-Type": "application/json" },
   });
 
-const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueResponse = emptyQueue) => {
+const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueResponse = emptyQueue, detail: typeof orderDetail = orderDetail) => {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), "http://127.0.0.1:8000");
       if (url.pathname === "/auth/me") return user ? response(user) : response({ detail: "unauthorized" }, 401);
       if (url.pathname === "/overview") return response({ ready_to_pack: 0, picked: 0, ready: 0, in_progress: 0, needs_attention: 0, overdue_summary: { total: 0, items: [] } });
       if (url.pathname === "/orders" || url.pathname === "/deliveries") return response(queue);
-      if (url.pathname === `/orders/${orderId}`) return response(orderDetail);
+      if (url.pathname === `/orders/${orderId}`) return response(detail);
       if (url.pathname === `/orders/${orderId}/timeline`) return response([]);
       if (url.pathname === `/orders/${orderId}/customer-comms`) return response({ status: "ok", summary: { total_notifications: 0, sent: 0, pending: 0, processing: 0, failed: 0, suppressed: 0, retryable: 0 }, items: [] });
-      if (url.pathname === "/orders/print-batches" && input && typeof input !== "string") return response({ status: "print_batch:test", order_operation_id: orderId });
+      if (url.pathname === `/deliveries/${orderId}/assignment-options`) return response(assignmentOptions);
+      if (url.pathname === `/orders/${orderId}/delivery-mapping-options`) return response({ items: [{ delivery_area_code: "ikeja", delivery_area_label: "Ikeja", coverage_code: "lagos_mainland", coverage_label: "Lagos Mainland", state_code: "LA" }] });
+      if (url.pathname === "/orders/packing-slips/pdf" && (init?.method === "POST" || (input && typeof input !== "string"))) return new Response("pdf", { status: 200, headers: { "Content-Type": "application/pdf" } });
       if (url.pathname.endsWith("/mark-ready") || url.pathname.endsWith("/handover") || url.pathname.endsWith("/mark-picked")) return response({ status: "ok", order_operation_id: orderId });
+      if (url.pathname.endsWith("/assign-provider") || url.pathname.endsWith("/status-updates") || url.pathname.endsWith("/pickup-notification") || url.pathname.endsWith("/pickup-complete")) return response({ status: "ok", order_operation_id: orderId });
+      if (url.pathname.endsWith("/customer-comms/replay")) return response({ status: "replay_requested" });
+      if (url.pathname.endsWith("/feedback-requests")) return response({ public_url: "https://feedback.example/orders/BB-100" });
       if (url.pathname === "/exports/manifest") return response({ workspace: "exports", access_rule: "queue.read", items: [], message: "No exports yet." });
       if (url.pathname === "/productivity/kpis") return response({ metrics: [], kpis: [] });
       if (url.pathname === "/productivity/summary") return response({ start_date: "2026-08-26", end_date: "2026-08-26", day_count: 1, teams: [] });
@@ -171,6 +214,9 @@ const renderRoute = (path: string) => {
 describe("route-owned Cart Titan frontend", () => {
   beforeEach(() => {
     installFetchMock();
+    vi.stubGlobal("open", vi.fn());
+    URL.createObjectURL = vi.fn(() => "blob:cart-titan-slip");
+    URL.revokeObjectURL = vi.fn();
   });
 
   afterEach(() => {
@@ -219,13 +265,58 @@ describe("route-owned Cart Titan frontend", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Print slip" }));
     fireEvent.click(screen.getByRole("button", { name: "QC passed" }));
-    fireEvent.click(screen.getByRole("button", { name: "Handover" }));
+    fireEvent.click(screen.getByRole("button", { name: "Record handover" }));
 
     await waitFor(() => {
       const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
-      expect(calls.some((url) => url.endsWith("/orders/print-batches"))).toBe(true);
+      expect(calls.some((url) => url.endsWith("/orders/packing-slips/pdf"))).toBe(true);
       expect(calls.some((url) => url.endsWith(`/orders/${orderId}/mark-ready`))).toBe(true);
       expect(calls.some((url) => url.endsWith(`/deliveries/${orderId}/handover`))).toBe(true);
+    });
+  });
+
+  it("uses backend provider election instead of hardcoded FEZ assignment", async () => {
+    const unassignedDetail = { ...orderDetail, current_status: "ready", assignments: [] };
+    installFetchMock(fullAccessUser, queueWithItem, unassignedDetail);
+    renderRoute(`/orders/${orderId}`);
+
+    expect(await screen.findByRole("heading", { name: "Ada Buyer" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Assign FEZ" })).not.toBeInTheDocument();
+    expect(await screen.findByText(/ABC · Sheet-assisted/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getAllByLabelText("Provider")[0], { target: { value: "abc" } });
+    fireEvent.change(screen.getByLabelText("Estimated cost"), { target: { value: "3400" } });
+    fireEvent.click(screen.getByRole("button", { name: "Assign provider" }));
+
+    await waitFor(() => {
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
+      const assignCall = calls.find(([input]) => String(input).endsWith(`/deliveries/${orderId}/assign-provider`));
+      expect(assignCall).toBeTruthy();
+      expect(JSON.parse(String(assignCall?.[1]?.body))).toMatchObject({
+        provider_code: "abc",
+        provider_mode: "sheet_update",
+        estimated_delivery_cost_amount: "3400",
+      });
+    });
+  });
+
+  it("keeps queue date, service-level, order export, and quick-pick controls available", async () => {
+    installFetchMock(fullAccessUser, queueWithItem);
+    renderRoute("/orders");
+
+    expect(await screen.findByRole("button", { name: /Quick pick scan/i })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Same day/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Export selected/i })).toBeDisabled();
+    expect(screen.getByLabelText("From")).toBeInTheDocument();
+    expect(screen.getByLabelText("To")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Quick pick scan/i }));
+    fireEvent.change(screen.getByPlaceholderText("Paste or scan Cart Titan order UUID"), { target: { value: orderId } });
+    fireEvent.click(screen.getByRole("button", { name: "Mark picked" }));
+
+    await waitFor(() => {
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
+      expect(calls.some((url) => url.endsWith(`/orders/${orderId}/mark-picked`))).toBe(true);
     });
   });
 

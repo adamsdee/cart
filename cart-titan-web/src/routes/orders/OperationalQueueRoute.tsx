@@ -10,6 +10,7 @@ import { DataTable } from "../../shared/ui/DataTable";
 import { ErrorState, LoadingState } from "../../shared/ui/StateViews";
 import { hasPermission } from "../../app/access";
 import { useAuth } from "../../shared/auth/AuthContext";
+import { getPrintBlockReason, openPackingSlipPdf } from "../../shared/orders/packingSlips";
 
 type QueueKind = "orders" | "logistics" | "finance";
 
@@ -41,7 +42,7 @@ const routeConfig = {
 } satisfies Record<QueueKind, Record<string, string>>;
 
 const csv = (rows: OrderQueueItem[]) => {
-  const header = ["Order", "Customer", "Status", "Payment", "Total", "Delivery", "Provider", "Latest event"];
+  const header = ["Order", "Customer", "Status", "Payment", "Total", "Delivery", "Provider", "Fulfillment", "Service level", "Latest event"];
   const body = rows.map((row) => [
     row.external_order_ref,
     row.customer_name,
@@ -50,9 +51,21 @@ const csv = (rows: OrderQueueItem[]) => {
     String(row.order_total_amount),
     String(row.checkout_delivery_charge_amount || ""),
     row.latest_provider_code || "",
+    row.fulfillment_option_label || row.fulfillment_label || row.fulfillment_method_code || "",
+    row.service_level_code || "",
     row.latest_operational_event_at,
   ]);
   return [header, ...body].map((line) => line.map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(",")).join("\n");
+};
+
+const downloadCsv = (rows: OrderQueueItem[], filename: string) => {
+  const blob = new Blob([csv(rows)], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
 };
 
 export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
@@ -65,8 +78,14 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const bucket = params.get("bucket") || config.defaultBucket;
   const search = params.get("search") || "";
   const fulfillment = params.get("fulfillment") || "";
+  const serviceLevel = params.get("service_level") || "";
+  const dateFrom = params.get("date_from") || "";
+  const dateTo = params.get("date_to") || "";
   const limit = Number(params.get("limit") || 25);
   const offset = Number(params.get("offset") || 0);
+  const [quickPickOpen, setQuickPickOpen] = useState(false);
+  const [quickPickFeedback, setQuickPickFeedback] = useState("");
+  const [queueError, setQueueError] = useState("");
 
   const setRouteState = (next: Record<string, string | number | null>) => {
     const updated = new URLSearchParams(params);
@@ -78,21 +97,43 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   };
 
   const query = useQuery({
-    queryKey: [config.queryKey, bucket, search, fulfillment, limit, offset],
+    queryKey: [config.queryKey, bucket, search, fulfillment, serviceLevel, dateFrom, dateTo, limit, offset],
     queryFn: () => {
       const requestParams = new URLSearchParams({ bucket, limit: String(limit), offset: String(offset) });
       if (search) requestParams.set("search", search);
       if (fulfillment) requestParams.set("fulfillment", fulfillment);
+      if (serviceLevel) requestParams.set("service_level", serviceLevel);
+      if (dateFrom) requestParams.set("date_from", dateFrom);
+      if (dateTo) requestParams.set("date_to", dateTo);
       return api<QueueResponse>(`${config.endpoint}?${requestParams.toString()}`);
     },
   });
 
   const printMutation = useMutation({
-    mutationFn: (ids: string[]) => postJson("/orders/print-batches", { order_operation_ids: ids, note: "Batch printed from Cart Titan" }),
+    mutationFn: async (ids: string[]) => {
+      const blocked = ids
+        .map((id) => visibleRows.find((row) => row.id === id))
+        .map((order) => ({ order, reason: getPrintBlockReason(order) }))
+        .find((item) => item.reason);
+      if (blocked) {
+        throw new Error(`${blocked.order?.external_order_ref || "Order"} cannot be printed: ${blocked.reason}`);
+      }
+      await openPackingSlipPdf(ids, ids.length === 1 ? "Single slip printed" : "Batch printed from Cart Titan");
+    },
     onSuccess: async () => {
       setSelected(new Set());
       await queryClient.invalidateQueries({ queryKey: [config.queryKey] });
     },
+    onError: (error) => setQueueError(error.message),
+  });
+
+  const quickPickMutation = useMutation({
+    mutationFn: (orderOperationId: string) => postJson(`/orders/${orderOperationId}/mark-picked`, { note: "Marked picked from quick scan lane" }),
+    onSuccess: async (_data, orderOperationId) => {
+      setQuickPickFeedback(`Marked ${orderOperationId.slice(0, 8)} as picked.`);
+      await queryClient.invalidateQueries({ queryKey: [config.queryKey] });
+    },
+    onError: (error) => setQueueError(error.message),
   });
 
   const visibleRows = query.data?.items || [];
@@ -103,8 +144,8 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     ...(kind === "orders" || kind === "finance"
       ? [{
           key: "select",
-          header: <input type="checkbox" aria-label="Select all visible rows" checked={allSelected} onChange={(event) => setSelected(event.target.checked ? new Set(visibleRows.map((row) => row.id)) : new Set())} />,
-          render: (row: OrderQueueItem) => <input type="checkbox" aria-label={`Select ${row.external_order_ref}`} checked={selected.has(row.id)} onChange={(event) => {
+          header: <input type="checkbox" aria-label="Select all visible rows" checked={allSelected} onClick={(event) => event.stopPropagation()} onChange={(event) => setSelected(event.target.checked ? new Set(visibleRows.map((row) => row.id)) : new Set())} />,
+          render: (row: OrderQueueItem) => <input type="checkbox" aria-label={`Select ${row.external_order_ref}`} checked={selected.has(row.id)} onClick={(event) => event.stopPropagation()} onChange={(event) => {
             event.stopPropagation();
             const next = new Set(selected);
             if (event.target.checked) next.add(row.id);
@@ -138,21 +179,18 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
         copy={config.copy}
         actions={
           <div className="hero-actions">
+            {kind === "orders" && hasPermission(user, "order.pack.mark") ? (
+              <button className="dub-button secondary" type="button" onClick={() => setQuickPickOpen((open) => !open)}>
+                Quick pick scan
+              </button>
+            ) : null}
             {kind === "orders" && hasPermission(user, "print_batch.create") ? (
               <button className="dub-button primary" type="button" disabled={!selected.size || printMutation.isPending} onClick={() => printMutation.mutate([...selected])}>
                 Print selected
               </button>
             ) : null}
-            {kind === "finance" ? (
-              <button className="dub-button secondary" type="button" disabled={!selectedRows.length} onClick={() => {
-                const blob = new Blob([csv(selectedRows)], { type: "text/csv" });
-                const url = URL.createObjectURL(blob);
-                const link = document.createElement("a");
-                link.href = url;
-                link.download = "cart-titan-finance-review.csv";
-                link.click();
-                URL.revokeObjectURL(url);
-              }}>
+            {kind === "orders" || kind === "finance" ? (
+              <button className="dub-button secondary" type="button" disabled={!selectedRows.length} onClick={() => downloadCsv(selectedRows, kind === "finance" ? "cart-titan-finance-review.csv" : "cart-titan-orders.csv")}>
                 Export selected
               </button>
             ) : null}
@@ -171,9 +209,40 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
             fulfillmentFilters={query.data.fulfillment_filters}
             activeFulfillment={fulfillment}
             onFulfillmentChange={(nextFulfillment) => setRouteState({ fulfillment: nextFulfillment, offset: 0 })}
+            serviceLevelFilters={kind === "finance" ? [] : query.data.service_level_filters || []}
+            activeServiceLevel={serviceLevel}
+            onServiceLevelChange={kind === "finance" ? undefined : (nextServiceLevel) => setRouteState({ service_level: nextServiceLevel, offset: 0 })}
           />
         ) : null}
         <div className="queue-main">
+          {queueError ? <p className="form-error">{queueError}</p> : null}
+          {quickPickOpen ? (
+            <section className="dub-card quick-pick-panel">
+              <div className="dub-card-head">
+                <div>
+                  <p className="dub-card-label">Orders</p>
+                  <h2 className="dub-heading-sm">Quick pick scan</h2>
+                </div>
+                <button className="icon-btn" type="button" onClick={() => setQuickPickOpen(false)} aria-label="Close quick pick">x</button>
+              </div>
+              <form className="settings-search" onSubmit={(event) => {
+                event.preventDefault();
+                setQueueError("");
+                const form = new FormData(event.currentTarget);
+                const orderOperationId = String(form.get("order_operation_id") || "").trim();
+                if (!orderOperationId) {
+                  setQueueError("Scan or enter a Cart Titan order operation ID first.");
+                  return;
+                }
+                quickPickMutation.mutate(orderOperationId);
+                event.currentTarget.reset();
+              }}>
+                <input name="order_operation_id" placeholder="Paste or scan Cart Titan order UUID" autoComplete="off" autoFocus />
+                <button className="dub-button primary" type="submit" disabled={quickPickMutation.isPending}>Mark picked</button>
+              </form>
+              {quickPickFeedback ? <p className="muted">{quickPickFeedback}</p> : null}
+            </section>
+          ) : null}
           <form className="settings-search" onSubmit={(event) => {
             event.preventDefault();
             const form = new FormData(event.currentTarget);
@@ -181,6 +250,23 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
           }}>
             <input name="search" defaultValue={search} placeholder="Search order, customer, channel, or provider" />
             <button className="dub-button secondary" type="submit">Search</button>
+          </form>
+          <form className="queue-toolbar" onSubmit={(event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            setRouteState({
+              date_from: String(form.get("date_from") || ""),
+              date_to: String(form.get("date_to") || ""),
+              offset: 0,
+            });
+          }}>
+            <div className="queue-date-range">
+              <label><span>From</span><input name="date_from" type="date" defaultValue={dateFrom} /></label>
+              <span className="queue-date-arrow">to</span>
+              <label><span>To</span><input name="date_to" type="date" defaultValue={dateTo} /></label>
+              <button className="dub-button secondary" type="submit">Apply</button>
+              {dateFrom || dateTo ? <button className="dub-button secondary" type="button" onClick={() => setRouteState({ date_from: null, date_to: null, offset: 0 })}>Clear</button> : null}
+            </div>
           </form>
           {query.isLoading ? <LoadingState label={`Loading ${config.title.toLowerCase()}`} /> : null}
           {query.isError ? <ErrorState message={query.error.message} onRetry={() => void query.refetch()} /> : null}

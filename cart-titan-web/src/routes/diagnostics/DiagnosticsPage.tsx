@@ -18,6 +18,7 @@ type QuoteAudit = {
   requested_at?: string;
   normalized?: { status?: string; customer_charge_amount?: string | number | null; matched_source?: string | null; reason_code?: string | null };
   legacy_shadow?: { status?: string; customer_charge_amount?: string | number | null; matched_source?: string | null; reason_code?: string | null };
+  [key: string]: unknown;
 };
 
 export const DiagnosticsPage = () => {
@@ -79,12 +80,22 @@ export const DiagnosticsPage = () => {
           {detailQuery.isLoading ? <LoadingState label="Loading audit detail" /> : null}
           {detailQuery.isError ? <p className="form-error">{detailQuery.error.message}</p> : null}
           {detailQuery.data ? (
-            <div className="detail-grid">
-              <div><dt>Normalized</dt><dd>{titleCase(detailQuery.data.normalized?.status)} · {money(detailQuery.data.normalized?.customer_charge_amount)}</dd></div>
-              <div><dt>Legacy shadow</dt><dd>{titleCase(detailQuery.data.legacy_shadow?.status)} · {money(detailQuery.data.legacy_shadow?.customer_charge_amount)}</dd></div>
-              <div><dt>Mismatch fields</dt><dd>{detailQuery.data.mismatch_fields?.join(" · ") || "None"}</dd></div>
-              <div><dt>Requested</dt><dd>{dateTime(detailQuery.data.requested_at)}</dd></div>
-            </div>
+            <>
+              <div className="detail-grid">
+                <div><dt>Normalized</dt><dd>{titleCase(detailQuery.data.normalized?.status)} · {money(detailQuery.data.normalized?.customer_charge_amount)}</dd></div>
+                <div><dt>Normalized source</dt><dd>{detailQuery.data.normalized?.matched_source || "-"}</dd></div>
+                <div><dt>Normalized reason</dt><dd>{titleCase(detailQuery.data.normalized?.reason_code)}</dd></div>
+                <div><dt>Legacy shadow</dt><dd>{titleCase(detailQuery.data.legacy_shadow?.status)} · {money(detailQuery.data.legacy_shadow?.customer_charge_amount)}</dd></div>
+                <div><dt>Legacy source</dt><dd>{detailQuery.data.legacy_shadow?.matched_source || "-"}</dd></div>
+                <div><dt>Legacy reason</dt><dd>{titleCase(detailQuery.data.legacy_shadow?.reason_code)}</dd></div>
+                <div><dt>Mismatch fields</dt><dd>{detailQuery.data.mismatch_fields?.join(" · ") || "None"}</dd></div>
+                <div><dt>Requested</dt><dd>{dateTime(detailQuery.data.requested_at)}</dd></div>
+              </div>
+              <section className="settings-provider-summary">
+                <h3>Full audit payload</h3>
+                <pre className="diagnostics-json">{JSON.stringify(detailQuery.data, null, 2)}</pre>
+              </section>
+            </>
           ) : null}
         </aside>
       ) : null}

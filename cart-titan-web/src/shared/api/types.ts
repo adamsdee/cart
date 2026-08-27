@@ -20,6 +20,12 @@ export type FulfillmentFilter = {
   count: number;
 };
 
+export type ServiceLevelFilter = {
+  key: string;
+  label: string;
+  count?: number;
+};
+
 export type OrderQueueItem = {
   id: string;
   external_order_ref: string;
@@ -58,6 +64,7 @@ export type QueueResponse = {
   buckets: BucketSummary[];
   active_bucket: string;
   fulfillment_filters: FulfillmentFilter[];
+  service_level_filters?: ServiceLevelFilter[];
   items: OrderQueueItem[];
   total: number;
   limit: number;
@@ -135,15 +142,23 @@ export type OrderDetail = {
   delivery_area_label?: string | null;
   state_code?: string | null;
   pickup_location_label?: string | null;
+  pickup_readiness_policy?: string | null;
   pickup_availability_state?: string | null;
   pickup_available?: boolean;
   fulfillment_label?: string | null;
   fulfillment_option_label?: string | null;
   destination_label?: string | null;
   delivery_address_label?: string | null;
+  delivery_address_line_1?: string | null;
+  delivery_address_line_2?: string | null;
+  delivery_city?: string | null;
+  delivery_state?: string | null;
+  delivery_postcode?: string | null;
+  delivery_country?: string | null;
   current_status: string;
   payment_state: string;
   customer_name_snapshot: string;
+  customer_ref?: string | null;
   currency_code: string;
   order_total_amount: string | number;
   checkout_delivery_charge_amount?: string | number | null;
@@ -159,6 +174,11 @@ export type OrderDetail = {
   resolutions: ResolutionCase[];
   payment_snapshots: PaymentSnapshot[];
   print_batch_ids: string[];
+  feedback?: {
+    request?: { status?: string; public_url?: string | null; created_at?: string | null } | null;
+    response?: { rating?: number | null; comments?: string | null; submitted_at?: string | null } | null;
+    media?: Array<{ id?: string; url?: string; label?: string; file_name?: string }>;
+  };
 };
 
 export type CustomerComms = {

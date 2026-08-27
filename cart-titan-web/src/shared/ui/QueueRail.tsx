@@ -1,4 +1,4 @@
-import type { BucketSummary, FulfillmentFilter } from "../api/types";
+import type { BucketSummary, FulfillmentFilter, ServiceLevelFilter } from "../api/types";
 import { titleCase } from "../formatting/format";
 
 export const QueueRail = ({
@@ -8,6 +8,9 @@ export const QueueRail = ({
   fulfillmentFilters = [],
   activeFulfillment,
   onFulfillmentChange,
+  serviceLevelFilters = [],
+  activeServiceLevel,
+  onServiceLevelChange,
 }: {
   buckets: BucketSummary[];
   activeBucket: string;
@@ -15,6 +18,9 @@ export const QueueRail = ({
   fulfillmentFilters?: FulfillmentFilter[];
   activeFulfillment?: string;
   onFulfillmentChange?: (fulfillment: string) => void;
+  serviceLevelFilters?: ServiceLevelFilter[];
+  activeServiceLevel?: string;
+  onServiceLevelChange?: (serviceLevel: string) => void;
 }) => (
   <aside className="queue-rail">
     <div className="queue-rail-section">
@@ -43,6 +49,25 @@ export const QueueRail = ({
           >
             <span>{filter.label || titleCase(filter.key)}</span>
             <strong>{filter.count}</strong>
+          </button>
+        ))}
+      </div>
+    ) : null}
+    {onServiceLevelChange && serviceLevelFilters.length ? (
+      <div className="queue-rail-section">
+        <p className="dub-card-label">Service level</p>
+        <button className={`queue-pill ${!activeServiceLevel ? "active" : ""}`} type="button" onClick={() => onServiceLevelChange("")}>
+          <span>All</span>
+        </button>
+        {serviceLevelFilters.map((filter) => (
+          <button
+            key={filter.key}
+            className={`queue-pill ${filter.key === activeServiceLevel ? "active" : ""}`}
+            type="button"
+            onClick={() => onServiceLevelChange(filter.key)}
+          >
+            <span>{filter.label || titleCase(filter.key)}</span>
+            {typeof filter.count === "number" ? <strong>{filter.count}</strong> : null}
           </button>
         ))}
       </div>
