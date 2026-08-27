@@ -9,7 +9,7 @@ from uuid import uuid4
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.models.operations import DeliveryArea, DeliveryAreaAlias
+from app.models.operations import DeliveryArea, DeliveryAreaAlias, FreeDeliveryPolicy
 from app.config import get_settings
 from app.schemas.storefront import WooQuoteRequest
 from app.services.delivery_quote_parity import QuoteRequest, resolve_normalized_delivery_quote
@@ -20,7 +20,7 @@ from app.services.settings_workspace import ensure_seeded_settings_workspace
 from app.services.storefront_config_cache import get_storefront_config_snapshot
 
 
-FREE_DELIVERY_THRESHOLD_AMOUNT = Decimal("200000.00")
+DEFAULT_FREE_DELIVERY_THRESHOLD_AMOUNT = Decimal("120000.00")
 INTERSTATE_ABC_PREFERRED_STATES = frozenset({"KW", "OG", "ON"})
 INTERSTATE_ABC_STANDARD_CHARGE_AMOUNT = Decimal("6500.00")
 INTERSTATE_ABC_PREFERRED_CHARGE_AMOUNT = Decimal("5500.00")
@@ -82,6 +82,16 @@ class ResolvedArea:
     resolution_source: str
 
 
+@dataclass(frozen=True)
+class FreeDeliveryDecision:
+    is_enabled: bool
+    threshold_amount: Decimal
+    currency_code: str
+    source: str
+    policy_id: str | None
+    inactive_reason: str | None
+
+
 def build_woo_quote(db: Session, payload: WooQuoteRequest) -> dict:
     if payload.channel not in {"woocommerce", "shopify"}:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="channel must be one of: woocommerce, shopify")
@@ -96,8 +106,8 @@ def build_woo_quote(db: Session, payload: WooQuoteRequest) -> dict:
     requested_at = _requested_at(payload.requested_at)
     all_options = []
     all_options.extend(_build_delivery_options(db, snapshot, payload, area, requested_at))
-    all_options.extend(_build_pickup_options(snapshot, "store_pickup"))
-    all_options.extend(_build_pickup_options(snapshot, "locker_pickup"))
+    all_options.extend(_build_pickup_options(snapshot, "store_pickup", payload=payload, area=area))
+    all_options.extend(_build_pickup_options(snapshot, "locker_pickup", payload=payload, area=area))
     options = _apply_fulfillment_intent_filter(
         all_options, payload.fulfillment_intent.mode, payload.fulfillment_intent.pickup_location_code, payload.fulfillment_intent.locker_location_code
     )
@@ -131,8 +141,8 @@ def _build_delivery_options(
     is_interstate = _is_interstate_state(payload.customer_context.state_code or area.state_code)
     if is_interstate:
         if get_settings().interstate_provider_rate_card_enabled:
-            return _build_interstate_delivery_options(snapshot, payload, area)
-        return [_build_generic_interstate_delivery_option(snapshot, payload, area)]
+            return _build_interstate_delivery_options(snapshot, payload, area, requested_at)
+        return [_build_generic_interstate_delivery_option(snapshot, payload, area, requested_at)]
 
     delivery_options: list[dict] = []
     price_rules = snapshot.delivery_price_rules
@@ -170,6 +180,8 @@ def _build_delivery_options(
         charge_amount, free_delivery_metadata = _apply_free_delivery_threshold(
             payload=payload,
             customer_charge_amount=outcome.customer_charge_amount,
+            snapshot=snapshot,
+            requested_at=requested_at,
         )
         delivery_options.append(
             {
@@ -204,7 +216,7 @@ def _build_delivery_options(
     return delivery_options
 
 
-def _build_interstate_delivery_options(snapshot, payload: WooQuoteRequest, area: ResolvedArea) -> list[dict]:
+def _build_interstate_delivery_options(snapshot, payload: WooQuoteRequest, area: ResolvedArea, requested_at: datetime) -> list[dict]:
     state_code = _normalized_state_code(payload.customer_context.state_code or area.state_code)
     if state_code is None:
         return []
@@ -221,6 +233,8 @@ def _build_interstate_delivery_options(snapshot, payload: WooQuoteRequest, area:
         charge_amount, free_delivery_metadata = _apply_free_delivery_threshold(
             payload=payload,
             customer_charge_amount=customer_charge_amount,
+            snapshot=snapshot,
+            requested_at=requested_at,
         )
         options.append(
             {
@@ -257,7 +271,7 @@ def _build_interstate_delivery_options(snapshot, payload: WooQuoteRequest, area:
     return options
 
 
-def _build_generic_interstate_delivery_option(snapshot, payload: WooQuoteRequest, area: ResolvedArea) -> dict:
+def _build_generic_interstate_delivery_option(snapshot, payload: WooQuoteRequest, area: ResolvedArea, requested_at: datetime) -> dict:
     state_code = _normalized_state_code(payload.customer_context.state_code or area.state_code)
     if state_code is None:
         raise HTTPException(
@@ -272,6 +286,8 @@ def _build_generic_interstate_delivery_option(snapshot, payload: WooQuoteRequest
     charge_amount, free_delivery_metadata = _apply_free_delivery_threshold(
         payload=payload,
         customer_charge_amount=customer_charge_amount,
+        snapshot=snapshot,
+        requested_at=requested_at,
     )
     return {
         "option_code": f"delivery.extended.{area_code}",
@@ -305,11 +321,13 @@ def _build_generic_interstate_delivery_option(snapshot, payload: WooQuoteRequest
     }
 
 
-def _apply_free_delivery_threshold(*, payload: WooQuoteRequest, customer_charge_amount: Decimal) -> tuple[Decimal, dict]:
+def _apply_free_delivery_threshold(*, payload: WooQuoteRequest, customer_charge_amount: Decimal, snapshot, requested_at: datetime) -> tuple[Decimal, dict]:
     subtotal_basis = _cart_free_delivery_basis_amount(payload)
-    threshold = FREE_DELIVERY_THRESHOLD_AMOUNT
+    decision = _resolve_free_delivery_decision(snapshot, requested_at=requested_at)
+    threshold = decision.threshold_amount
     free_delivery_applied = (
-        payload.currency.upper() == "NGN"
+        decision.is_enabled
+        and payload.currency.upper() == decision.currency_code
         and subtotal_basis >= threshold
         and customer_charge_amount > Decimal("0")
     )
@@ -323,10 +341,74 @@ def _apply_free_delivery_threshold(*, payload: WooQuoteRequest, customer_charge_
         else None,
         "original_customer_charge_amount": f"{customer_charge_amount:.2f}",
         "delivery_discount_reason": "order_subtotal_threshold" if free_delivery_applied else None,
+        "free_delivery_policy_source": decision.source,
+        "free_delivery_policy_id": decision.policy_id,
+        "free_delivery_policy_enabled": decision.is_enabled,
+        "free_delivery_inactive_reason": decision.inactive_reason,
     }
     if free_delivery_applied:
         return Decimal("0.00"), metadata
     return customer_charge_amount, metadata
+
+
+def _resolve_free_delivery_decision(snapshot, *, requested_at: datetime) -> FreeDeliveryDecision:
+    policy = _preferred_free_delivery_policy(snapshot.free_delivery_policies, channel_code=snapshot.channel_code)
+    if policy is not None:
+        inactive_reason = _free_delivery_policy_inactive_reason(policy, requested_at)
+        return FreeDeliveryDecision(
+            is_enabled=policy.is_enabled and inactive_reason is None,
+            threshold_amount=Decimal(policy.threshold_amount),
+            currency_code=policy.currency_code.upper(),
+            source="settings",
+            policy_id=str(policy.id),
+            inactive_reason=inactive_reason,
+        )
+
+    return FreeDeliveryDecision(
+        is_enabled=False,
+        threshold_amount=DEFAULT_FREE_DELIVERY_THRESHOLD_AMOUNT,
+        currency_code="NGN",
+        source="settings",
+        policy_id=None,
+        inactive_reason="settings_policy_missing",
+    )
+
+
+def _preferred_free_delivery_policy(policies: tuple[FreeDeliveryPolicy, ...], *, channel_code: str | None) -> FreeDeliveryPolicy | None:
+    if not policies:
+        return None
+    normalized_channel = str(channel_code or "").strip().lower() or None
+    sorted_policies = sorted(
+        policies,
+        key=lambda policy: (
+            0 if normalized_channel and policy.channel_code == normalized_channel else 1,
+            -_datetime_timestamp(policy.updated_at),
+            -_datetime_timestamp(policy.created_at),
+        ),
+    )
+    return sorted_policies[0]
+
+
+def _datetime_timestamp(value: datetime | None) -> float:
+    if value is None:
+        return 0
+    return _aware_datetime(value).timestamp()
+
+
+def _free_delivery_policy_inactive_reason(policy: FreeDeliveryPolicy, requested_at: datetime) -> str | None:
+    if not policy.is_enabled:
+        return "settings_disabled"
+    if policy.effective_from and requested_at < _aware_datetime(policy.effective_from):
+        return "before_effective_from"
+    if policy.effective_to and requested_at > _aware_datetime(policy.effective_to):
+        return "after_effective_to"
+    return None
+
+
+def _aware_datetime(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value
 
 
 def _cart_free_delivery_basis_amount(payload: WooQuoteRequest) -> Decimal:
@@ -380,12 +462,12 @@ def _delivery_option_label(service_level_code: str, *, is_interstate: bool = Fal
     return labels.get(service_level_code, f"{service_level_code.replace('_', ' ').title()} Delivery")
 
 
-def _build_pickup_options(snapshot, mode: str) -> list[dict]:
+def _build_pickup_options(snapshot, mode: str, *, payload: WooQuoteRequest, area: ResolvedArea) -> list[dict]:
     rules = _select_preferred_rules(
         (
             rule
             for rule in snapshot.fulfillment_rules
-            if rule.fulfillment_method_code == mode
+            if rule.fulfillment_method_code == mode and _pickup_rule_matches_customer_context(rule, mode=mode, payload=payload, area=area)
         ),
         key_builder=lambda rule: (rule.fulfillment_method_code, rule.pickup_location_code or rule.area_code or rule.rule_name),
     )
@@ -423,6 +505,9 @@ def _build_pickup_options(snapshot, mode: str) -> list[dict]:
                     "decision_status": "priced",
                     "reason_code": None,
                     "resolution_source": "pickup_point",
+                    "provider_location_id": rule.provider_location_id,
+                    "provider_location_label": rule.provider_location_label,
+                    "provider_location_address": rule.provider_location_address,
                     "rule_refs": {
                         "fulfillment_rule_id": str(rule.id),
                         "pricing_rule_id": str(price.id) if price else None,
@@ -431,6 +516,27 @@ def _build_pickup_options(snapshot, mode: str) -> list[dict]:
             }
         )
     return options
+
+
+def _pickup_rule_matches_customer_context(rule, *, mode: str, payload: WooQuoteRequest, area: ResolvedArea) -> bool:
+    if mode != "locker_pickup":
+        return True
+
+    location_code = str(rule.pickup_location_code or rule.area_code or "").strip().lower()
+    is_abuja_locker = location_code.startswith("abuja_")
+    wants_abuja_locker = _customer_context_is_abuja(payload, area)
+    if wants_abuja_locker:
+        return is_abuja_locker
+    return not is_abuja_locker
+
+
+def _customer_context_is_abuja(payload: WooQuoteRequest, area: ResolvedArea) -> bool:
+    state_code = _normalized_state_code(payload.customer_context.state_code or area.state_code)
+    if state_code in {"FC", "FCT", "ABJ"}:
+        return True
+    city_name = _normalize(payload.customer_context.city_name)
+    area_label = _normalize(area.delivery_area_label)
+    return "abuja" in city_name or "fct" in city_name or "abuja" in area_label or "fct" in area_label
 
 
 def _resolve_area(snapshot, delivery_area_code: str | None, city_name: str | None) -> ResolvedArea:

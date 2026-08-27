@@ -44,11 +44,23 @@ final class CT_Woo_Order_Meta
         $order->update_meta_data('_ct_pickup_location_code', (string) ($option['pickup_location_code'] ?? ''));
         $order->update_meta_data('_ct_locker_location_code', (string) ($option['locker_location_code'] ?? ''));
         $order->update_meta_data('_ct_service_level_code', (string) ($option['service_level_code'] ?? ''));
+        $order->update_meta_data('_ct_state_code', (string) ($option['metadata']['state_code'] ?? ''));
+        $order->update_meta_data('_ct_coverage_code', (string) ($option['metadata']['coverage_code'] ?? $option['metadata']['zone_group_code'] ?? ''));
         $order->update_meta_data('_ct_delivery_area_code', (string) ($option['metadata']['area_code'] ?? ''));
         $order->update_meta_data('_ct_delivery_area_label', (string) ($option['metadata']['area_label'] ?? ''));
         $order->update_meta_data('_ct_resolution_source', (string) ($option['metadata']['resolution_source'] ?? ''));
         $order->update_meta_data('_ct_quote_status', (string) ($option['metadata']['decision_status'] ?? ''));
         $order->update_meta_data('_ct_unavailability_reason', (string) ($option['metadata']['reason_code'] ?? ''));
+        $order->update_meta_data('_ct_free_delivery_applied', ! empty($option['metadata']['free_delivery_applied']) ? 'yes' : 'no');
+        $order->update_meta_data('_ct_free_delivery_threshold_amount', (string) ($option['metadata']['free_delivery_threshold_amount'] ?? ''));
+        $order->update_meta_data('_ct_free_delivery_basis', (string) ($option['metadata']['free_delivery_basis'] ?? ''));
+        $order->update_meta_data('_ct_free_delivery_basis_amount', (string) (
+            $option['metadata']['cart_discounted_subtotal_amount']
+            ?? $option['metadata']['cart_subtotal_amount']
+            ?? ''
+        ));
+        $order->update_meta_data('_ct_original_delivery_charge_amount', (string) ($option['metadata']['original_customer_charge_amount'] ?? ''));
+        $order->update_meta_data('_ct_delivery_discount_reason', (string) ($option['metadata']['delivery_discount_reason'] ?? ''));
         $order->update_meta_data('_ct_rule_refs_json', wp_json_encode($option['metadata']['rule_refs'] ?? []));
         $order->update_meta_data('_ct_provider_hint', (string) ($option['provider_hint'] ?? ''));
         $order->update_meta_data('_ct_quote_expires_at', (string) ($selected['expires_at'] ?? ''));

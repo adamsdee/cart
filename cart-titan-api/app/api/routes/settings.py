@@ -35,6 +35,11 @@ from app.services.fallback_rules_workspace import (
     list_fallback_rule_directory,
     update_fallback_rule,
 )
+from app.services.free_delivery_policy import (
+    get_free_delivery_policy_meta,
+    list_free_delivery_policy_directory,
+    upsert_free_delivery_policy,
+)
 from app.services.reference_geography import ensure_seeded_reference_states, import_reference_geography
 from app.services.same_day_policy_workspace import (
     ensure_seeded_same_day_policy_workspace,
@@ -350,6 +355,34 @@ def settings_list_delivery_rules(
 ) -> dict:
     _ensure_seeded(db)
     return {"items": list_delivery_rule_directory(db)}
+
+
+@router.get("/free-delivery-policy")
+def settings_list_free_delivery_policy(
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("admin.settings")),
+) -> dict:
+    _ensure_seeded(db)
+    return list_free_delivery_policy_directory(db)
+
+
+@router.get("/free-delivery-policy/meta")
+def settings_free_delivery_policy_meta(
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("admin.settings")),
+) -> dict:
+    _ensure_seeded(db)
+    return get_free_delivery_policy_meta()
+
+
+@router.patch("/free-delivery-policy")
+def settings_update_free_delivery_policy(
+    payload: dict,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("admin.settings")),
+) -> dict:
+    _ensure_seeded(db)
+    return upsert_free_delivery_policy(db, auth=auth, payload=payload)
 
 
 @router.get("/delivery-rules/meta")

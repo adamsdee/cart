@@ -120,6 +120,9 @@ class FulfillmentLogicRule(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     pickup_location_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
     pickup_location_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     provider_code: Mapped[str | None] = mapped_column(ForeignKey("provider.provider_code"), nullable=True)
+    provider_location_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    provider_location_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    provider_location_address: Mapped[str | None] = mapped_column(Text, nullable=True)
     review_required: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     approval_status: Mapped[str] = mapped_column(String(64), nullable=False, default="draft")
     submitted_for_approval_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -306,6 +309,22 @@ class DeliveryPriceRule(TimestampMixin, UUIDPrimaryKeyMixin, Base):
     retired_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
     supersedes_rule_id: Mapped[UUID | None] = mapped_column(ForeignKey("delivery_price_rule.id"), nullable=True)
     source_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class FreeDeliveryPolicy(TimestampMixin, UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "free_delivery_policy"
+    __table_args__ = (UniqueConstraint("store_code", "channel_code", name="uq_free_delivery_policy_store_channel"),)
+
+    store_code: Mapped[str] = mapped_column(String(80), nullable=False)
+    channel_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    policy_name: Mapped[str] = mapped_column(String(255), nullable=False, default="Free delivery threshold")
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    threshold_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency_code: Mapped[str] = mapped_column(String(16), nullable=False, default="NGN")
+    effective_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    effective_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class DeliveryQuoteAudit(TimestampMixin, UUIDPrimaryKeyMixin, Base):

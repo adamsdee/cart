@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { firstAccessibleRoute, routes } from "./access";
@@ -55,11 +55,31 @@ export const AppShell = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const overviewQuery = useQuery({
     queryKey: ["overview", "sidebar"],
     queryFn: () => api<OverviewResponse>("/overview"),
     enabled: Boolean(user),
   });
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const menu = accountMenuRef.current;
+      if (menu && event.target instanceof Node && !menu.contains(event.target)) setAccountMenuOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setAccountMenuOpen(false);
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [accountMenuOpen]);
 
   if (loading) return <LoadingState />;
   if (!user) return <LoginPage />;
@@ -108,23 +128,23 @@ export const AppShell = () => {
               <strong>{user.name || "Operator"}</strong>
               <span>{user.role_codes?.map((role) => role.replaceAll("_", " ")).join(", ") || "Signed in"}</span>
             </div>
-            <div className="account-menu-shell">
-              <button className="icon-btn" type="button" onClick={() => setAccountMenuOpen((open) => !open)} aria-label="Open account menu">
+            <div className="account-menu-shell" ref={accountMenuRef}>
+              <button className="icon-btn" type="button" onClick={() => setAccountMenuOpen((open) => !open)} aria-label="Open account menu" aria-expanded={accountMenuOpen}>
                 ⋯
               </button>
               {accountMenuOpen ? (
                 <div className="account-menu">
                   {routes.find((route) => route.key === "settings")?.canAccess(user) ? (
-                    <button className="account-menu-item" type="button" onClick={() => navigate("/settings")}>
+                    <button className="account-menu-item" type="button" onClick={() => { setAccountMenuOpen(false); navigate("/settings"); }}>
                       Settings
                     </button>
                   ) : null}
                   {routes.find((route) => route.key === "diagnostics")?.canAccess(user) ? (
-                    <button className="account-menu-item" type="button" onClick={() => navigate("/diagnostics")}>
+                    <button className="account-menu-item" type="button" onClick={() => { setAccountMenuOpen(false); navigate("/diagnostics"); }}>
                       Diagnostics
                     </button>
                   ) : null}
-                  <button className="account-menu-item" type="button" onClick={() => void logout()}>
+                  <button className="account-menu-item" type="button" onClick={() => { setAccountMenuOpen(false); void logout(); }}>
                     Logout
                   </button>
                 </div>

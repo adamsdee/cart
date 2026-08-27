@@ -15,6 +15,7 @@ from app.models.operations import (
     DeliveryPriceRule,
     DeliveryPricingRule,
     DeliveryRouteEligibility,
+    FreeDeliveryPolicy,
     FulfillmentLogicRule,
     ReferenceLga,
     ReferenceState,
@@ -31,7 +32,7 @@ from app.repositories.delivery_rules import (
     list_reference_states,
     list_same_day_eligibility_policies,
 )
-from app.repositories.settings import list_fulfillment_rules, list_pricing_rules
+from app.repositories.settings import list_free_delivery_policies, list_fulfillment_rules, list_pricing_rules
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,7 @@ class StorefrontConfigSnapshot:
     delivery_route_eligibility_rules: tuple[DeliveryRouteEligibility, ...]
     delivery_fallback_rules: tuple[DeliveryFallbackRule, ...]
     same_day_eligibility_policies: tuple[SameDayEligibilityPolicy, ...]
+    free_delivery_policies: tuple[FreeDeliveryPolicy, ...]
     fulfillment_rules: tuple[FulfillmentLogicRule, ...]
     pricing_rules: tuple[DeliveryPricingRule, ...]
 
@@ -151,6 +153,11 @@ def _build_storefront_config_snapshot(db: Session, *, store_code: str, channel_c
             for policy in list_same_day_eligibility_policies(db)
             if _is_live_storefront_rule(policy.store_code, policy.channel_code, "approved", policy.is_active, store_code, channel_code)
         ),
+        free_delivery_policies=tuple(
+            policy
+            for policy in list_free_delivery_policies(db)
+            if _matches_storefront_scope(policy.store_code, policy.channel_code, store_code, channel_code)
+        ),
         fulfillment_rules=tuple(
             rule
             for rule in list_fulfillment_rules(db)
@@ -207,5 +214,18 @@ def _is_live_storefront_rule(
     if requested_channel_code and rule_channel_code not in (None, requested_channel_code):
         return False
     if approval_status != "approved" or not is_active:
+        return False
+    return True
+
+
+def _matches_storefront_scope(
+    rule_store_code: str,
+    rule_channel_code: str | None,
+    requested_store_code: str,
+    requested_channel_code: str | None,
+) -> bool:
+    if rule_store_code != requested_store_code:
+        return False
+    if requested_channel_code and rule_channel_code not in (None, requested_channel_code):
         return False
     return True

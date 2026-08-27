@@ -2321,6 +2321,18 @@ button.filter-dropdown-option {
   gap: 8px;
 }
 
+.settings-toggle-field {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+}
+
+.settings-toggle-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .settings-check-group {
   display: flex;
   flex-wrap: wrap;

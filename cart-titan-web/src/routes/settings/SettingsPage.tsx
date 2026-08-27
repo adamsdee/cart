@@ -5,16 +5,16 @@ import type { ListResponse } from "../../shared/api/types";
 import { titleCase } from "../../shared/formatting/format";
 import { hasPermission, isHeadOps } from "../../app/access";
 import { useAuth } from "../../shared/auth/AuthContext";
-import { PageHeader } from "../../shared/ui/PageHeader";
 import { DataTable } from "../../shared/ui/DataTable";
 import { BlockedState, ErrorState, LoadingState } from "../../shared/ui/StateViews";
 
-type SettingsSection = "providers" | "coverage" | "deliveryRules" | "fallbackRules" | "sameDayPolicies" | "users" | "integrations";
+type SettingsSection = "providers" | "coverage" | "deliveryRules" | "freeDelivery" | "fallbackRules" | "sameDayPolicies" | "users" | "integrations";
 
 const sections: Record<SettingsSection, { label: string; list: string; meta: string; detail: (id: string) => string; create?: string; update: (id: string) => string }> = {
   providers: { label: "Delivery partners", list: "/settings/providers", meta: "/settings/providers/meta", detail: (id) => `/settings/providers/${id}`, create: "/settings/providers", update: (id) => `/settings/providers/${id}` },
   coverage: { label: "Coverage", list: "/settings/coverage", meta: "/settings/coverage/meta", detail: () => "/settings/coverage", update: () => "/settings/coverage" },
-  deliveryRules: { label: "Delivery pricing", list: "/settings/delivery-rules", meta: "/settings/delivery-rules/meta", detail: (id) => `/settings/delivery-rules/${id}`, update: (id) => `/settings/delivery-rules/${id}` },
+  deliveryRules: { label: "Delivery rules", list: "/settings/delivery-rules", meta: "/settings/delivery-rules/meta", detail: (id) => `/settings/delivery-rules/${id}`, update: (id) => `/settings/delivery-rules/${id}` },
+  freeDelivery: { label: "Free delivery", list: "/settings/free-delivery-policy", meta: "/settings/free-delivery-policy/meta", detail: (id) => `/settings/free-delivery-policy/${id}`, update: () => "/settings/free-delivery-policy" },
   fallbackRules: { label: "Fallback rules", list: "/settings/fallback-rules", meta: "/settings/fallback-rules/meta", detail: (id) => `/settings/fallback-rules/${id}`, create: "/settings/fallback-rules", update: (id) => `/settings/fallback-rules/${id}` },
   sameDayPolicies: { label: "Same-day policy", list: "/settings/same-day-policies", meta: "/settings/same-day-policies/meta", detail: (id) => `/settings/same-day-policies/${id}`, update: (id) => `/settings/same-day-policies/${id}` },
   users: { label: "Users", list: "/settings/users", meta: "/settings/users/meta", detail: () => "/settings/users", create: "/settings/users", update: () => "/settings/users" },
@@ -27,6 +27,7 @@ const sectionAccess: Record<SettingsSection, string[]> = {
   providers: ["admin.settings", "settings.providers.read"],
   coverage: ["admin.settings", "settings.coverage.read"],
   deliveryRules: ["admin.settings", "settings.delivery_rules.read"],
+  freeDelivery: ["admin.settings", "settings.delivery_rules.read"],
   fallbackRules: ["admin.settings", "settings.fallback_rules.read"],
   sameDayPolicies: ["admin.settings", "settings.same_day_policies.read"],
   users: ["admin.settings", "settings.users.read"],
@@ -42,6 +43,45 @@ const optionLabel = (option: Option | string | Record<string, unknown>) => {
 };
 
 const boolLabel = (value: unknown) => (value ? "Yes" : "No");
+
+const money = (value: unknown) => {
+  if (value === null || value === undefined || value === "") return "-";
+  return `N${Number(value).toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
+};
+
+const listTotal = (data: ListResponse | undefined) => Number((data as Record<string, unknown> | undefined)?.total || data?.items?.length || 0);
+
+const settingsCopy: Record<SettingsSection, string> = {
+  providers: "Manage delivery partners from one clean directory, then open a provider drawer only when you need to create, edit, or review the record.",
+  coverage: "See exactly what Cart Titan currently exposes to checkout, keep visibility separate from serviceability, and prepare the model for future LGA-level geography ingest.",
+  deliveryRules: "Manage the live delivery truth in one place: whether an option is allowed, what it costs now, and the history behind each change.",
+  freeDelivery: "Control whether Woo checkout gets free delivery, the threshold amount, and the active timeframe without a code change.",
+  fallbackRules: "Manage unresolved-area fallback charges explicitly so operators can change fallback behavior without corrupting canonical area rules.",
+  sameDayPolicies: "Manage the shared same-day cutoff and active weekdays in one place so availability policy changes do not require many area edits.",
+  users: "Create internal Cart Titan users without leaving the settings workspace. Access stays locked behind the same admin gate that protects the rest of this page.",
+  integrations: "Review the channel and middleware connections that power delivery pricing, pickup logic, and post-order operations.",
+};
+
+const joinedLabels = (value: unknown, fallback: string) => {
+  if (!Array.isArray(value) || !value.length) return fallback;
+  return value.map((item) => titleCase(item)).join(" · ");
+};
+
+const historyLabel = (value: unknown) => `${Number(value || 0)} version${Number(value || 0) === 1 ? "" : "s"}`;
+
+const datetimeInputValue = (value: unknown) => {
+  if (!value) return "";
+  const date = new Date(String(value));
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toISOString().slice(0, 16);
+};
+
+const apiDatetimeValue = (value: FormDataEntryValue | null) => {
+  const text = String(value || "").trim();
+  if (!text) return null;
+  const date = new Date(text);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+};
 
 export const SettingsPage = () => {
   const { user } = useAuth();
@@ -109,6 +149,12 @@ export const SettingsPage = () => {
       await queryClient.invalidateQueries({ queryKey: ["settings", "coverage"] });
     },
   });
+  const freeDeliveryMutation = useMutation({
+    mutationFn: (payload: unknown) => patchJson("/settings/free-delivery-policy", payload),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["settings", "freeDelivery"] });
+    },
+  });
   const passwordDraftMutation = useMutation({
     mutationFn: () => postJson<{ draft_token: string; temporary_password: string }>("/settings/users/password-draft", {
       first_name: userForm.first_name,
@@ -138,6 +184,13 @@ export const SettingsPage = () => {
     const filteredRows = needle ? rawRows.filter((row) => JSON.stringify(row).toLowerCase().includes(needle)) : rawRows;
     return filteredRows.map((row, index) => ({ id: rowId(row) || String(index), ...row }));
   }, [listQuery.data, search]);
+  const sectionCounts = useMemo(
+    () =>
+      Object.fromEntries(
+        (Object.keys(sections) as SettingsSection[]).map((key) => [key, key === section ? listTotal(listQuery.data) : 0]),
+      ) as Record<SettingsSection, number>,
+    [listQuery.data, section],
+  );
 
   useEffect(() => {
     if (effectiveSection !== section) setSection(effectiveSection);
@@ -153,29 +206,36 @@ export const SettingsPage = () => {
 
   return (
     <div className={`route-stack ${activeId ? "has-route-drawer" : ""}`} data-route="settings">
-      <PageHeader kicker="Settings" title={effectiveConfig.label} copy="Staff-managed operational settings with route-owned lists, details, and approval actions." />
+      <header className="dub-topbar">
+        <div>
+          <div className="dub-pill-row">
+            <span className="dub-feature-pill dub-pill-green">Admin settings</span>
+            <span className="dub-feature-pill dub-pill-violet">{effectiveConfig.label}</span>
+          </div>
+          <h1 className="dub-display dub-display-wide">Operational settings and routing control.</h1>
+          <p className="dub-lead">{settingsCopy[section]}</p>
+        </div>
+      </header>
       <section className="queue-layout settings-layout">
         <aside className="queue-rail">
           {visibleSections.map((key) => (
             <button key={key} className={`queue-pill ${section === key ? "active" : ""}`} type="button" onClick={() => { setSection(key); setActiveId(null); }}>
               <span>{sections[key].label}</span>
+              <strong>{sectionCounts[key]}</strong>
             </button>
           ))}
         </aside>
-        <section className="settings-directory">
-          <form className="settings-search" onSubmit={(event) => event.preventDefault()}>
-            <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={`Search ${config.label.toLowerCase()}`} />
-            {config.create ? <button className="dub-button dub-button-outline" type="button" onClick={() => setActiveId("__new__")}>New</button> : null}
-          </form>
+        <>
           {listQuery.isLoading ? <LoadingState label={`Loading ${config.label}`} /> : null}
           {listQuery.isError ? <ErrorState message={listQuery.error.message} onRetry={() => void listQuery.refetch()} /> : null}
           {listQuery.data && section === "coverage" ? (
             <CoverageDirectory
               rows={rows}
               summary={(listQuery.data as Record<string, unknown>).summary as Record<string, unknown> | undefined}
-              meta={metaQuery.data}
+              search={search}
               saving={coverageMutation.isPending || bootstrapStatesMutation.isPending || importGeographyMutation.isPending}
               geographyPayload={geographyPayload}
+              onSearchChange={setSearch}
               onGeographyPayloadChange={setGeographyPayload}
               onBootstrapStates={() => bootstrapStatesMutation.mutate()}
               onImportGeography={() => importGeographyMutation.mutate(JSON.parse(geographyPayload || "{}"))}
@@ -187,17 +247,18 @@ export const SettingsPage = () => {
                   [field]: !row[field],
                 })
               }
-              onSaveMapping={(payload) => coverageMutation.mutate(payload)}
             />
           ) : null}
           {listQuery.data && section === "users" ? (
             <UsersDirectory
               rows={rows}
               meta={metaQuery.data}
+              search={search}
               userForm={userForm}
               passwordDraft={passwordDraft}
               lastCreatedUser={lastCreatedUser}
               saving={passwordDraftMutation.isPending || createUserMutation.isPending}
+              onSearchChange={setSearch}
               onUserFormChange={(nextForm) => {
                 setUserForm(nextForm);
                 setPasswordDraft(null);
@@ -206,19 +267,29 @@ export const SettingsPage = () => {
               onCreateUser={() => createUserMutation.mutate()}
             />
           ) : null}
-          {listQuery.data && section !== "coverage" && section !== "users" ? (
-            <DataTable
+          {listQuery.data && section === "freeDelivery" ? (
+            <FreeDeliveryPolicyDirectory
               rows={rows}
-              columns={[
-                { key: "name", header: "Record", render: (row) => <div><strong>{String(row.name || row.label || row.title || row.provider_name || row.provider_code || row.id)}</strong><p className="row-subtitle">{String(row.status || row.approval_status || row.code || "")}</p></div> },
-                { key: "scope", header: "Scope", render: (row) => String(row.store_code || row.channel_code || row.state_code || row.provider_code || "-") },
-                { key: "state", header: "State", render: (row) => <span className="status-chip">{titleCase(row.approval_status || row.status || row.is_active)}</span> },
-              ]}
-              emptyTitle={`No ${config.label.toLowerCase()} records`}
-              onRowClick={(row) => setActiveId(rowId(row))}
+              meta={metaQuery.data}
+              defaults={(listQuery.data as Record<string, unknown>).defaults as Record<string, unknown> | undefined}
+              search={search}
+              saving={freeDeliveryMutation.isPending}
+              onSearchChange={setSearch}
+              onSave={(payload) => freeDeliveryMutation.mutate(payload)}
             />
           ) : null}
-        </section>
+          {listQuery.data && section !== "coverage" && section !== "users" && section !== "freeDelivery" ? (
+            <SettingsTableDirectory
+              section={section}
+              rows={rows}
+              search={search}
+              canCreate={Boolean(config.create)}
+              onSearchChange={setSearch}
+              onCreate={() => setActiveId("__new__")}
+              onOpen={(row) => setActiveId(rowId(row))}
+            />
+          ) : null}
+        </>
       </section>
       {activeId ? (
         <SettingsDetail
@@ -249,91 +320,406 @@ export const SettingsPage = () => {
   );
 };
 
+const SettingsTableDirectory = ({
+  section,
+  rows,
+  search,
+  canCreate,
+  onSearchChange,
+  onCreate,
+  onOpen,
+}: {
+  section: Exclude<SettingsSection, "coverage" | "users" | "freeDelivery">;
+  rows: Array<Record<string, unknown> & { id: string }>;
+  search: string;
+  canCreate: boolean;
+  onSearchChange: (value: string) => void;
+  onCreate: () => void;
+  onOpen: (row: Record<string, unknown> & { id: string }) => void;
+}) => {
+  const config: Record<typeof section, { label: string; title: string; placeholder: string; newLabel?: string; columns: string[] }> = {
+    providers: {
+      label: "Delivery partners",
+      title: "Provider directory",
+      placeholder: "Search provider, code, service, or fulfillment method",
+      columns: ["Provider", "Services", "Fulfillment", "Approval", "Readiness"],
+    },
+    deliveryRules: {
+      label: "Delivery rules",
+      title: "Live area, allowance, and charge rules",
+      placeholder: "Search area, service level, group, store, or charge",
+      columns: ["Area", "Option", "Charge", "Allowed", "History"],
+    },
+    fallbackRules: {
+      label: "Fallback rules",
+      title: "Unresolved-area delivery fallback charges",
+      placeholder: "Search state, zone, service level, store, or charge",
+      newLabel: "New fallback",
+      columns: ["Scope", "Option", "Charge", "Guard", "History"],
+    },
+    sameDayPolicies: {
+      label: "Same-day policy",
+      title: "Shared same-day cutoff and weekday rules",
+      placeholder: "Search store, cutoff, timezone, or weekday",
+      columns: ["Store", "Service", "Cutoff", "Weekdays", "History"],
+    },
+    integrations: {
+      label: "Integrations",
+      title: "Channel and middleware connections",
+      placeholder: "Search connection, purpose, store, or status",
+      columns: ["Connection", "Store", "Purpose", "Status", "Last checked"],
+    },
+  };
+  const active = config[section];
+  const renderCells = (row: Record<string, unknown>) => {
+    if (section === "providers") {
+      return (
+        <>
+          <td><strong>{String(row.provider_name || row.provider_code || "-")}</strong><span>{titleCase(row.provider_code)}</span></td>
+          <td>{joinedLabels(row.service_codes, "No service tags yet")}</td>
+          <td>{joinedLabels(row.fulfillment_method_codes, "No fulfillment methods yet")}</td>
+          <td><span className="status-chip">{titleCase(row.approval_status)}</span></td>
+          <td><strong>{row.is_assignable ? "Ready" : `${Number(row.missing_field_count || 0)} gaps`}</strong><span>{joinedLabels(row.missing_fields, "No required fields missing")}</span></td>
+        </>
+      );
+    }
+    if (section === "deliveryRules") {
+      return (
+        <>
+          <td><strong>{String(row.delivery_area_label || row.area_label || "-")}</strong><span>{String(row.delivery_area_code || row.area_code || "")} · {String(row.store_code || "").toUpperCase()}</span></td>
+          <td>{titleCase(row.service_level_code || row.fulfillment_method_code)}</td>
+          <td>{money(row.customer_charge_amount)}</td>
+          <td><span className="status-chip">{row.is_allowed === false ? "Blocked" : "Allowed"}</span></td>
+          <td>{historyLabel(row.price_history_count || row.history_count)}</td>
+        </>
+      );
+    }
+    if (section === "fallbackRules") {
+      return (
+        <>
+          <td><strong>{String(row.scope_type) === "zone" ? titleCase(row.geopolitical_zone_code) : String(row.state_code || "-")}</strong><span>{String(row.store_code || "").toUpperCase()} · {titleCase(row.scope_type)}</span></td>
+          <td>{titleCase(row.service_level_code)}</td>
+          <td>{money(row.customer_charge_amount)}</td>
+          <td><span className="status-chip">{row.requires_unresolved_area ? "Unresolved only" : "Unsafe"}</span></td>
+          <td>{historyLabel(row.history_count)}</td>
+        </>
+      );
+    }
+    if (section === "sameDayPolicies") {
+      const weekdays = Array.isArray(row.weekday_numbers) ? row.weekday_numbers.map((day) => ({ 1: "Mon", 2: "Tue", 3: "Wed", 4: "Thu", 5: "Fri", 6: "Sat", 7: "Sun" })[Number(day)] || String(day)).join(" · ") : "-";
+      return (
+        <>
+          <td><strong>{String(row.store_code || "").toUpperCase()}</strong><span>{String(row.timezone_name || "")}</span></td>
+          <td>{titleCase(row.service_level_code)}</td>
+          <td>{String(row.cutoff_time_local || "-")}</td>
+          <td>{weekdays}</td>
+          <td>{historyLabel(row.history_count)}</td>
+        </>
+      );
+    }
+    return (
+      <>
+        <td><strong>{String(row.connection_name || "-")}</strong><span>{String(row.connection_code || "")}</span></td>
+        <td>{String(row.store_code || "").toUpperCase()}</td>
+        <td>{String(row.purpose_label || "-")}</td>
+        <td><span className="status-chip">{titleCase(row.status_code)}</span></td>
+        <td>{row.last_checked_at ? new Date(String(row.last_checked_at)).toLocaleString("en-NG") : "Not checked yet"}</td>
+      </>
+    );
+  };
+
+  return (
+    <section className="settings-directory">
+      <form className="search-card settings-search" onSubmit={(event) => event.preventDefault()}>
+        <input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder={active.placeholder} />
+        <button className="dub-button dub-button-outline" type="submit">Search</button>
+      </form>
+      <section className="dub-card table-card">
+        <div className="dub-card-head">
+          <div>
+            <p className="dub-card-label">{active.label}</p>
+            <h3 className="dub-heading-sm">{active.title}</h3>
+          </div>
+          {canCreate ? <div className="settings-directory-actions"><button className="dub-button dub-button-primary" type="button" onClick={onCreate}>{active.newLabel || "New"}</button></div> : null}
+        </div>
+        {rows.length ? (
+          <>
+            <div className="dub-table-wrap">
+              <table className="dub-table provider-table settings-directory-table">
+                <thead>
+                  <tr>{active.columns.map((column) => <th key={column}>{column}</th>)}</tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr className="provider-table-row" key={row.id} tabIndex={0} role="button" onClick={() => onOpen(row)} onKeyDown={(event) => {
+                      if (event.key !== "Enter" && event.key !== " ") return;
+                      event.preventDefault();
+                      onOpen(row);
+                    }}>
+                      {renderCells(row)}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="settings-table-footer"><span className="dub-mono">Rows {rows.length ? 1 : 0}-{rows.length} of {rows.length}</span></div>
+          </>
+        ) : (
+          <>
+            <div className="empty-copy">{search ? `No ${active.label.toLowerCase()} match this search yet.` : `No ${active.label.toLowerCase()} have been loaded yet.`}</div>
+            <div className="settings-table-footer"><span className="dub-mono">Rows 0-0 of 0</span></div>
+          </>
+        )}
+      </section>
+    </section>
+  );
+};
+
 const CoverageDirectory = ({
   rows,
   summary,
-  meta,
+  search,
   saving,
   geographyPayload,
+  onSearchChange,
   onGeographyPayloadChange,
   onBootstrapStates,
   onImportGeography,
   onToggle,
-  onSaveMapping,
 }: {
   rows: Array<Record<string, unknown> & { id: string }>;
   summary?: Record<string, unknown>;
-  meta?: Record<string, unknown>;
+  search: string;
   saving: boolean;
   geographyPayload: string;
+  onSearchChange: (value: string) => void;
   onGeographyPayloadChange: (value: string) => void;
   onBootstrapStates: () => void;
   onImportGeography: () => void;
   onToggle: (row: Record<string, unknown>, field: "visible" | "serviceable") => void;
-  onSaveMapping: (payload: unknown) => void;
 }) => {
-  const areaOptions = ((meta?.delivery_area_options as Array<Record<string, unknown>> | undefined) || []);
-
   return (
     <div className="settings-directory">
-      <div className="settings-pills">
-        <span className="status-chip">{Number(summary?.delivery_area_count || 0)} delivery areas</span>
-        <span className="status-chip">{Number(summary?.coverage_row_count || 0)} coverage rows</span>
-        <span className="status-chip">{Number(summary?.reference_lga_count || 0)} LGAs</span>
-      </div>
-      <div className="action-row">
+      <form className="search-card settings-search" onSubmit={(event) => event.preventDefault()}>
+        <input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="Search store, area, state, LGA, or mapping scope" />
+        <button className="dub-button dub-button-outline" type="submit">Search</button>
         <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onBootstrapStates}>Bootstrap states</button>
-      </div>
-      <form className="settings-form" onSubmit={(event) => {
+        <button className="dub-button dub-button-outline" type="submit" form="coverage-import-form" disabled={saving || !geographyPayload.trim()}>Import geography JSON</button>
+      </form>
+      <form id="coverage-import-form" className="dub-card compact-form-card settings-form" onSubmit={(event) => {
         event.preventDefault();
         onImportGeography();
       }}>
-        <label className="settings-form-span">Reference geography JSON<textarea rows={4} value={geographyPayload} onChange={(event) => onGeographyPayloadChange(event.target.value)} placeholder='{"states": [], "lgas": []}' /></label>
-        <button className="dub-button dub-button-outline" type="submit" disabled={saving || !geographyPayload.trim()}>Import geography</button>
+        <div className="dub-card-head">
+          <div>
+            <p className="dub-card-label">Reference geography refresh</p>
+            <h3 className="dub-heading-sm">Paste the exported states/LGAs payload</h3>
+          </div>
+        </div>
+        <p className="muted-copy">Expected shape: <code>{"{\"states\":[...],\"lgas\":[...]}"}</code>. Use this only for the infrequent geography refresh path, not day-to-day coverage edits.</p>
+        <textarea rows={6} value={geographyPayload} onChange={(event) => onGeographyPayloadChange(event.target.value)} placeholder='{"states":[{"state_code":"LA","state_name":"Lagos","geopolitical_zone_code":"south_west"}],"lgas":[{"state_code":"LA","lga_code":"eti_osa","lga_name":"Eti-Osa"}]}' />
       </form>
-      <form className="settings-form" onSubmit={(event) => {
+      <section className="dub-card table-card">
+        <div className="dub-card-head">
+          <div>
+            <p className="dub-card-label">Coverage</p>
+            <h3 className="dub-heading-sm">Storefront-visible serviceable locations</h3>
+          </div>
+          <div className="settings-pills">
+            <span className="dub-feature-pill">{Number(summary?.delivery_area_count || 0)} areas</span>
+            <span className="dub-feature-pill">{Number(summary?.coverage_row_count || 0)} stored coverage rows</span>
+            <span className="dub-feature-pill">{Number(summary?.reference_lga_count || 0)} reference LGAs</span>
+          </div>
+        </div>
+        {rows.length ? (
+          <div className="dub-table-wrap">
+            <table className="dub-table provider-table settings-directory-table">
+              <thead>
+                <tr>
+                  <th>Location</th>
+                  <th>State</th>
+                  <th>Delivery area</th>
+                  <th>Visible</th>
+                  <th>Serviceable</th>
+                  <th>Posture</th>
+                  <th>Zone</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr className="provider-table-row" key={row.id}>
+                    <td><strong>{String(row.reference_lga_name || row.delivery_area_label || "-")}</strong><span>{String(row.reference_lga_code || row.delivery_area_code || "")}</span></td>
+                    <td>{String(row.state_name || row.state_code || "-")}</td>
+                    <td>{String(row.delivery_area_label || row.delivery_area_code || "-")}</td>
+                    <td><button className="queue-pill compact-btn" type="button" disabled={saving} onClick={() => onToggle(row, "visible")}>{boolLabel(row.visible)}</button></td>
+                    <td><button className="queue-pill compact-btn" type="button" disabled={saving} onClick={() => onToggle(row, "serviceable")}>{boolLabel(row.serviceable)}</button></td>
+                    <td>{titleCase(row.resolution_posture)}</td>
+                    <td>{titleCase(row.geopolitical_zone_code)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <div className="empty-copy">No coverage records match this search yet.</div>}
+        <div className="settings-table-footer"><span className="dub-mono">Rows {rows.length ? 1 : 0}-{rows.length} of {rows.length}</span></div>
+      </section>
+    </div>
+  );
+};
+
+const FreeDeliveryPolicyDirectory = ({
+  rows,
+  meta,
+  defaults,
+  search,
+  saving,
+  onSearchChange,
+  onSave,
+}: {
+  rows: Array<Record<string, unknown> & { id: string }>;
+  meta?: Record<string, unknown>;
+  defaults?: Record<string, unknown>;
+  search: string;
+  saving: boolean;
+  onSearchChange: (value: string) => void;
+  onSave: (payload: unknown) => void;
+}) => {
+  const [selectedId, setSelectedId] = useState(rows[0]?.id || "__new__");
+  const selected = rows.find((row) => row.id === selectedId) || rows[0];
+  const storeOptions = ((meta?.store_options as Array<Option | string | Record<string, unknown>> | undefined) || [{ value: "trr", label: "TRR" }]).map(optionLabel);
+  const channelOptions = ((meta?.channel_options as Array<Option | string | Record<string, unknown>> | undefined) || [{ value: "woocommerce", label: "WooCommerce" }]).map(optionLabel);
+  const currencyOptions = ((meta?.currency_options as Array<Option | string | Record<string, unknown>> | undefined) || [{ value: "NGN", label: "NGN" }]).map(optionLabel);
+  const defaultStore = storeOptions[0]?.value || "trr";
+  const defaultChannel = channelOptions[0]?.value || "woocommerce";
+  const defaultCurrency = String(defaults?.currency_code || currencyOptions[0]?.value || "NGN");
+  const defaultThreshold = String(defaults?.threshold_amount || "120000.00");
+  const formSeed = selected || {
+    policy_name: "Free delivery threshold",
+    store_code: defaultStore,
+    channel_code: defaultChannel,
+    is_enabled: defaults?.is_enabled === true,
+    threshold_amount: defaultThreshold,
+    currency_code: defaultCurrency,
+    effective_from: null,
+    effective_to: null,
+    notes: "",
+  };
+
+  useEffect(() => {
+    if (!rows.some((row) => row.id === selectedId)) setSelectedId(rows[0]?.id || "__new__");
+  }, [rows, selectedId]);
+
+  return (
+    <div className="settings-directory">
+      <form className="search-card settings-search" onSubmit={(event) => event.preventDefault()}>
+        <input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="Search store, channel, threshold, or policy status" />
+        <button className="dub-button dub-button-outline" type="submit">Search</button>
+      </form>
+      <form className="dub-card compact-form-card settings-form" key={String(formSeed.id || "__new__")} onSubmit={(event) => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
-        onSaveMapping({
-          store_code: String(form.get("store_code") || ""),
-          reference_lga_code: String(form.get("reference_lga_code") || "") || null,
-          delivery_area_code: String(form.get("delivery_area_code") || ""),
-          visible: form.get("visible") === "on",
-          serviceable: form.get("serviceable") === "on",
-          source_note: String(form.get("source_note") || "") || null,
+        onSave({
+          policy_name: String(form.get("policy_name") || "Free delivery threshold"),
+          store_code: String(form.get("store_code") || defaultStore),
+          channel_code: String(form.get("channel_code") || defaultChannel),
+          is_enabled: form.get("is_enabled") === "true",
+          threshold_amount: String(form.get("threshold_amount") || defaultThreshold),
+          currency_code: String(form.get("currency_code") || defaultCurrency),
+          effective_from: apiDatetimeValue(form.get("effective_from")),
+          effective_to: apiDatetimeValue(form.get("effective_to")),
+          notes: String(form.get("notes") || "") || null,
         });
-        event.currentTarget.reset();
       }}>
-        <div className="settings-form-grid">
-          <label>Store<input name="store_code" placeholder="trr / uby / woocommerce" required /></label>
-          <label>Reference LGA<input name="reference_lga_code" placeholder="LA-IKEJA" /></label>
-          <label>Delivery area<select name="delivery_area_code" required>
-            <option value="">Select delivery area</option>
-            {areaOptions.map((option) => (
-              <option key={`${option.store_code}:${option.delivery_area_code}`} value={String(option.delivery_area_code || "")}>
-                {String(option.store_code || "").toUpperCase()} · {String(option.delivery_area_label || option.delivery_area_code || "")}
-              </option>
-            ))}
-          </select></label>
-          <label className="settings-checkbox-row"><input name="visible" type="checkbox" defaultChecked /> Visible</label>
-          <label className="settings-checkbox-row"><input name="serviceable" type="checkbox" defaultChecked /> Serviceable</label>
-          <label className="settings-form-span">Source note<textarea name="source_note" rows={3} /></label>
+        <div className="dub-card-head">
+          <div>
+            <p className="dub-card-label">Free delivery</p>
+            <h3 className="dub-heading-sm">Checkout threshold control</h3>
+          </div>
+          <div className="settings-pills">
+            <span className="dub-feature-pill">Default {defaultThreshold} {defaultCurrency}</span>
+            <span className="dub-feature-pill">{defaults?.is_enabled ? "Enabled by default" : "Off until enabled"}</span>
+          </div>
         </div>
-        <button className="dub-button dub-button-outline" type="submit" disabled={saving}>Save coverage mapping</button>
+        <div className="settings-form-grid">
+          <label className="settings-form-span">Policy name<input name="policy_name" defaultValue={String(formSeed.policy_name || "Free delivery threshold")} required /></label>
+          <label>Store<select name="store_code" defaultValue={String(formSeed.store_code || defaultStore)} required>
+            {storeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select></label>
+          <label>Channel<select name="channel_code" defaultValue={String(formSeed.channel_code || defaultChannel)} required>
+            {channelOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select></label>
+          <div className="settings-toggle-field">
+            <span className="settings-provider-label">Status</span>
+            <input name="is_enabled" type="hidden" value={formSeed.is_enabled ? "true" : "false"} />
+            <div className="settings-toggle-buttons" role="group" aria-label="Free delivery status">
+              <button className={`queue-pill compact-btn ${formSeed.is_enabled ? "active" : ""}`} type="button" onClick={(event) => {
+                const form = event.currentTarget.form;
+                const input = form?.elements.namedItem("is_enabled") as HTMLInputElement | null;
+                if (input) input.value = "true";
+                event.currentTarget.parentElement?.querySelectorAll("button").forEach((button) => button.classList.toggle("active", button === event.currentTarget));
+              }}>On</button>
+              <button className={`queue-pill compact-btn ${!formSeed.is_enabled ? "active" : ""}`} type="button" onClick={(event) => {
+                const form = event.currentTarget.form;
+                const input = form?.elements.namedItem("is_enabled") as HTMLInputElement | null;
+                if (input) input.value = "false";
+                event.currentTarget.parentElement?.querySelectorAll("button").forEach((button) => button.classList.toggle("active", button === event.currentTarget));
+              }}>Off</button>
+            </div>
+          </div>
+          <label>Threshold<input name="threshold_amount" type="number" min="1" step="0.01" defaultValue={String(formSeed.threshold_amount || defaultThreshold)} required /></label>
+          <label>Currency<select name="currency_code" defaultValue={String(formSeed.currency_code || defaultCurrency)} required>
+            {currencyOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select></label>
+          <label>Starts<input name="effective_from" type="datetime-local" defaultValue={datetimeInputValue(formSeed.effective_from)} /></label>
+          <label>Ends<input name="effective_to" type="datetime-local" defaultValue={datetimeInputValue(formSeed.effective_to)} /></label>
+          <label className="settings-form-span">Notes<textarea name="notes" rows={3} defaultValue={String(formSeed.notes || "")} /></label>
+        </div>
+        <div className="settings-form-actions">
+          <button className="dub-button dub-button-outline" type="button" onClick={() => setSelectedId("__new__")}>New policy</button>
+          <button className="dub-button dub-button-primary" type="submit" disabled={saving}>Save free delivery policy</button>
+        </div>
       </form>
-      <DataTable
-        rows={rows}
-        columns={[
-          { key: "lga", header: "LGA", render: (row) => <div><strong>{String(row.reference_lga_name || row.delivery_area_label || "-")}</strong><p className="row-subtitle">{String(row.reference_lga_code || row.delivery_area_code || "")}</p></div> },
-          { key: "state", header: "State", render: (row) => String(row.state_name || row.state_code || "-") },
-          { key: "area", header: "Delivery area", render: (row) => String(row.delivery_area_label || row.delivery_area_code || "-") },
-          { key: "visible", header: "Visible", render: (row) => <button className="queue-pill compact-btn" type="button" disabled={saving} onClick={() => onToggle(row, "visible")}>{boolLabel(row.visible)}</button> },
-          { key: "serviceable", header: "Serviceable", render: (row) => <button className="queue-pill compact-btn" type="button" disabled={saving} onClick={() => onToggle(row, "serviceable")}>{boolLabel(row.serviceable)}</button> },
-          { key: "posture", header: "Price posture", render: (row) => titleCase(row.resolution_posture) },
-          { key: "zone", header: "Zone", render: (row) => titleCase(row.geopolitical_zone_code) },
-        ]}
-        emptyTitle="No coverage records"
-      />
+      <section className="dub-card table-card">
+        <div className="dub-card-head">
+          <div>
+            <p className="dub-card-label">Free delivery</p>
+            <h3 className="dub-heading-sm">Storefront checkout policies</h3>
+          </div>
+        </div>
+        {rows.length ? (
+          <div className="dub-table-wrap">
+            <table className="dub-table provider-table settings-directory-table">
+              <thead>
+                <tr>
+                  <th>Policy</th>
+                  <th>Status</th>
+                  <th>Threshold</th>
+                  <th>Timeframe</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => {
+                  const from = row.effective_from ? new Date(String(row.effective_from)).toLocaleString("en-NG") : "Now";
+                  const to = row.effective_to ? new Date(String(row.effective_to)).toLocaleString("en-NG") : "No end";
+                  return (
+                    <tr className="provider-table-row" key={row.id} tabIndex={0} role="button" onClick={() => setSelectedId(row.id)} onKeyDown={(event) => {
+                      if (event.key !== "Enter" && event.key !== " ") return;
+                      event.preventDefault();
+                      setSelectedId(row.id);
+                    }}>
+                      <td><strong>{String(row.policy_name || row.store_code || "Free delivery")}</strong><span>{String(row.store_code || "").toUpperCase()} · {titleCase(row.channel_code)}</span></td>
+                      <td><span className="status-chip">{row.is_enabled ? "On" : "Off"}</span></td>
+                      <td>{String(row.threshold_amount || defaultThreshold)} {String(row.currency_code || defaultCurrency)}</td>
+                      <td>{from} to {to}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : <div className="empty-copy">No free delivery policies have been loaded yet.</div>}
+        <div className="settings-table-footer"><span className="dub-mono">Rows {rows.length ? 1 : 0}-{rows.length} of {rows.length}</span></div>
+      </section>
     </div>
   );
 };
@@ -341,20 +727,24 @@ const CoverageDirectory = ({
 const UsersDirectory = ({
   rows,
   meta,
+  search,
   userForm,
   passwordDraft,
   lastCreatedUser,
   saving,
+  onSearchChange,
   onUserFormChange,
   onGeneratePassword,
   onCreateUser,
 }: {
   rows: Array<Record<string, unknown> & { id: string }>;
   meta?: Record<string, unknown>;
+  search: string;
   userForm: { first_name: string; last_name: string; email: string; role_codes: string[]; send_welcome_email: boolean; is_active: boolean };
   passwordDraft: { draft_token: string; temporary_password: string } | null;
   lastCreatedUser: Record<string, unknown> | null;
   saving: boolean;
+  onSearchChange: (value: string) => void;
   onUserFormChange: (value: { first_name: string; last_name: string; email: string; role_codes: string[]; send_welcome_email: boolean; is_active: boolean }) => void;
   onGeneratePassword: () => void;
   onCreateUser: () => void;
@@ -367,7 +757,20 @@ const UsersDirectory = ({
   };
 
   return (
-    <div className="settings-directory">
+    <div className="settings-directory ct-users-shell">
+      <div className="ct-users-page-head">
+        <div>
+          <div className="ct-users-breadcrumb">Settings</div>
+          <h2 className="ct-users-title">Users</h2>
+          <p className="ct-users-subtitle">Create and manage internal Cart Titan access.</p>
+        </div>
+      </div>
+      <div className="ct-users-toolbar">
+        <div className="ct-users-search">
+          <input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="Search by name or email" />
+        </div>
+        <button className="dub-button dub-button-outline" type="button">Search</button>
+      </div>
       {lastCreatedUser ? (
         <section className="settings-provider-summary">
           <h3>Last created user</h3>

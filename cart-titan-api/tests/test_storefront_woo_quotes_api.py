@@ -18,6 +18,7 @@ from app.models.operations import (
     DeliveryPriceRule,
     DeliveryPricingRule,
     DeliveryRouteEligibility,
+    FreeDeliveryPolicy,
     FulfillmentLogicRule,
     ReferenceLga,
     ReferenceState,
@@ -224,6 +225,21 @@ def _seed_quote_foundation(session: Session) -> None:
     session.commit()
 
 
+def _seed_free_delivery_policy(session: Session, *, is_enabled: bool = True, threshold_amount: str = "120000.00") -> None:
+    session.add(
+        FreeDeliveryPolicy(
+            store_code="trr",
+            channel_code="woocommerce",
+            policy_name="TRR free delivery threshold",
+            is_enabled=is_enabled,
+            threshold_amount=Decimal(threshold_amount),
+            currency_code="NGN",
+            updated_by="test",
+        ),
+    )
+    session.commit()
+
+
 def test_storefront_woo_quotes_requires_storefront_secret() -> None:
     with _build_session() as session:
         _seed_quote_foundation(session)
@@ -309,7 +325,7 @@ def test_storefront_woo_quotes_includes_delivery_mapping_metadata_for_woo_order_
         assert same_day["metadata"]["zone_group_code"] == "dual_option"
 
 
-def test_storefront_woo_quotes_applies_free_delivery_at_discounted_subtotal_threshold() -> None:
+def test_storefront_woo_quotes_does_not_apply_free_delivery_without_settings_policy() -> None:
     with _build_session() as session:
         _seed_quote_foundation(session)
         client = _client(session)
@@ -330,19 +346,23 @@ def test_storefront_woo_quotes_applies_free_delivery_at_discounted_subtotal_thre
 
         assert response.status_code == 200
         standard = next(option for option in response.json()["options"] if option["option_code"] == "delivery.standard.agungi")
-        assert standard["checkout_delivery_charge_amount"] == 0
-        assert standard["metadata"]["free_delivery_applied"] is True
-        assert standard["metadata"]["free_delivery_threshold_amount"] == "200000.00"
+        assert standard["checkout_delivery_charge_amount"] == 3000
+        assert standard["metadata"]["free_delivery_applied"] is False
+        assert standard["metadata"]["free_delivery_threshold_amount"] == "120000.00"
         assert standard["metadata"]["free_delivery_basis"] == "cart_discounted_subtotal_amount"
         assert standard["metadata"]["cart_subtotal_amount"] == "215000.00"
         assert standard["metadata"]["cart_discounted_subtotal_amount"] == "200000.00"
-        assert standard["metadata"]["original_customer_charge_amount"] == "3000.00"
-        assert standard["metadata"]["delivery_discount_reason"] == "order_subtotal_threshold"
+        assert standard["metadata"]["delivery_discount_reason"] is None
+        assert standard["metadata"]["free_delivery_policy_source"] == "settings"
+        assert standard["metadata"]["free_delivery_policy_id"] is None
+        assert standard["metadata"]["free_delivery_policy_enabled"] is False
+        assert standard["metadata"]["free_delivery_inactive_reason"] == "settings_policy_missing"
 
 
-def test_storefront_woo_quotes_does_not_apply_free_delivery_when_discounted_subtotal_is_below_threshold() -> None:
+def test_storefront_woo_quotes_applies_free_delivery_at_settings_threshold() -> None:
     with _build_session() as session:
         _seed_quote_foundation(session)
+        _seed_free_delivery_policy(session)
         client = _client(session)
         client.headers.update({"Authorization": "Bearer storefront-secret"})
 
@@ -353,7 +373,42 @@ def test_storefront_woo_quotes_does_not_apply_free_delivery_when_discounted_subt
                 "store_code": "trr",
                 "currency": "NGN",
                 "requested_at": "2026-07-14T10:00:00+01:00",
-                "cart": {"subtotal_amount": 215000, "discounted_subtotal_amount": 199999.99, "lines": []},
+                "cart": {"subtotal_amount": 140000, "discounted_subtotal_amount": 120000, "lines": []},
+                "customer_context": {"country_code": "NG", "state_code": "LA", "city_name": "Agungi"},
+                "fulfillment_intent": {"mode": "delivery"},
+            },
+        )
+
+        assert response.status_code == 200
+        standard = next(option for option in response.json()["options"] if option["option_code"] == "delivery.standard.agungi")
+        assert standard["checkout_delivery_charge_amount"] == 0
+        assert standard["metadata"]["free_delivery_applied"] is True
+        assert standard["metadata"]["free_delivery_threshold_amount"] == "120000.00"
+        assert standard["metadata"]["free_delivery_basis"] == "cart_discounted_subtotal_amount"
+        assert standard["metadata"]["cart_subtotal_amount"] == "140000.00"
+        assert standard["metadata"]["cart_discounted_subtotal_amount"] == "120000.00"
+        assert standard["metadata"]["original_customer_charge_amount"] == "3000.00"
+        assert standard["metadata"]["delivery_discount_reason"] == "order_subtotal_threshold"
+        assert standard["metadata"]["free_delivery_policy_source"] == "settings"
+        assert standard["metadata"]["free_delivery_policy_enabled"] is True
+        assert standard["metadata"]["free_delivery_inactive_reason"] is None
+
+
+def test_storefront_woo_quotes_disabled_policy_is_authoritative() -> None:
+    with _build_session() as session:
+        _seed_quote_foundation(session)
+        _seed_free_delivery_policy(session, is_enabled=False)
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.post(
+            "/api/v1/storefront/woo/quotes",
+            json={
+                "channel": "woocommerce",
+                "store_code": "trr",
+                "currency": "NGN",
+                "requested_at": "2026-07-14T10:00:00+01:00",
+                "cart": {"subtotal_amount": 250000, "discounted_subtotal_amount": 250000, "lines": []},
                 "customer_context": {"country_code": "NG", "state_code": "LA", "city_name": "Agungi"},
                 "fulfillment_intent": {"mode": "delivery"},
             },
@@ -363,12 +418,43 @@ def test_storefront_woo_quotes_does_not_apply_free_delivery_when_discounted_subt
         standard = next(option for option in response.json()["options"] if option["option_code"] == "delivery.standard.agungi")
         assert standard["checkout_delivery_charge_amount"] == 3000
         assert standard["metadata"]["free_delivery_applied"] is False
+        assert standard["metadata"]["free_delivery_policy_source"] == "settings"
+        assert standard["metadata"]["free_delivery_policy_enabled"] is False
+        assert standard["metadata"]["free_delivery_inactive_reason"] == "settings_disabled"
+
+
+def test_storefront_woo_quotes_does_not_apply_free_delivery_when_discounted_subtotal_is_below_threshold() -> None:
+    with _build_session() as session:
+        _seed_quote_foundation(session)
+        _seed_free_delivery_policy(session)
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.post(
+            "/api/v1/storefront/woo/quotes",
+            json={
+                "channel": "woocommerce",
+                "store_code": "trr",
+                "currency": "NGN",
+                "requested_at": "2026-07-14T10:00:00+01:00",
+                "cart": {"subtotal_amount": 215000, "discounted_subtotal_amount": 119999.99, "lines": []},
+                "customer_context": {"country_code": "NG", "state_code": "LA", "city_name": "Agungi"},
+                "fulfillment_intent": {"mode": "delivery"},
+            },
+        )
+
+        assert response.status_code == 200
+        standard = next(option for option in response.json()["options"] if option["option_code"] == "delivery.standard.agungi")
+        assert standard["checkout_delivery_charge_amount"] == 3000
+        assert standard["metadata"]["free_delivery_applied"] is False
+        assert standard["metadata"]["free_delivery_threshold_amount"] == "120000.00"
         assert standard["metadata"]["delivery_discount_reason"] is None
 
 
 def test_storefront_woo_quotes_applies_free_delivery_to_state_fallback_quotes() -> None:
     with _build_session() as session:
         _seed_quote_foundation(session)
+        _seed_free_delivery_policy(session)
         _seed_trr_state_fallback(session, amount="6000.00")
         session.commit()
         client = _client(session)

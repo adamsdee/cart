@@ -190,6 +190,15 @@ const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueRe
           },
         ],
       });
+      if (url.pathname === "/settings/free-delivery-policy/meta") return response({
+        store_options: [{ value: "trr", label: "TRR" }],
+        channel_options: [{ value: "woocommerce", label: "WooCommerce" }],
+        currency_options: [{ value: "NGN", label: "NGN" }],
+      });
+      if (url.pathname === "/settings/free-delivery-policy") {
+        if (init?.method === "PATCH") return response({ id: "policy-1", is_enabled: false, threshold_amount: "120000.00" });
+        return response({ items: [], defaults: { is_enabled: false, threshold_amount: "120000.00", currency_code: "NGN" } });
+      }
       if (url.pathname.startsWith("/settings/")) return response({ items: [] });
       if (url.pathname === "/diagnostics/quote-audits") return response({ items: [], total: 0 });
       return response({});
@@ -254,7 +263,7 @@ describe("route-owned Cart Titan frontend", () => {
     ["/finance-review", "Finance review"],
     ["/exports", "Operational packets"],
     ["/customer-comms", "Order notification trace"],
-    ["/settings", "Delivery partners"],
+    ["/settings", "Operational settings and routing control."],
     ["/diagnostics", "Quote and integration audits"],
   ])("renders %s through the React shell", async (path, title) => {
     renderRoute(path);
@@ -288,6 +297,33 @@ describe("route-owned Cart Titan frontend", () => {
 
     expect(await screen.findByText("Restricted workspace")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText("Quote and integration audits")).not.toBeInTheDocument());
+  });
+
+  it("lets admins configure free delivery without code changes", async () => {
+    renderRoute("/settings");
+
+    fireEvent.click(await screen.findByRole("button", { name: /Free delivery/ }));
+
+    expect(await screen.findByText("Default 120000.00 NGN")).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("Free delivery threshold")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "On" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Off" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "On" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save free delivery policy" }));
+
+    await waitFor(() => {
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
+      const saveCall = calls.find(([input, init]) => String(input).endsWith("/settings/free-delivery-policy") && init?.method === "PATCH");
+      expect(saveCall).toBeTruthy();
+      expect(JSON.parse(String(saveCall?.[1]?.body))).toMatchObject({
+        store_code: "trr",
+        channel_code: "woocommerce",
+        is_enabled: true,
+        threshold_amount: "120000.00",
+        currency_code: "NGN",
+      });
+    });
   });
 
   it("shows the login page when there is no active session", async () => {
@@ -393,6 +429,19 @@ describe("route-owned Cart Titan frontend", () => {
     expect(queueLayout?.firstElementChild).toBe(queueRail);
     expect(queueLayout?.children[1]).toBe(queueMain);
     expect(queueMain?.firstElementChild).toBe(queueControls);
+  });
+
+  it("closes queue filter dropdowns when clicking outside", async () => {
+    installFetchMock(fullAccessUser, queueWithItem);
+    const { container } = renderRoute("/orders");
+
+    fireEvent.click(await screen.findByText("Fulfillment: All"));
+    const dropdown = container.querySelector(".filter-dropdown");
+    expect(dropdown).toHaveAttribute("open");
+
+    fireEvent.pointerDown(document.body);
+
+    await waitFor(() => expect(dropdown).not.toHaveAttribute("open"));
   });
 
   it("opens order detail as a routed full page, not a drawer", async () => {

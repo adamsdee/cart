@@ -291,6 +291,57 @@ def test_ymir_ingest_sets_locker_pickup_route_to_deposit_required() -> None:
     app.dependency_overrides.clear()
 
 
+def test_ymir_ingest_preserves_abuja_fez_locker_pickup_route() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "433741",
+        "canonical_ref": "woo_order:433741",
+        "occurred_at": "2026-08-27T10:30:00",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "433741",
+            "occurred_at": "2026-08-27T10:30:00",
+            "route_code": "abuja_fez_locker_pickup",
+            "route_name": "Abuja Fez Locker Pickup",
+            "fulfillment_method_code": "locker_pickup",
+            "fulfillment_mode": "locker_pickup",
+            "service_level_code": "locker",
+            "provider_hint": "fez",
+            "locker_location_code": "abuja_maitama_ap_locker",
+            "locker_location_label": "AP Filling Station, Maitama",
+            "state_code": "FC",
+            "coverage_code": "interstate",
+            "customer": {"name": "Jane Doe", "email": "jane@example.com", "phone": "08000000000"},
+            "line_items": [{"sku": "SKU123", "quantity": 1.0, "unit_price": 4500.0, "name": "CeraVe Cream 200ml"}],
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=payload)
+
+    assert response.status_code == 202
+    operation = session.query(OrderOperation).one()
+    assert operation.route_code == "abuja_fez_locker_pickup"
+    assert operation.pickup_location_code == "abuja_maitama_ap_locker"
+    assert operation.pickup_location_label == "AP Filling Station, Maitama"
+    assert operation.service_level_code == "locker"
+    assert operation.coverage_code == "interstate"
+    route = session.query(FulfillmentRoute).filter(FulfillmentRoute.route_code == "abuja_fez_locker_pickup").one()
+    assert route.handover_mode == "pickup"
+    assert route.provider_fulfillment_method_code == "locker_pickup"
+    assert route.pickup_readiness_policy == "deposit_required"
+
+    app.dependency_overrides.clear()
+
+
 def test_ymir_ingest_does_not_infer_coverage_from_state_without_area_mapping() -> None:
     engine = build_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)

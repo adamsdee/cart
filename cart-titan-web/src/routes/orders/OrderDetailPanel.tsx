@@ -8,6 +8,7 @@ import { ErrorState, LoadingState } from "../../shared/ui/StateViews";
 import { canFinanceLane, hasPermission } from "../../app/access";
 import { useAuth } from "../../shared/auth/AuthContext";
 import { getPrintBlockReason, getPrintReadiness, openPackingSlipPdf } from "../../shared/orders/packingSlips";
+import { CloseableDetails } from "../../shared/ui/CloseableDetails";
 
 type Props = {
   orderId: string;
@@ -376,7 +377,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
 
   const renderActionMenu = () =>
     actionMenuVisible ? (
-      <details className="order-detail-menu" data-order-action-menu>
+      <CloseableDetails className="order-detail-menu" dataset={{ "data-order-action-menu": "" }}>
         <summary className="icon-btn" aria-label="More actions">⋯</summary>
         <div className="order-detail-menu-panel">
           {workflowActions.length ? (
@@ -452,7 +453,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
             </details>
           ) : null}
         </div>
-      </details>
+      </CloseableDetails>
     ) : null;
 
   const renderWorkflowCard = () => {

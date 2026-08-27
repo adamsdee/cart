@@ -11,6 +11,7 @@ import { ErrorState, LoadingState } from "../../shared/ui/StateViews";
 import { hasPermission } from "../../app/access";
 import { useAuth } from "../../shared/auth/AuthContext";
 import { getPrintBlockReason, openPackingSlipPdf } from "../../shared/orders/packingSlips";
+import { CloseableDetails, closeContainingDetails } from "../../shared/ui/CloseableDetails";
 
 type QueueKind = "orders" | "logistics" | "finance";
 
@@ -111,7 +112,7 @@ const FilterDropdown = ({
   if (!options.length) return null;
 
   return (
-    <details className="filter-dropdown">
+    <CloseableDetails className="filter-dropdown">
       <summary>
         <span>{filterSummary(label, selected, options)}</span>
         {selected.length ? <strong>{selected.length}</strong> : null}
@@ -132,7 +133,7 @@ const FilterDropdown = ({
           );
         })}
       </div>
-    </details>
+    </CloseableDetails>
   );
 };
 
@@ -149,7 +150,7 @@ const DateFilterDropdown = ({
 }) => {
   const isActive = Boolean(dateFrom || dateTo);
   return (
-    <details className="filter-dropdown date-dropdown">
+    <CloseableDetails className="filter-dropdown date-dropdown">
       <summary>
         <span>{isActive ? "Dates: Set" : "Dates: All"}</span>
         {isActive ? <strong>Set</strong> : null}
@@ -158,13 +159,14 @@ const DateFilterDropdown = ({
         event.preventDefault();
         const form = new FormData(event.currentTarget);
         onApply(String(form.get("date_from") || ""), String(form.get("date_to") || ""));
+        closeContainingDetails(event.currentTarget);
       }}>
         <input name="date_from" type="date" defaultValue={dateFrom} aria-label="From" />
         <input name="date_to" type="date" defaultValue={dateTo} aria-label="To" />
         <button className="dub-button dub-button-outline" type="submit">Apply</button>
-        {isActive ? <button className="dub-button dub-button-outline" type="button" onClick={onClear}>Clear</button> : null}
+        {isActive ? <button className="dub-button dub-button-outline" type="button" onClick={(event) => { onClear(); closeContainingDetails(event.currentTarget); }}>Clear</button> : null}
       </form>
-    </details>
+    </CloseableDetails>
   );
 };
 
