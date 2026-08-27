@@ -190,4 +190,28 @@ jobs:
               else:
                   print(f"{key}=SET({len(value)})" if value else f"{key}=EMPTY")
           PY
+
+          docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T cart-titan-api python - <<'PY'
+          from app.config import get_settings
+
+          settings = get_settings()
+          values = {
+              "runtime.fez_api_base_url": settings.fez_api_base_url,
+              "runtime.fez_user_id": settings.fez_user_id,
+              "runtime.fez_password": settings.fez_password,
+              "runtime.fez_secret_key": settings.fez_secret_key,
+              "runtime.fez_sender_name": settings.fez_sender_name,
+              "runtime.fez_sender_phone": settings.fez_sender_phone,
+              "runtime.fez_sender_address": settings.fez_sender_address,
+              "runtime.fez_auto_submit_enabled": settings.fez_auto_submit_enabled,
+              "runtime.fez_webhook_secret": settings.fez_webhook_secret,
+          }
+          for key, value in values.items():
+              if isinstance(value, bool):
+                  print(f"{key}={str(value).lower()}")
+              elif value:
+                  print(f"{key}=SET({len(value)})")
+              else:
+                  print(f"{key}=EMPTY")
+          PY
           EOF
