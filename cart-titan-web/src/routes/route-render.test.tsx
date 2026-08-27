@@ -166,7 +166,30 @@ const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueRe
       if (url.pathname.endsWith("/feedback-requests")) return response({ public_url: "https://feedback.example/orders/BB-100" });
       if (url.pathname === "/exports/manifest") return response({ workspace: "exports", access_rule: "queue.read", items: [], message: "No exports yet." });
       if (url.pathname === "/productivity/kpis") return response({ metrics: [], kpis: [] });
-      if (url.pathname === "/productivity/summary") return response({ start_date: "2026-08-26", end_date: "2026-08-26", day_count: 1, teams: [] });
+      if (url.pathname === "/productivity/summary") return response({
+        start_date: "2026-08-26",
+        end_date: "2026-08-26",
+        day_count: 1,
+        teams: [
+          {
+            team_code: "order_processing",
+            team_label: "Order Processing",
+            total_actions: 7,
+            metrics: [],
+            actors: [
+              {
+                actor_ref: "amaka@buybetter.ng",
+                total_actions: 7,
+                metrics: [
+                  { metric_code: "slips_printed", metric_label: "Slips printed", actual_value: 3 },
+                  { metric_code: "orders_picked", metric_label: "Orders picked", actual_value: 2 },
+                  { metric_code: "qc_passed", metric_label: "QC passed", actual_value: 2 },
+                ],
+              },
+            ],
+          },
+        ],
+      });
       if (url.pathname.startsWith("/settings/")) return response({ items: [] });
       if (url.pathname === "/diagnostics/quote-audits") return response({ items: [], total: 0 });
       return response({});
@@ -224,7 +247,7 @@ describe("route-owned Cart Titan frontend", () => {
   });
 
   it.each([
-    ["/", "Today in Cart Titan"],
+    ["/", "Operations overview"],
     ["/orders", "Orders"],
     ["/logistics", "Logistics"],
     ["/productivity", "Team KPI performance"],
@@ -237,6 +260,25 @@ describe("route-owned Cart Titan frontend", () => {
     renderRoute(path);
 
     expect(await screen.findByRole("heading", { name: title, level: 1 })).toBeInTheDocument();
+  });
+
+  it("renders the redesigned overview from existing Cart Titan endpoints", async () => {
+    installFetchMock(fullAccessUser, queueWithItem);
+    renderRoute("/");
+
+    expect(await screen.findByRole("heading", { name: "Operations overview", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText("Operational scorecard")).toBeInTheDocument();
+    expect(await screen.findByText("Live activity")).toBeInTheDocument();
+    expect(await screen.findByText("Order processing")).toBeInTheDocument();
+    expect(await screen.findByText("amaka@buybetter.ng")).toBeInTheDocument();
+
+    await waitFor(() => {
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
+      expect(calls.some((url) => url.includes("/overview"))).toBe(true);
+      expect(calls.some((url) => url.includes("/orders?bucket=needs_printing"))).toBe(true);
+      expect(calls.some((url) => url.includes("/deliveries?bucket=ready"))).toBe(true);
+      expect(calls.some((url) => url.includes("/productivity/summary"))).toBe(true);
+    });
   });
 
   it("shows a blocked state when a user reaches a restricted route", async () => {
