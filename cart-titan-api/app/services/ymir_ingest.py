@@ -150,7 +150,6 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     _replace_operation_lines(db, operation=operation, line_items=line_items)
     if reconciliation_block_reasons:
         _attempt_auto_source_reconciliation(db, operation=operation, occurred_at=occurred_at)
-    _maybe_submit_fez_locker_order(db, operation=operation, actor_ref="ymir_ingest")
     db.commit()
     return operation.id, True
 
@@ -355,8 +354,6 @@ def _update_existing_operation_from_ymir(
         db.commit()
     if allow_auto_reconcile and operation.current_status == "needs_reconciliation":
         _attempt_auto_source_reconciliation(db, operation=operation, occurred_at=occurred_at)
-    _maybe_submit_fez_locker_order(db, operation=operation, actor_ref="ymir_ingest")
-
 
 def retry_ymir_source_reconciliation(
     db: Session,
@@ -958,13 +955,3 @@ def _resolve_delivery_address_snapshot(payload: dict) -> dict[str, str]:
             return cleaned
     return {}
 
-
-def _maybe_submit_fez_locker_order(db: Session, *, operation: OrderOperation, actor_ref: str) -> None:
-    try:
-        from app.services.fez_locker import auto_submit_fez_locker_order
-
-        auto_submit_fez_locker_order(db, operation=operation, actor_ref=actor_ref)
-    except Exception:
-        # Woo has already accepted the order by the time this path runs; failures
-        # must be recorded by the FEZ service instead of breaking order ingest.
-        return
