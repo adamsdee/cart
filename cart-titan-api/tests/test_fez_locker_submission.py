@@ -204,19 +204,14 @@ def test_fez_locker_submit_uses_approved_locker_id_and_is_idempotent(monkeypatch
     app.dependency_overrides.clear()
 
 
-def test_woo_ingest_auto_submits_fez_locker_order_when_enabled(monkeypatch) -> None:
+def test_woo_ingest_preserves_fez_locker_order_without_provider_submission(monkeypatch) -> None:
     session = _build_session()
     _seed_fez_foundation(session)
     client = _client(session)
     monkeypatch.setattr("app.services.fez_locker.get_settings", lambda: _settings(auto_submit=True))
 
     def fake_post(url, **kwargs):
-        if str(url).endswith("/user/authenticate"):
-            return httpx.Response(200, json={"status": "Success", "authDetails": {"authToken": "token"}})
-        payload = kwargs["json"][0]
-        assert payload["lockerID"] == "2100016566"
-        assert payload["recipientPhone"] == "08111111111"
-        return httpx.Response(200, json={"status": "Success", "orderNos": {"520000": "FEZ-520000"}})
+        raise AssertionError(f"Woo ingest must not submit FEZ locker orders during ingest: {url}")
 
     monkeypatch.setattr("app.services.fez_locker.httpx.post", fake_post)
     response = client.post(
@@ -248,12 +243,44 @@ def test_woo_ingest_auto_submits_fez_locker_order_when_enabled(monkeypatch) -> N
     operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "520000").one()
     assert operation.customer_email == "auto@example.com"
     assert operation.customer_phone == "08111111111"
+    assert operation.route_code == "abuja_fez_locker_pickup"
+    assert operation.pickup_location_code == "abuja_apo_ap_locker"
+    assert session.query(ProviderOrderSubmission).filter(ProviderOrderSubmission.order_operation_id == operation.id).count() == 0
+    app.dependency_overrides.clear()
+
+
+def test_mark_ready_auto_submits_fez_locker_order_when_enabled(monkeypatch) -> None:
+    session = _build_session()
+    _seed_auth(session)
+    operation = _seed_fez_foundation(session, current_status="picked")
+    client = _client(session)
+    _login(client)
+    monkeypatch.setattr("app.services.fez_locker.get_settings", lambda: _settings(auto_submit=True))
+
+    def fake_post(url, **kwargs):
+        if str(url).endswith("/user/authenticate"):
+            return httpx.Response(
+                200,
+                json={"status": "Success", "authDetails": {"authToken": "token"}, "orgDetails": {"secret-key": "secret"}},
+            )
+        payload = kwargs["json"][0]
+        assert payload["lockerID"] == "2100016566"
+        assert payload["recipientPhone"] == "08123456789"
+        assert payload["uniqueID"] == "519999"
+        return httpx.Response(200, json={"status": "Success", "orderNos": {"519999": "FEZ-519999"}})
+
+    monkeypatch.setattr("app.services.fez_locker.httpx.post", fake_post)
+    response = client.post(f"/orders/{operation.id}/mark-ready", json={"qc_note": "packed"})
+
+    assert response.status_code == 200
+    session.refresh(operation)
+    assert operation.current_status == "ready"
     submission = session.query(ProviderOrderSubmission).filter(ProviderOrderSubmission.order_operation_id == operation.id).one()
     assert submission.submission_status == "succeeded"
-    assert submission.provider_reference == "FEZ-520000"
+    assert submission.provider_location_id == "2100016566"
+    assert submission.provider_reference == "FEZ-519999"
+    assert session.query(FulfillmentEvent).filter(FulfillmentEvent.event_type == "locker_deposit_required").count() == 1
 
-    _seed_auth(session)
-    _login(client)
     detail = client.get(f"/orders/{operation.id}")
     assert detail.status_code == 200
     provider_submissions = detail.json()["provider_order_submissions"]
@@ -262,11 +289,11 @@ def test_woo_ingest_auto_submits_fez_locker_order_when_enabled(monkeypatch) -> N
             "id": str(submission.id),
             "provider_code": "fez",
             "provider_location_id": "2100016566",
-            "provider_reference": "FEZ-520000",
+            "provider_reference": "FEZ-519999",
             "submission_status": "succeeded",
             "attempt_count": 1,
             "failure_reason": None,
-            "submitted_by": "ymir_ingest",
+            "submitted_by": "ops@buybetter.ng",
             "submitted_at": submission.submitted_at.isoformat().replace("+00:00", "Z"),
             "last_attempted_at": submission.last_attempted_at.isoformat().replace("+00:00", "Z"),
         }

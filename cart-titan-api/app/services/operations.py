@@ -1052,6 +1052,7 @@ def mark_ready(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_r
         ),
     )
     _transition_operation(db, context.operation, "ready", "qc_passed", auth.email, qc_note)
+    _maybe_auto_submit_ready_fez_locker_order(db, operation=context.operation, actor_ref=auth.email)
     if _is_pickup_fulfillment_method(_resolve_required_fulfillment_method_code(route)):
         readiness_policy = _pickup_readiness_policy(context.operation, route)
         if readiness_policy == "immediate":
@@ -1072,8 +1073,18 @@ def mark_ready(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_r
             actor_ref=auth.email,
             note=qc_note or _pickup_pending_note(context.operation, route),
         )
+        db.commit()
         return
     db.commit()
+
+
+def _maybe_auto_submit_ready_fez_locker_order(db: Session, *, operation: OrderOperation, actor_ref: str) -> None:
+    try:
+        from app.services.fez_locker import auto_submit_fez_locker_order
+
+        auto_submit_fez_locker_order(db, operation=operation, actor_ref=actor_ref)
+    except Exception:
+        logger.exception("FEZ locker auto-submit failed for operation %s", operation.id)
 
 
 def return_for_rework(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_reason_code: str | None = None, qc_note: str | None = None) -> None:
