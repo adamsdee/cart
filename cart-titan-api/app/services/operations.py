@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 import logging
 from uuid import UUID
@@ -58,6 +58,8 @@ from app.schemas.operations import (
     CustomerCommsSummaryResponse,
     DeliveryAssignmentOptionResponse,
     DeliveryAssignmentOptionsResponse,
+    DeliveryMappingOptionResponse,
+    DeliveryMappingOptionsResponse,
     FulfillmentFilterSummary,
     OrderDetailResponse,
     OrderLineResponse,
@@ -65,6 +67,7 @@ from app.schemas.operations import (
     OrderSourceReconciliationRetryResponse,
     PaymentSnapshotResponse,
     PickupWorkspaceLookupResponse,
+    ProviderOrderSubmissionResponse,
     ProviderWorkspaceOrderResponse,
     ProviderWorkspaceOrdersResponse,
     QueueBucketSummary,
@@ -168,6 +171,11 @@ FULFILLMENT_FILTER_DEFINITIONS = (
     ("pickup", "Pickup"),
 )
 
+SERVICE_LEVEL_FILTER_DEFINITIONS = (
+    ("all", "All service levels"),
+    ("same_day", "Same-day"),
+)
+
 FULFILLMENT_GROUP_LABELS = {
     "delivery": "Delivery",
     "pickup": "Pickup",
@@ -209,22 +217,38 @@ def list_orders_queue(
     bucket: str,
     search: str | None = None,
     fulfillment: str | None = None,
+    service_level: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
     limit: int = 100,
     offset: int = 0,
-) -> tuple[list[QueueBucketSummary], list[OrderQueueItem], int, list[FulfillmentFilterSummary]]:
+) -> tuple[list[QueueBucketSummary], list[OrderQueueItem], int, list[FulfillmentFilterSummary], list[FulfillmentFilterSummary]]:
     if bucket in FINANCE_QUEUE_BUCKETS:
-        return list_finance_orders_queue(db, auth=auth, bucket=bucket, search=search, fulfillment=fulfillment, limit=limit, offset=offset)
+        return list_finance_orders_queue(
+            db,
+            auth=auth,
+            bucket=bucket,
+            search=search,
+            fulfillment=fulfillment,
+            service_level=service_level,
+            date_from=date_from,
+            date_to=date_to,
+            limit=limit,
+            offset=offset,
+        )
     if bucket not in ORDER_QUEUE_BUCKETS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown queue bucket")
     if not can_access_orders_workspace(auth):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
-    operations = list_order_operations(db, search=search)
+    operations = _filter_operations_by_placed_date(list_order_operations(db, search=search), date_from=date_from, date_to=date_to)
     contexts = list_contexts_for_operations(db, operations)
     normalized_fulfillment = _normalize_fulfillment_filter(fulfillment)
+    normalized_service_level = _normalize_service_level_filter(service_level)
 
     visible_buckets = _visible_order_buckets(auth)
     counts = {key: 0 for key in visible_buckets}
     fulfillment_counts = {key: 0 for key, _ in FULFILLMENT_FILTER_DEFINITIONS}
+    service_level_counts = {key: 0 for key, _ in SERVICE_LEVEL_FILTER_DEFINITIONS}
     items: list[OrderQueueItem] = []
     total = 0
     route_cache: dict[str, FulfillmentRoute | None] = {}
@@ -248,6 +272,12 @@ def list_orders_queue(
         fulfillment_counts[fulfillment_display.group_code] = fulfillment_counts.get(fulfillment_display.group_code, 0) + 1
         if not _matches_fulfillment_filter(fulfillment_display.group_code, normalized_fulfillment):
             continue
+        service_level_counts["all"] += 1
+        service_level_key = _service_level_filter_key(operation.service_level_code)
+        if service_level_key:
+            service_level_counts[service_level_key] = service_level_counts.get(service_level_key, 0) + 1
+        if not _matches_service_level_filter(operation.service_level_code, normalized_service_level):
+            continue
         total += 1
         if total <= offset or len(items) >= limit:
             continue
@@ -257,7 +287,13 @@ def list_orders_queue(
         QueueBucketSummary(key=key, label=QUEUE_LABELS[key], count=counts.get(key, 0), is_visible=True)
         for key in visible_buckets
     ]
-    return summaries, items, total, _build_fulfillment_filter_summaries(fulfillment_counts)
+    return (
+        summaries,
+        items,
+        total,
+        _build_fulfillment_filter_summaries(fulfillment_counts),
+        _build_service_level_filter_summaries(service_level_counts),
+    )
 
 
 def list_finance_orders_queue(
@@ -267,22 +303,27 @@ def list_finance_orders_queue(
     bucket: str,
     search: str | None = None,
     fulfillment: str | None = None,
+    service_level: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
     limit: int = 100,
     offset: int = 0,
-) -> tuple[list[QueueBucketSummary], list[OrderQueueItem], int, list[FulfillmentFilterSummary]]:
+) -> tuple[list[QueueBucketSummary], list[OrderQueueItem], int, list[FulfillmentFilterSummary], list[FulfillmentFilterSummary]]:
     if bucket not in FINANCE_QUEUE_BUCKETS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown queue bucket")
     if not _can_view_finance_lane(auth):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
 
-    operations = list_order_operations(db, search=search)
+    operations = _filter_operations_by_placed_date(list_order_operations(db, search=search), date_from=date_from, date_to=date_to)
     contexts = list_contexts_for_operations(db, operations)
     normalized_fulfillment = _normalize_fulfillment_filter(fulfillment)
+    normalized_service_level = _normalize_service_level_filter(service_level)
 
     counts = {"finance_all": 0, "finance_review": 0}
     for key in FINANCE_QUEUE_BUCKETS[2:]:
         counts[key] = 0
     fulfillment_counts = {key: 0 for key, _ in FULFILLMENT_FILTER_DEFINITIONS}
+    service_level_counts = {key: 0 for key, _ in SERVICE_LEVEL_FILTER_DEFINITIONS}
     items: list[OrderQueueItem] = []
     total = 0
     route_cache: dict[str, FulfillmentRoute | None] = {}
@@ -308,6 +349,12 @@ def list_finance_orders_queue(
         fulfillment_counts[fulfillment_display.group_code] = fulfillment_counts.get(fulfillment_display.group_code, 0) + 1
         if not _matches_fulfillment_filter(fulfillment_display.group_code, normalized_fulfillment):
             continue
+        service_level_counts["all"] += 1
+        service_level_key = _service_level_filter_key(operation.service_level_code)
+        if service_level_key:
+            service_level_counts[service_level_key] = service_level_counts.get(service_level_key, 0) + 1
+        if not _matches_service_level_filter(operation.service_level_code, normalized_service_level):
+            continue
         total += 1
         if total <= offset or len(items) >= limit:
             continue
@@ -317,7 +364,13 @@ def list_finance_orders_queue(
         QueueBucketSummary(key=key, label=QUEUE_LABELS[key], count=counts[key], is_visible=True)
         for key in FINANCE_QUEUE_BUCKETS
     ]
-    return summaries, items, total, _build_fulfillment_filter_summaries(fulfillment_counts)
+    return (
+        summaries,
+        items,
+        total,
+        _build_fulfillment_filter_summaries(fulfillment_counts),
+        _build_service_level_filter_summaries(service_level_counts),
+    )
 
 
 def list_deliveries_queue(
@@ -327,18 +380,23 @@ def list_deliveries_queue(
     bucket: str,
     search: str | None = None,
     fulfillment: str | None = None,
+    service_level: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
     limit: int = 100,
     offset: int = 0,
-) -> tuple[list[QueueBucketSummary], list[OrderQueueItem], int, list[FulfillmentFilterSummary]]:
+) -> tuple[list[QueueBucketSummary], list[OrderQueueItem], int, list[FulfillmentFilterSummary], list[FulfillmentFilterSummary]]:
     if bucket not in DELIVERY_QUEUE_BUCKETS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown delivery bucket")
     if not can_access_logistics_workspace(auth):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
-    operations = list_order_operations(db, search=search)
+    operations = _filter_operations_by_placed_date(list_order_operations(db, search=search), date_from=date_from, date_to=date_to)
     contexts = list_contexts_for_operations(db, operations)
     normalized_fulfillment = _normalize_fulfillment_filter(fulfillment)
+    normalized_service_level = _normalize_service_level_filter(service_level)
     counts = {key: 0 for key in DELIVERY_QUEUE_BUCKETS}
     fulfillment_counts = {key: 0 for key, _ in FULFILLMENT_FILTER_DEFINITIONS}
+    service_level_counts = {key: 0 for key, _ in SERVICE_LEVEL_FILTER_DEFINITIONS}
     items: list[OrderQueueItem] = []
     total = 0
     route_cache: dict[str, FulfillmentRoute | None] = {}
@@ -361,6 +419,12 @@ def list_deliveries_queue(
         fulfillment_counts[fulfillment_display.group_code] = fulfillment_counts.get(fulfillment_display.group_code, 0) + 1
         if not _matches_fulfillment_filter(fulfillment_display.group_code, normalized_fulfillment):
             continue
+        service_level_counts["all"] += 1
+        service_level_key = _service_level_filter_key(operation.service_level_code)
+        if service_level_key:
+            service_level_counts[service_level_key] = service_level_counts.get(service_level_key, 0) + 1
+        if not _matches_service_level_filter(operation.service_level_code, normalized_service_level):
+            continue
         total += 1
         if total <= offset or len(items) >= limit:
             continue
@@ -369,7 +433,13 @@ def list_deliveries_queue(
         QueueBucketSummary(key=key, label=QUEUE_LABELS[key], count=counts[key], is_visible=True)
         for key in DELIVERY_QUEUE_BUCKETS
     ]
-    return summaries, items, total, _build_fulfillment_filter_summaries(fulfillment_counts)
+    return (
+        summaries,
+        items,
+        total,
+        _build_fulfillment_filter_summaries(fulfillment_counts),
+        _build_service_level_filter_summaries(service_level_counts),
+    )
 
 
 def list_provider_workspace_orders(db: Session, *, auth: AuthContext) -> ProviderWorkspaceOrdersResponse:
@@ -400,6 +470,7 @@ def list_provider_workspace_orders(db: Session, *, auth: AuthContext) -> Provide
                 current_status=context.operation.current_status,
                 latest_provider_code=latest_assignment.provider_code,
                 provider_assignment_id=latest_assignment.id,
+                provider_instruction=latest_assignment.note,
                 actual_delivery_cost_amount=latest_assignment.actual_delivery_cost_amount,
             )
         )
@@ -631,6 +702,21 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
             )
             for row in context.payment_snapshots
         ],
+        provider_order_submissions=[
+            ProviderOrderSubmissionResponse(
+                id=row.id,
+                provider_code=row.provider_code,
+                provider_location_id=row.provider_location_id,
+                provider_reference=row.provider_reference,
+                submission_status=row.submission_status,
+                attempt_count=row.attempt_count,
+                failure_reason=row.failure_reason,
+                submitted_by=row.submitted_by,
+                submitted_at=row.submitted_at,
+                last_attempted_at=row.last_attempted_at,
+            )
+            for row in context.provider_order_submissions
+        ],
         print_batch_ids=context.print_batch_ids,
         feedback=get_order_feedback_summary(db, order_operation_id=operation.id),
     )
@@ -683,6 +769,105 @@ def list_delivery_assignment_options(db: Session, *, order_operation_id: UUID) -
         required_coverage_code=required_coverage_code,
         items=items,
     )
+
+
+def list_delivery_mapping_options(db: Session, *, order_operation_id: UUID) -> DeliveryMappingOptionsResponse:
+    context = _require_operation_context(db, order_operation_id)
+    operation = context.operation
+    query = (
+        db.query(DeliveryArea)
+        .filter(DeliveryArea.store_code == operation.storefront_code)
+        .filter(DeliveryArea.is_active.is_(True))
+    )
+    if operation.state_code:
+        query = query.filter(DeliveryArea.state_code == operation.state_code)
+    areas = query.order_by(DeliveryArea.state_code.asc(), DeliveryArea.city_label.asc(), DeliveryArea.delivery_area_code.asc()).all()
+    if not areas and operation.state_code:
+        areas = (
+            db.query(DeliveryArea)
+            .filter(DeliveryArea.store_code == operation.storefront_code)
+            .filter(DeliveryArea.is_active.is_(True))
+            .order_by(DeliveryArea.state_code.asc(), DeliveryArea.city_label.asc(), DeliveryArea.delivery_area_code.asc())
+            .all()
+        )
+    return DeliveryMappingOptionsResponse(
+        order_operation_id=operation.id,
+        current_delivery_area_code=operation.delivery_area_code,
+        current_state_code=operation.state_code,
+        current_coverage_code=operation.coverage_code,
+        items=[
+            DeliveryMappingOptionResponse(
+                delivery_area_code=area.delivery_area_code,
+                delivery_area_label=area.city_label,
+                state_code=area.state_code,
+                coverage_code=_infer_coverage_code_from_area(area),
+                coverage_label=_coverage_label(_infer_coverage_code_from_area(area)),
+            )
+            for area in areas
+            if _infer_coverage_code_from_area(area)
+        ],
+    )
+
+
+def update_order_delivery_mapping(
+    db: Session,
+    *,
+    auth: AuthContext,
+    order_operation_id: UUID,
+    delivery_area_code: str,
+    coverage_code: str,
+    note: str | None = None,
+) -> None:
+    context = _require_operation_context(db, order_operation_id)
+    operation = context.operation
+    route = db.get(FulfillmentRoute, operation.route_code)
+    if _fulfillment_group_code(_resolve_required_fulfillment_method_code(route)) != "delivery":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="delivery mapping only applies to delivery orders")
+
+    normalized_area_code = str(delivery_area_code or "").strip()
+    normalized_coverage_code = str(coverage_code or "").strip()
+    if not normalized_area_code or not normalized_coverage_code:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="delivery area code and coverage code are required")
+
+    area = (
+        db.query(DeliveryArea)
+        .filter(DeliveryArea.store_code == operation.storefront_code)
+        .filter(DeliveryArea.delivery_area_code == normalized_area_code)
+        .filter(DeliveryArea.is_active.is_(True))
+        .first()
+    )
+    if area is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="delivery area code is not active for this storefront")
+
+    expected_coverage_code = _infer_coverage_code_from_area(area)
+    if not expected_coverage_code or normalized_coverage_code != expected_coverage_code:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="coverage code does not match the selected delivery area")
+
+    previous_status = operation.current_status
+    operation.delivery_area_code = area.delivery_area_code
+    operation.state_code = area.state_code
+    operation.coverage_code = expected_coverage_code
+    operation.reconciliation_block_reasons = [
+        reason for reason in (operation.reconciliation_block_reasons or []) if reason != "missing_delivery_mapping"
+    ]
+    if operation.current_status == "needs_reconciliation" and not operation.reconciliation_block_reasons:
+        operation.current_status = "needs_printing"
+        operation.is_actionable = operation.payment_state == "cleared" or _has_approved_zero_value_exception(operation)
+    operation.latest_operational_event_at = datetime.now(UTC)
+    create_fulfillment_event(
+        db,
+        FulfillmentEvent(
+            order_operation_id=operation.id,
+            event_type="delivery_mapping_updated",
+            from_status=previous_status,
+            to_status=operation.current_status,
+            actor_type="user",
+            actor_ref=auth.email,
+            note=note
+            or f"Delivery mapping set to {area.delivery_area_code} / {area.state_code} / {expected_coverage_code}.",
+        ),
+    )
+    db.commit()
 
 
 def get_timeline(db: Session, order_operation_id: UUID) -> list[TimelineEntry]:
@@ -1278,7 +1463,7 @@ def assign_provider(
     auth: AuthContext,
     order_operation_id: UUID,
     provider_code: str,
-    provider_mode: str,
+    provider_mode: str | None,
     estimated_delivery_cost_amount: Decimal | None,
     note: str | None,
 ) -> UUID:
@@ -1298,7 +1483,7 @@ def assign_provider(
     )
     if not is_supported:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=blocked_reason or "provider cannot be assigned")
-    if provider_mode != provider.provider_mode:
+    if provider_mode and provider_mode != provider.provider_mode:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="provider mode does not match provider configuration")
     row = create_provider_assignment(
         db,
@@ -1578,6 +1763,8 @@ def classify_order_bucket(context: OrderOperationContext) -> ClassifiedOperation
     if operation.current_status == "ready_to_pack":
         return ClassifiedOperation("ready_to_pack", None)
     blocked_reason = _delivery_mapping_blocked_reason(operation)
+    if blocked_reason and _has_printing_commercial_clearance(operation):
+        return ClassifiedOperation("needs_reconciliation", blocked_reason)
     if not _has_approved_zero_value_exception(operation) and (not operation.is_actionable or operation.payment_state != "cleared"):
         blocked_reason = "This order cannot move forward because payment is still on hold."
     return ClassifiedOperation("needs_printing", blocked_reason)
@@ -1688,6 +1875,10 @@ def _build_fulfillment_filter_summaries(counts: dict[str, int]) -> list[Fulfillm
     return [FulfillmentFilterSummary(key=key, label=label, count=counts.get(key, 0)) for key, label in FULFILLMENT_FILTER_DEFINITIONS]
 
 
+def _build_service_level_filter_summaries(counts: dict[str, int]) -> list[FulfillmentFilterSummary]:
+    return [FulfillmentFilterSummary(key=key, label=label, count=counts.get(key, 0)) for key, label in SERVICE_LEVEL_FILTER_DEFINITIONS]
+
+
 def _format_delivery_address_label(operation: OrderOperation) -> str | None:
     parts = [
         operation.delivery_address_line_1,
@@ -1701,14 +1892,74 @@ def _format_delivery_address_label(operation: OrderOperation) -> str | None:
     return ", ".join(normalized) or None
 
 
-def _normalize_fulfillment_filter(value: str | None) -> str:
-    normalized = str(value or "all").strip().lower() or "all"
+def _normalize_fulfillment_filter(value: str | None) -> tuple[str, ...]:
     allowed = {key for key, _ in FULFILLMENT_FILTER_DEFINITIONS}
-    return normalized if normalized in allowed else "all"
+    selected = tuple(
+        dict.fromkeys(
+            part.strip().lower()
+            for part in str(value or "").split(",")
+            if part.strip().lower() in allowed and part.strip().lower() != "all"
+        )
+    )
+    return selected or ("all",)
 
 
-def _matches_fulfillment_filter(group_code: str, requested: str) -> bool:
-    return requested == "all" or group_code == requested
+def _matches_fulfillment_filter(group_code: str, requested: tuple[str, ...]) -> bool:
+    return "all" in requested or group_code in requested
+
+
+def _normalize_service_level_filter(value: str | None) -> tuple[str, ...]:
+    allowed = {key for key, _ in SERVICE_LEVEL_FILTER_DEFINITIONS}
+    selected = tuple(
+        dict.fromkeys(
+            part.strip().lower()
+            for part in str(value or "").split(",")
+            if part.strip().lower() in allowed and part.strip().lower() != "all"
+        )
+    )
+    return selected or ("all",)
+
+
+def _service_level_filter_key(service_level_code: str | None) -> str | None:
+    normalized = str(service_level_code or "").strip().lower()
+    if normalized == "same_day":
+        return normalized
+    return None
+
+
+def _matches_service_level_filter(service_level_code: str | None, requested: tuple[str, ...]) -> bool:
+    return "all" in requested or _service_level_filter_key(service_level_code) in requested
+
+
+def _filter_operations_by_placed_date(
+    operations: list[OrderOperation],
+    *,
+    date_from: date | None,
+    date_to: date | None,
+) -> list[OrderOperation]:
+    if date_from is None and date_to is None:
+        return operations
+    return [
+        operation
+        for operation in operations
+        if _matches_placed_date_range(operation.placed_at, date_from=date_from, date_to=date_to)
+    ]
+
+
+def _matches_placed_date_range(
+    placed_at: datetime | None,
+    *,
+    date_from: date | None,
+    date_to: date | None,
+) -> bool:
+    if placed_at is None:
+        return False
+    placed_date = _as_utc(placed_at).astimezone(ZoneInfo("Africa/Lagos")).date()
+    if date_from is not None and placed_date < date_from:
+        return False
+    if date_to is not None and placed_date > date_to:
+        return False
+    return True
 
 
 def _fulfillment_group_code(method_code: str | None) -> str:
@@ -1932,6 +2183,30 @@ def _delivery_mapping_blocked_reason(operation: OrderOperation) -> str | None:
     if not operation.delivery_area_code or not operation.state_code or not operation.coverage_code:
         return "Delivery area mapping required before printing."
     return None
+
+
+def _has_printing_commercial_clearance(operation: OrderOperation) -> bool:
+    return bool(_has_approved_zero_value_exception(operation) or (operation.is_actionable and operation.payment_state == "cleared"))
+
+
+def _infer_coverage_code_from_area(area: DeliveryArea | None) -> str | None:
+    if area and area.zone_group_code in {"lagos_mainland", "lagos_island", "interstate", "international"}:
+        return area.zone_group_code
+    if area is not None:
+        return "interstate"
+    return None
+
+
+def _coverage_label(value: str | None) -> str:
+    if not value:
+        return "Not mapped"
+    labels = {
+        "lagos_mainland": "Lagos Mainland",
+        "lagos_island": "Lagos Island",
+        "interstate": "Interstate",
+        "international": "International",
+    }
+    return labels.get(value, _title_case(value))
 
 
 def _build_overdue_timeline_entries(
@@ -2596,7 +2871,10 @@ def _has_approved_zero_value_exception(operation: OrderOperation) -> bool:
 
 
 def _reconciliation_blocked_reason(operation: OrderOperation) -> str:
-    reasons = [str(reason).replace("_", " ") for reason in (operation.reconciliation_block_reasons or [])]
+    labels = {
+        "missing_delivery_mapping": "delivery area mapping required before printing",
+    }
+    reasons = [labels.get(str(reason), str(reason).replace("_", " ")) for reason in (operation.reconciliation_block_reasons or [])]
     if not reasons:
         return "This order needs source reconciliation before fulfillment."
     return "This order needs source reconciliation before fulfillment: " + ", ".join(reasons)

@@ -6,6 +6,7 @@ from app.models.operations import (
     DeliveryAreaAlias,
     DeliveryFallbackRule,
     DeliveryPriceRule,
+    FreeDeliveryPolicy,
     DeliveryQuoteAudit,
     DeliveryRouteEligibility,
     DeliveryPricingRule,
@@ -26,6 +27,7 @@ from app.models.operations import (
     ProviderContractDocument,
     ProviderAllowedRoute,
     ProviderAssignment,
+    ProviderOrderSubmission,
     ProviderStatusUpdate,
     ReferenceLga,
     ReferenceState,
@@ -33,6 +35,7 @@ from app.models.operations import (
     RouteProofPolicy,
     SameDayEligibilityPolicy,
 )
+from app.models.productivity import ProductivityKpi
 from app.models.resolutions import (
     PaymentTransactionSnapshot,
     ResolutionCase,
@@ -53,6 +56,7 @@ __all__ = [
     "DeliveryAreaAlias",
     "DeliveryFallbackRule",
     "DeliveryPriceRule",
+    "FreeDeliveryPolicy",
     "DeliveryQuoteAudit",
     "DeliveryRouteEligibility",
     "DeliveryPricingRule",
@@ -74,7 +78,9 @@ __all__ = [
     "ProviderContractDocument",
     "ProviderAllowedRoute",
     "ProviderAssignment",
+    "ProviderOrderSubmission",
     "ProviderStatusUpdate",
+    "ProductivityKpi",
     "ReferenceLga",
     "ReferenceState",
     "QualityCheck",

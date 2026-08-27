@@ -61,6 +61,18 @@ class RuntimeSettings(BaseSettings):
     object_storage_public_base_url: str | None = Field(default=None, validation_alias="OBJECT_STORAGE_PUBLIC_BASE_URL")
     object_storage_use_path_style: bool = Field(default=False, validation_alias="OBJECT_STORAGE_USE_PATH_STYLE")
     delivery_rules_workbook_path: str | None = None
+    fez_api_base_url: str | None = None
+    fez_user_id: str | None = None
+    fez_password: str | None = None
+    fez_secret_key: str | None = None
+    fez_sender_name: str | None = None
+    fez_sender_phone: str | None = None
+    fez_sender_state: str = "Lagos"
+    fez_sender_address: str | None = None
+    fez_default_weight: int = 1
+    fez_request_timeout_seconds: int = 30
+    fez_auto_submit_enabled: bool = False
+    fez_webhook_secret: str | None = None
     build_git_sha: str = "unknown"
     build_timestamp_utc: str = "unknown"
     api_contract_version: str = DEFAULT_API_CONTRACT_VERSION

@@ -270,6 +270,61 @@ def test_login_me_and_orders_queue_are_role_gated() -> None:
         assert blocked.status_code == 403
 
 
+def test_missing_delivery_mapping_moves_to_reconciliation_until_customer_service_fixes_it() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.delivery_area_code = None
+        operation.coverage_code = None
+        session.commit()
+
+        cs = _client_with_seed(session)
+        _login(cs, "cs@buybetter.ng")
+
+        reconciliation = cs.get("/orders?bucket=needs_reconciliation")
+        assert reconciliation.status_code == 200
+        reconciliation_body = reconciliation.json()
+        assert reconciliation_body["total"] == 1
+        assert reconciliation_body["items"][0]["id"] == str(operation.id)
+        assert reconciliation_body["items"][0]["blocked_reason"] == "Delivery area mapping required before printing."
+
+        needs_printing = cs.get("/orders?bucket=needs_printing")
+        assert needs_printing.status_code == 200
+        assert needs_printing.json()["total"] == 0
+
+        options = cs.get(f"/orders/{operation.id}/delivery-mapping-options")
+        assert options.status_code == 200
+        assert options.json()["items"] == [
+            {
+                "delivery_area_code": "yaba",
+                "delivery_area_label": "Yaba",
+                "state_code": "LA",
+                "coverage_code": "lagos_mainland",
+                "coverage_label": "Lagos Mainland",
+            }
+        ]
+
+        updated = cs.post(
+            f"/orders/{operation.id}/delivery-mapping",
+            json={
+                "delivery_area_code": "yaba",
+                "coverage_code": "lagos_mainland",
+                "note": "Corrected from CS queue.",
+            },
+        )
+        assert updated.status_code == 200
+
+        session.refresh(operation)
+        assert operation.delivery_area_code == "yaba"
+        assert operation.state_code == "LA"
+        assert operation.coverage_code == "lagos_mainland"
+        assert operation.current_status == "needs_printing"
+
+        ready_to_print = cs.get("/orders?bucket=needs_printing")
+        assert ready_to_print.status_code == 200
+        assert ready_to_print.json()["total"] == 1
+        assert ready_to_print.json()["items"][0]["blocked_reason"] is None
+
+
 def test_order_bucket_visibility_is_shaped_by_role() -> None:
     with _build_session() as session:
         operation = _seed_foundation(session)
@@ -1035,7 +1090,7 @@ def test_dispatch_handover_provider_update_and_delivery_cost_flow() -> None:
 
         assigned = dispatch.post(
             f"/deliveries/{operation.id}/assign-provider",
-            json={"provider_code": "fez", "provider_mode": "sheet_update", "estimated_delivery_cost_amount": "3000.00"},
+            json={"provider_code": "fez", "estimated_delivery_cost_amount": "3000.00", "note": "Call customer before arrival."},
         )
         assert assigned.status_code == 200
         assignment_id = assigned.json()["status"].removeprefix("provider_assignment:")
@@ -1205,6 +1260,7 @@ def test_provider_workspace_status_updates_are_logged_with_provider_actor_type()
                 assignment_status="assigned",
                 assigned_by="dispatch@buybetter.ng",
                 assigned_at=datetime.now(UTC) - timedelta(minutes=20),
+                note="Use the estate service gate.",
             )
         )
         session.add(
@@ -1223,6 +1279,10 @@ def test_provider_workspace_status_updates_are_logged_with_provider_actor_type()
 
         provider_client = _client_with_seed(session)
         _login(provider_client, "provider@buybetter.ng")
+
+        workspace_orders = provider_client.get("/provider-workspace/orders")
+        assert workspace_orders.status_code == 200
+        assert workspace_orders.json()["items"][0]["provider_instruction"] == "Use the estate service gate."
 
         status_update = provider_client.post(
             f"/provider-workspace/orders/{operation.id}/status-update",
@@ -1537,13 +1597,13 @@ def test_unresolved_delivery_area_blocks_printing_until_mapping_is_fixed() -> No
         processor = _client_with_seed(session)
         _login(processor, "processor@buybetter.ng")
 
-        queue = processor.get("/orders?bucket=needs_printing")
+        queue = processor.get("/orders?bucket=needs_reconciliation")
         assert queue.status_code == 200
         assert queue.json()["items"][0]["blocked_reason"] == "Delivery area mapping required before printing."
 
         blocked = processor.post("/orders/print-batches", json={"order_operation_ids": [str(operation.id)]})
         assert blocked.status_code == 409
-        assert blocked.json()["detail"] == "Delivery area mapping required before printing."
+        assert blocked.json()["detail"] == "only needs-printing orders can be printed"
 
 
 def test_print_batch_rejects_order_without_commercial_lines() -> None:
@@ -2085,20 +2145,50 @@ def test_orders_queue_exposes_fulfillment_labels_and_filters() -> None:
             order_total_amount=Decimal("19000.00"),
             latest_operational_event_at=datetime.now(UTC) - timedelta(minutes=5),
         )
-        session.add_all([pickup_route, pickup_operation])
+        same_day_operation = OrderOperation(
+            external_order_ref="WOO-SAME-DAY-QUEUE-1",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="standard_delivery",
+            service_level_code="same_day",
+            coverage_code="lagos_mainland",
+            delivery_area_code="yaba",
+            state_code="LA",
+            current_status="needs_printing",
+            payment_state="cleared",
+            is_actionable=True,
+            customer_name_snapshot="Same Day Queue Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("21000.00"),
+            latest_operational_event_at=datetime.now(UTC) - timedelta(minutes=10),
+        )
+        session.add_all([pickup_route, pickup_operation, same_day_operation])
         session.flush()
-        session.add(
-            OrderOperationLine(
-                order_operation_id=pickup_operation.id,
-                external_line_ref="pickup-line-1",
-                product_ref="sku:PICKUP-001",
-                sku="PICKUP-001",
-                product_name_snapshot="Pickup Product",
-                variant_name_snapshot=None,
-                quantity_ordered=1,
-                unit_price_amount=Decimal("19000.00"),
-                line_total_amount=Decimal("19000.00"),
-            )
+        session.add_all(
+            [
+                OrderOperationLine(
+                    order_operation_id=pickup_operation.id,
+                    external_line_ref="pickup-line-1",
+                    product_ref="sku:PICKUP-001",
+                    sku="PICKUP-001",
+                    product_name_snapshot="Pickup Product",
+                    variant_name_snapshot=None,
+                    quantity_ordered=1,
+                    unit_price_amount=Decimal("19000.00"),
+                    line_total_amount=Decimal("19000.00"),
+                ),
+                OrderOperationLine(
+                    order_operation_id=same_day_operation.id,
+                    external_line_ref="same-day-line-1",
+                    product_ref="sku:SAME-DAY-001",
+                    sku="SAME-DAY-001",
+                    product_name_snapshot="Same Day Product",
+                    variant_name_snapshot=None,
+                    quantity_ordered=1,
+                    unit_price_amount=Decimal("21000.00"),
+                    line_total_amount=Decimal("21000.00"),
+                ),
+            ]
         )
         session.commit()
 
@@ -2109,23 +2199,144 @@ def test_orders_queue_exposes_fulfillment_labels_and_filters() -> None:
         assert queue.status_code == 200
         body = queue.json()
         assert body["fulfillment_filters"] == [
-            {"key": "all", "label": "All fulfillment", "count": 2},
+            {"key": "all", "label": "All fulfillment", "count": 3},
             {"key": "locker", "label": "Locker", "count": 0},
-            {"key": "delivery", "label": "Delivery", "count": 1},
+            {"key": "delivery", "label": "Delivery", "count": 2},
             {"key": "pickup", "label": "Pickup", "count": 1},
+        ]
+        assert body["service_level_filters"] == [
+            {"key": "all", "label": "All service levels", "count": 3},
+            {"key": "same_day", "label": "Same-day", "count": 1},
         ]
         pickup_row = next(row for row in body["items"] if row["external_order_ref"] == "WOO-PICKUP-QUEUE-1")
         delivery_row = next(row for row in body["items"] if row["external_order_ref"] == operation.external_order_ref)
+        same_day_row = next(row for row in body["items"] if row["external_order_ref"] == "WOO-SAME-DAY-QUEUE-1")
         assert pickup_row["fulfillment_method_code"] == "store_pickup"
         assert pickup_row["fulfillment_group_code"] == "pickup"
         assert pickup_row["fulfillment_label"] == "Pickup"
         assert pickup_row["fulfillment_option_label"] == "Surulere Store Pickup"
         assert delivery_row["fulfillment_group_code"] == "delivery"
         assert delivery_row["fulfillment_option_label"] == "Standard"
+        assert same_day_row["service_level_code"] == "same_day"
+        assert same_day_row["fulfillment_option_label"] == "Same-day"
 
         pickup_only = processor.get("/orders?bucket=needs_printing&fulfillment=pickup")
         assert pickup_only.status_code == 200
         assert [row["external_order_ref"] for row in pickup_only.json()["items"]] == ["WOO-PICKUP-QUEUE-1"]
+
+        same_day_only = processor.get("/orders?bucket=needs_printing&service_level=same_day")
+        assert same_day_only.status_code == 200
+        assert [row["external_order_ref"] for row in same_day_only.json()["items"]] == ["WOO-SAME-DAY-QUEUE-1"]
+
+        delivery_and_pickup = processor.get("/orders?bucket=needs_printing&fulfillment=delivery,pickup")
+        assert delivery_and_pickup.status_code == 200
+        assert {
+            row["external_order_ref"]
+            for row in delivery_and_pickup.json()["items"]
+        } == {
+            operation.external_order_ref,
+            "WOO-PICKUP-QUEUE-1",
+            "WOO-SAME-DAY-QUEUE-1",
+        }
+
+        same_day_multi = processor.get("/orders?bucket=needs_printing&service_level=same_day,unknown")
+        assert same_day_multi.status_code == 200
+        assert [row["external_order_ref"] for row in same_day_multi.json()["items"]] == ["WOO-SAME-DAY-QUEUE-1"]
+
+
+def test_orders_queue_filters_by_placed_date_range() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.external_order_ref = "WOO-DATE-2026-08-11"
+        operation.placed_at = datetime(2026, 8, 11, 10, 0, tzinfo=UTC)
+        operation.latest_operational_event_at = operation.placed_at
+        next_day_operation = OrderOperation(
+            external_order_ref="WOO-DATE-2026-08-12",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="standard_delivery",
+            service_level_code="standard",
+            coverage_code="lagos_mainland",
+            delivery_area_code="yaba",
+            state_code="LA",
+            current_status="needs_printing",
+            payment_state="cleared",
+            is_actionable=True,
+            customer_name_snapshot="Next Day Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("22000.00"),
+            placed_at=datetime(2026, 8, 12, 10, 0, tzinfo=UTC),
+            latest_operational_event_at=datetime(2026, 8, 12, 10, 0, tzinfo=UTC),
+        )
+        no_date_operation = OrderOperation(
+            external_order_ref="WOO-DATE-MISSING",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="standard_delivery",
+            service_level_code="standard",
+            coverage_code="lagos_mainland",
+            delivery_area_code="yaba",
+            state_code="LA",
+            current_status="needs_printing",
+            payment_state="cleared",
+            is_actionable=True,
+            customer_name_snapshot="Missing Date Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("23000.00"),
+            latest_operational_event_at=datetime(2026, 8, 13, 10, 0, tzinfo=UTC),
+        )
+        session.add_all([next_day_operation, no_date_operation])
+        session.flush()
+        session.add_all(
+            [
+                OrderOperationLine(
+                    order_operation_id=next_day_operation.id,
+                    external_line_ref="date-line-2",
+                    product_ref="sku:DATE-002",
+                    sku="DATE-002",
+                    product_name_snapshot="Date Product 2",
+                    variant_name_snapshot=None,
+                    quantity_ordered=1,
+                    unit_price_amount=Decimal("22000.00"),
+                    line_total_amount=Decimal("22000.00"),
+                ),
+                OrderOperationLine(
+                    order_operation_id=no_date_operation.id,
+                    external_line_ref="date-line-3",
+                    product_ref="sku:DATE-003",
+                    sku="DATE-003",
+                    product_name_snapshot="Date Product 3",
+                    variant_name_snapshot=None,
+                    quantity_ordered=1,
+                    unit_price_amount=Decimal("23000.00"),
+                    line_total_amount=Decimal("23000.00"),
+                ),
+            ]
+        )
+        session.commit()
+
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        unfiltered = processor.get("/orders?bucket=needs_printing")
+        assert unfiltered.status_code == 200
+        assert {row["external_order_ref"] for row in unfiltered.json()["items"]} == {
+            "WOO-DATE-2026-08-11",
+            "WOO-DATE-2026-08-12",
+            "WOO-DATE-MISSING",
+        }
+
+        from_only = processor.get("/orders?bucket=needs_printing&date_from=2026-08-12")
+        assert from_only.status_code == 200
+        assert {row["external_order_ref"] for row in from_only.json()["items"]} == {"WOO-DATE-2026-08-12"}
+
+        to_only = processor.get("/orders?bucket=needs_printing&date_to=2026-08-11")
+        assert to_only.status_code == 200
+        assert {row["external_order_ref"] for row in to_only.json()["items"]} == {"WOO-DATE-2026-08-11"}
+
+        closed_range = processor.get("/orders?bucket=needs_printing&date_from=2026-08-11&date_to=2026-08-11")
+        assert closed_range.status_code == 200
+        assert {row["external_order_ref"] for row in closed_range.json()["items"]} == {"WOO-DATE-2026-08-11"}
 
 
 def test_order_detail_exposes_delivery_address_label() -> None:

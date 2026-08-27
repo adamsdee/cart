@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
-from app.models.operations import DeliveryPricingRule, FulfillmentLogicRule, IntegrationSetting
+from app.models.operations import DeliveryPricingRule, FreeDeliveryPolicy, FulfillmentLogicRule, IntegrationSetting
 
 T = TypeVar("T", FulfillmentLogicRule, DeliveryPricingRule, IntegrationSetting)
 
@@ -41,6 +41,28 @@ def create_pricing_rule(db: Session, rule: DeliveryPricingRule) -> DeliveryPrici
     return rule
 
 
+def list_free_delivery_policies(db: Session) -> list[FreeDeliveryPolicy]:
+    stmt: Select[tuple[FreeDeliveryPolicy]] = select(FreeDeliveryPolicy).order_by(
+        FreeDeliveryPolicy.store_code.asc(),
+        FreeDeliveryPolicy.channel_code.asc().nulls_first(),
+    )
+    return list(db.scalars(stmt))
+
+
+def get_free_delivery_policy(db: Session, *, store_code: str, channel_code: str | None) -> FreeDeliveryPolicy | None:
+    stmt: Select[tuple[FreeDeliveryPolicy]] = select(FreeDeliveryPolicy).where(
+        FreeDeliveryPolicy.store_code == store_code,
+        FreeDeliveryPolicy.channel_code.is_(None) if channel_code is None else FreeDeliveryPolicy.channel_code == channel_code,
+    )
+    return db.scalar(stmt)
+
+
+def create_free_delivery_policy(db: Session, policy: FreeDeliveryPolicy) -> FreeDeliveryPolicy:
+    db.add(policy)
+    db.flush()
+    return policy
+
+
 def list_integration_settings(db: Session) -> list[IntegrationSetting]:
     stmt: Select[tuple[IntegrationSetting]] = select(IntegrationSetting).order_by(IntegrationSetting.connection_name.asc())
     return list(db.scalars(stmt))
@@ -59,4 +81,3 @@ def create_integration_setting(db: Session, setting: IntegrationSetting) -> Inte
     db.add(setting)
     db.flush()
     return setting
-

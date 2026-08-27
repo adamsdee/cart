@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -9,6 +10,7 @@ from app.api.dependencies import get_db, require_permission
 from app.schemas.operations import (
     DeliveryAssignmentOptionsResponse,
     DeliveryCostRequest,
+    FezLockerSubmissionResponse,
     HandoverRequest,
     OrderQueueResponse,
     PickupCompletionRequest,
@@ -17,6 +19,7 @@ from app.schemas.operations import (
     StatusNoteRequest,
     WorkflowMutationResponse,
 )
+from app.services.fez_locker import submit_fez_locker_order
 from app.services.operations import (
     add_provider_status_update,
     assign_provider,
@@ -40,17 +43,23 @@ def list_deliveries(
     bucket: str = Query(default="ready"),
     search: str | None = Query(default=None),
     fulfillment: str | None = Query(default=None),
+    service_level: str | None = Query(default=None),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=250),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("queue.read")),
 ) -> OrderQueueResponse:
-    buckets, items, total, fulfillment_filters = list_deliveries_queue(
+    buckets, items, total, fulfillment_filters, service_level_filters = list_deliveries_queue(
         db,
         auth=auth,
         bucket=bucket,
         search=search,
         fulfillment=fulfillment,
+        service_level=service_level,
+        date_from=date_from,
+        date_to=date_to,
         limit=limit,
         offset=offset,
     )
@@ -58,6 +67,7 @@ def list_deliveries(
         buckets=buckets,
         active_bucket=bucket,
         fulfillment_filters=fulfillment_filters,
+        service_level_filters=service_level_filters,
         items=items,
         total=total,
         limit=limit,
@@ -187,6 +197,19 @@ def locker_deposit(
 ) -> WorkflowMutationResponse:
     record_locker_deposit(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
     return WorkflowMutationResponse(status="locker_deposited", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/fez-locker/submit", response_model=FezLockerSubmissionResponse)
+def fez_locker_submit(
+    order_operation_id: UUID,
+    payload: StatusNoteRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("provider.assign")),
+) -> FezLockerSubmissionResponse:
+    if not can_access_logistics_workspace(auth):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+    result = submit_fez_locker_order(db, order_operation_id=order_operation_id, actor_ref=auth.email)
+    return FezLockerSubmissionResponse(**result.__dict__)
 
 
 @router.post("/{order_operation_id}/collect", response_model=WorkflowMutationResponse)

@@ -21,11 +21,21 @@ const PROVIDER_STATUSES = [
   { key: "returned", label: "Returned" },
 ];
 
-const detectWorkspaceSurface = (hostname) => {
+const detectWorkspaceSurface = (hostname, pathname = "/") => {
   if (hostname === "provider.orders.buybetter.ng") return "provider";
   if (hostname === "pickup.orders.buybetter.ng") return "pickup";
+  if (hostname === "orders-staging.buybetter.ng" && (pathname === "/provider" || pathname.startsWith("/provider/"))) return "provider";
+  if (hostname === "orders-staging.buybetter.ng" && (pathname === "/pickup" || pathname.startsWith("/pickup/"))) return "pickup";
   return null;
 };
+
+const escapeHtml = (value) =>
+  String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 
 const readCookieValue = (name) =>
   document.cookie
@@ -152,6 +162,7 @@ const renderProviderSurface = (state) => {
                     <td>
                       <div class="surface-row-title">${order.external_order_ref} · ${order.customer_name}</div>
                       <div class="surface-row-subtitle">${order.destination_label}</div>
+                      ${order.provider_instruction ? `<div class="surface-row-note">${escapeHtml(order.provider_instruction)}</div>` : ""}
                     </td>
                     <td>
                       <div class="surface-status-row">
@@ -181,6 +192,7 @@ const renderProviderSurface = (state) => {
               <article class="provider-mobile-card">
                 <div class="surface-row-title">${order.external_order_ref} · ${order.customer_name}</div>
                 <div class="surface-row-subtitle">${order.destination_label}</div>
+                ${order.provider_instruction ? `<div class="surface-row-note">${escapeHtml(order.provider_instruction)}</div>` : ""}
                 <div class="surface-field-label">What happened?</div>
                 <div class="surface-status-row">
                   ${PROVIDER_STATUSES.map(

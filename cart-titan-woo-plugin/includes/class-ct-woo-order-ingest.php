@@ -41,6 +41,12 @@ final class CT_Woo_Order_Ingest
     {
         $snapshot_json = (string) $order->get_meta('_ct_quote_snapshot_json', true);
         $snapshot = $snapshot_json ? json_decode($snapshot_json, true) : [];
+        $fulfillment = $this->build_fulfillment_fields($order);
+        $state_code = $this->normalize_string(
+            $order->get_meta('_ct_state_code', true)
+            ?: $order->get_shipping_state()
+            ?: $order->get_billing_state()
+        );
 
         return [
             'external_id' => 'woo_order:' . $order->get_id(),
@@ -52,8 +58,28 @@ final class CT_Woo_Order_Ingest
                 'currency_code' => $order->get_currency(),
                 'payment_state' => $order->is_paid() ? 'cleared' : 'pending',
                 'is_actionable' => $order->is_paid(),
-                'service_level_code' => $order->get_meta('_ct_service_level_code', true),
+                'store_code' => $this->normalize_string($order->get_meta('_ct_store_code', true) ?: $this->settings->get('store_code')),
+                'route_code' => $fulfillment['route_code'],
+                'route_name' => $fulfillment['route_name'],
+                'fulfillment_method_code' => $fulfillment['fulfillment_method_code'],
+                'fulfillment_mode' => $fulfillment['fulfillment_mode'],
+                'service_level_code' => $fulfillment['service_level_code'],
                 'checkout_delivery_charge_amount' => $order->get_meta('_ct_checkout_delivery_charge_amount', true),
+                'free_delivery_applied' => $this->normalize_string($order->get_meta('_ct_free_delivery_applied', true)),
+                'free_delivery_threshold_amount' => $order->get_meta('_ct_free_delivery_threshold_amount', true),
+                'free_delivery_basis' => $this->normalize_string($order->get_meta('_ct_free_delivery_basis', true)),
+                'free_delivery_basis_amount' => $order->get_meta('_ct_free_delivery_basis_amount', true),
+                'original_delivery_charge_amount' => $order->get_meta('_ct_original_delivery_charge_amount', true),
+                'delivery_discount_reason' => $this->normalize_string($order->get_meta('_ct_delivery_discount_reason', true)),
+                'pickup_location_code' => $fulfillment['pickup_location_code'],
+                'pickup_location_label' => $fulfillment['pickup_location_label'],
+                'locker_location_code' => $fulfillment['locker_location_code'],
+                'locker_location_label' => $fulfillment['locker_location_label'],
+                'delivery_area_code' => $this->normalize_string($order->get_meta('_ct_delivery_area_code', true)),
+                'delivery_area_label' => $this->normalize_string($order->get_meta('_ct_delivery_area_label', true)),
+                'state_code' => $state_code,
+                'coverage_code' => $this->normalize_string($order->get_meta('_ct_coverage_code', true)),
+                'provider_hint' => $this->normalize_string($order->get_meta('_ct_provider_hint', true)),
                 'customer' => [
                     'name' => trim($order->get_billing_first_name() . ' ' . $order->get_billing_last_name()),
                     'email' => $order->get_billing_email(),
@@ -77,5 +103,126 @@ final class CT_Woo_Order_Ingest
                 'quote_snapshot' => $snapshot,
             ],
         ];
+    }
+
+    private function build_fulfillment_fields(WC_Order $order): array
+    {
+        $mode = $this->normalize_string($order->get_meta('_ct_fulfillment_mode', true)) ?: 'delivery';
+        $pickup_location_code = $this->normalize_string($order->get_meta('_ct_pickup_location_code', true));
+        $locker_location_code = $this->normalize_string($order->get_meta('_ct_locker_location_code', true));
+        $service_level_code = $this->normalize_string($order->get_meta('_ct_service_level_code', true));
+
+        if ($mode === 'store_pickup' || $pickup_location_code !== null) {
+            $location = $this->pickup_location_context($pickup_location_code);
+
+            return [
+                'route_code' => $location['route_code'],
+                'route_name' => $location['route_name'],
+                'fulfillment_method_code' => 'store_pickup',
+                'fulfillment_mode' => 'store_pickup',
+                'service_level_code' => $service_level_code ?: 'pickup',
+                'pickup_location_code' => $pickup_location_code,
+                'pickup_location_label' => $location['location_label'],
+                'locker_location_code' => null,
+                'locker_location_label' => null,
+            ];
+        }
+
+        if ($mode === 'locker_pickup' || $locker_location_code !== null) {
+            $location = $this->locker_location_context($locker_location_code);
+
+            return [
+                'route_code' => $location['route_code'],
+                'route_name' => $location['route_name'],
+                'fulfillment_method_code' => 'locker_pickup',
+                'fulfillment_mode' => 'locker_pickup',
+                'service_level_code' => $service_level_code ?: 'locker',
+                'pickup_location_code' => null,
+                'pickup_location_label' => null,
+                'locker_location_code' => $locker_location_code,
+                'locker_location_label' => $location['location_label'],
+            ];
+        }
+
+        return [
+            'route_code' => 'standard_delivery',
+            'route_name' => 'Standard delivery',
+            'fulfillment_method_code' => 'provider_delivery',
+            'fulfillment_mode' => 'delivery',
+            'service_level_code' => $service_level_code,
+            'pickup_location_code' => null,
+            'pickup_location_label' => null,
+            'locker_location_code' => null,
+            'locker_location_label' => null,
+        ];
+    }
+
+    private function pickup_location_context(?string $location_code): array
+    {
+        if ($location_code === 'surulere_store') {
+            return [
+                'route_code' => 'surulere_pickup',
+                'route_name' => 'Surulere Store Pickup',
+                'location_label' => 'Surulere store',
+            ];
+        }
+
+        if ($location_code === 'lekki_store') {
+            return [
+                'route_code' => 'lekki_pickup',
+                'route_name' => 'Lekki Store Pickup',
+                'location_label' => 'Lekki store',
+            ];
+        }
+
+        return [
+            'route_code' => 'store_pickup',
+            'route_name' => 'Store Pickup',
+            'location_label' => 'Store pickup',
+        ];
+    }
+
+    private function locker_location_context(?string $location_code): array
+    {
+        if ($location_code === 'lekki_smart_locker') {
+            return [
+                'route_code' => 'lekki_locker_pickup',
+                'route_name' => 'Lekki Smart Locker Pickup',
+                'location_label' => 'Lekki Smart Locker',
+            ];
+        }
+
+        if ($location_code === 'abuja_apo_ap_locker') {
+            return [
+                'route_code' => 'abuja_fez_locker_pickup',
+                'route_name' => 'Abuja Fez Locker Pickup',
+                'location_label' => 'AP Filling Station, Apo',
+            ];
+        }
+
+        if ($location_code === 'abuja_maitama_ap_locker') {
+            return [
+                'route_code' => 'abuja_fez_locker_pickup',
+                'route_name' => 'Abuja Fez Locker Pickup',
+                'location_label' => 'AP Filling Station, Maitama',
+            ];
+        }
+
+        return [
+            'route_code' => 'locker_pickup',
+            'route_name' => 'Locker Pickup',
+            'location_label' => 'Locker pickup',
+        ];
+    }
+
+    private function normalize_string($value): ?string
+    {
+        if (! is_scalar($value)) {
+            return null;
+        }
+
+        $normalized = trim((string) $value);
+
+        return $normalized === '' ? null : $normalized;
     }
 }

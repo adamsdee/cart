@@ -324,6 +324,49 @@ def test_pricing_rule_meta_and_create_flow_use_stakeholder_fields() -> None:
         assert created.json()["approval_status"] == "draft"
 
 
+def test_settings_admin_can_save_free_delivery_policy() -> None:
+    with _build_session() as session:
+        _seed_admins(session)
+        client = _client(session)
+        _login(client, "ops1@buybetter.ng")
+
+        meta = client.get("/settings/free-delivery-policy/meta")
+        assert meta.status_code == 200
+        assert any(option["value"] == "woocommerce" for option in meta.json()["channel_options"])
+
+        initial = client.get("/settings/free-delivery-policy")
+        assert initial.status_code == 200
+        assert initial.json()["items"] == []
+        assert initial.json()["defaults"]["is_enabled"] is False
+        assert initial.json()["defaults"]["threshold_amount"] == "120000.00"
+
+        saved = client.patch(
+            "/settings/free-delivery-policy",
+            json={
+                "policy_name": "TRR free delivery",
+                "store_code": "trr",
+                "channel_code": "woocommerce",
+                "is_enabled": True,
+                "threshold_amount": "120000.00",
+                "currency_code": "NGN",
+                "effective_from": None,
+                "effective_to": None,
+                "notes": "Enabled by operations.",
+            },
+        )
+
+        assert saved.status_code == 200
+        assert saved.json()["policy_name"] == "TRR free delivery"
+        assert saved.json()["is_enabled"] is True
+        assert saved.json()["threshold_amount"] == "120000.00"
+        assert saved.json()["updated_by"] == "ops1@buybetter.ng"
+
+        listed = client.get("/settings/free-delivery-policy")
+        assert listed.status_code == 200
+        assert listed.json()["total"] == 1
+        assert listed.json()["items"][0]["channel_code"] == "woocommerce"
+
+
 def test_pricing_rule_create_canonicalizes_legacy_extreme_to_extended() -> None:
     with _build_session() as session:
         _seed_admins(session)

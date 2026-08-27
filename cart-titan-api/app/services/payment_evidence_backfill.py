@@ -20,6 +20,7 @@ class PaymentEvidenceBackfillResult:
     unsupported: int
     invalid_source: int
     unavailable: int
+    unavailable_reasons: dict[str, int]
     failed: int
     dry_run: bool
 
@@ -38,6 +39,7 @@ def backfill_payment_evidence_from_ymir(
     unsupported = 0
     invalid_source = 0
     unavailable = 0
+    unavailable_reasons: dict[str, int] = {}
     failed = 0
 
     for operation in operations:
@@ -52,6 +54,8 @@ def backfill_payment_evidence_from_ymir(
                 invalid_source += 1
             else:
                 unavailable += 1
+                reason = result.reason or "unknown"
+                unavailable_reasons[reason] = unavailable_reasons.get(reason, 0) + 1
             if not apply:
                 db.rollback()
             continue
@@ -92,6 +96,7 @@ def backfill_payment_evidence_from_ymir(
         unsupported=unsupported,
         invalid_source=invalid_source,
         unavailable=unavailable,
+        unavailable_reasons=unavailable_reasons,
         failed=failed,
         dry_run=not apply,
     )

@@ -120,6 +120,9 @@ class FulfillmentLogicRule(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     pickup_location_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
     pickup_location_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
     provider_code: Mapped[str | None] = mapped_column(ForeignKey("provider.provider_code"), nullable=True)
+    provider_location_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    provider_location_label: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    provider_location_address: Mapped[str | None] = mapped_column(Text, nullable=True)
     review_required: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     approval_status: Mapped[str] = mapped_column(String(64), nullable=False, default="draft")
     submitted_for_approval_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -308,6 +311,22 @@ class DeliveryPriceRule(TimestampMixin, UUIDPrimaryKeyMixin, Base):
     source_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class FreeDeliveryPolicy(TimestampMixin, UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "free_delivery_policy"
+    __table_args__ = (UniqueConstraint("store_code", "channel_code", name="uq_free_delivery_policy_store_channel"),)
+
+    store_code: Mapped[str] = mapped_column(String(80), nullable=False)
+    channel_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    policy_name: Mapped[str] = mapped_column(String(255), nullable=False, default="Free delivery threshold")
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    threshold_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency_code: Mapped[str] = mapped_column(String(16), nullable=False, default="NGN")
+    effective_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    effective_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class DeliveryQuoteAudit(TimestampMixin, UUIDPrimaryKeyMixin, Base):
     __tablename__ = "delivery_quote_audit"
 
@@ -381,6 +400,8 @@ class OrderOperation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     payment_state: Mapped[str] = mapped_column(String(64), nullable=False)
     is_actionable: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     customer_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    customer_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    customer_phone: Mapped[str | None] = mapped_column(String(120), nullable=True)
     customer_name_snapshot: Mapped[str] = mapped_column(String(255), nullable=False)
     delivery_address_line_1: Mapped[str | None] = mapped_column(String(255), nullable=True)
     delivery_address_line_2: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -484,6 +505,28 @@ class ProviderStatusUpdate(UUIDPrimaryKeyMixin, Base):
     actual_delivery_cost_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
     ingested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
+
+
+class ProviderOrderSubmission(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "provider_order_submission"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_provider_order_submission_idempotency_key"),
+        Index("ix_provider_order_submission_order_provider", "order_operation_id", "provider_code"),
+    )
+
+    order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), nullable=False)
+    provider_code: Mapped[str] = mapped_column(ForeignKey("provider.provider_code"), nullable=False)
+    provider_location_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    provider_reference: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    submission_status: Mapped[str] = mapped_column(String(64), nullable=False, default="pending")
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    request_payload_json: Mapped[dict | list | None] = mapped_column(JSON, nullable=True)
+    response_payload_json: Mapped[dict | list | None] = mapped_column(JSON, nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    submitted_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
+    last_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class HandoverRecord(UUIDPrimaryKeyMixin, Base):

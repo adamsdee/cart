@@ -23,11 +23,11 @@ def overview(
 ) -> dict:
     order_buckets = []
     if can_access_orders_workspace(auth):
-        order_buckets, _, _, _ = list_orders_queue(db, auth=auth, bucket="needs_printing")
+        order_buckets, _, _, _, _ = list_orders_queue(db, auth=auth, bucket="needs_printing")
 
     delivery_buckets = []
     if can_access_logistics_workspace(auth):
-        delivery_buckets, _, _, _ = list_deliveries_queue(db, auth=auth, bucket="ready")
+        delivery_buckets, _, _, _, _ = list_deliveries_queue(db, auth=auth, bucket="ready")
 
     order_counts = {row.key: row.count for row in order_buckets}
     delivery_counts = {row.key: row.count for row in delivery_buckets}

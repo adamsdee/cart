@@ -1,0 +1,474 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AppShell } from "../app/AppShell";
+import { AuthProvider } from "../shared/auth/AuthContext";
+import { CustomerCommsPage } from "./customer-comms/CustomerCommsPage";
+import { DiagnosticsPage } from "./diagnostics/DiagnosticsPage";
+import { ExportsPage } from "./exports/ExportsPage";
+import { FinanceReviewPage } from "./finance-review/FinanceReviewPage";
+import { LogisticsPage } from "./logistics/LogisticsPage";
+import { OrderDetailPage } from "./orders/OrderDetailPage";
+import { OrdersPage } from "./orders/OrdersPage";
+import { OverviewPage } from "./overview/OverviewPage";
+import { ProductivityPage } from "./productivity/ProductivityPage";
+import { SettingsPage } from "./settings/SettingsPage";
+import type { AuthUser, QueueResponse } from "../shared/api/types";
+
+const fullAccessUser: AuthUser = {
+  id: "user-1",
+  email: "ops@example.com",
+  name: "Ops User",
+  role_codes: ["head_ops"],
+  permissions: [
+    "queue.read",
+    "order.read",
+    "print_batch.create",
+    "order.pack.mark",
+    "qc.perform",
+    "provider.assign",
+    "provider_status.update",
+    "handover.record",
+    "proof.capture",
+    "delivery_cost.record",
+    "pickup.notification.send",
+    "pickup.collection.record",
+    "payment_verification.review",
+    "refund.initiate",
+    "refund.approve",
+    "order.reconciliation.retry",
+    "admin.settings",
+    "view_cart_titan_diagnostics",
+    "productivity.read",
+    "productivity.manage",
+  ],
+};
+
+const orderId = "11111111-1111-1111-1111-111111111111";
+
+const queueItem = {
+  id: orderId,
+  external_order_ref: "BB-100",
+  customer_name: "Ada Buyer",
+  channel_code: "woo",
+  route_code: "lagos",
+  fulfillment_method_code: "delivery",
+  service_level_code: "same_day",
+  coverage_code: "lagos_mainland",
+  delivery_area_code: "ikeja",
+  state_code: "LA",
+  fulfillment_label: "Delivery",
+  current_status: "needs_printing",
+  payment_state: "cleared",
+  verification_status: "verified",
+  item_count: 1,
+  order_total_amount: "12000",
+  checkout_delivery_charge_amount: "3000",
+  latest_operational_event_at: "2026-08-26T12:00:00Z",
+  latest_provider_code: "fez",
+  latest_provider_reference: null,
+  proof_status: "pending",
+  is_actionable: true,
+  bucket: "needs_printing",
+};
+
+const emptyQueue: QueueResponse = {
+  buckets: [{ key: "needs_printing", label: "Needs printing", count: 0, is_visible: true }],
+  active_bucket: "needs_printing",
+  fulfillment_filters: [],
+  service_level_filters: [],
+  items: [],
+  total: 0,
+  limit: 25,
+  offset: 0,
+};
+
+const queueWithItem: QueueResponse = {
+  ...emptyQueue,
+  buckets: [{ key: "needs_printing", label: "Needs printing", count: 1, is_visible: true }],
+  fulfillment_filters: [{ key: "delivery", label: "Delivery", count: 1 }],
+  service_level_filters: [{ key: "same_day", label: "Same day", count: 1 }],
+  items: [queueItem],
+  total: 1,
+};
+
+const orderDetail = {
+  ...queueItem,
+  storefront_code: "buybetter",
+  route_name: "Lagos",
+  customer_name_snapshot: "Ada Buyer",
+  currency_code: "NGN",
+  reconciliation_block_reasons: [],
+  approved_zero_value_exception: false,
+  odoo_sale_order_ref: "SO001",
+  odoo_delivery_ref: null,
+  placed_at: "2026-08-26T11:00:00Z",
+  created_at: "2026-08-26T11:00:00Z",
+  lines: [{ id: "line-1", sku: "SKU-1", product_name_snapshot: "Serum", quantity_ordered: 1, line_total_amount: "9000" }],
+  assignments: [{ id: "assignment-1", provider_code: "fez", provider_name: "FEZ", provider_mode: "sheet_update", assignment_status: "assigned", provider_reference: null, estimated_delivery_cost_amount: null, actual_delivery_cost_amount: null, assigned_at: "2026-08-26T12:00:00Z", note: null }],
+  resolutions: [],
+  payment_snapshots: [],
+  print_batch_ids: [],
+};
+
+const assignmentOptions = {
+  required_fulfillment_method_code: "provider_delivery",
+  required_service_code: "same_day",
+  required_coverage_code: "lagos_mainland",
+  items: [
+    {
+      provider_code: "abc",
+      provider_name: "ABC",
+      provider_mode: "sheet_update",
+      service_codes: ["same_day"],
+      coverage_codes: ["lagos_mainland"],
+      supports_api: false,
+      requires_manual_update: true,
+      integration_enabled: true,
+    },
+    {
+      provider_code: "fez",
+      provider_name: "FEZ",
+      provider_mode: "provider_form",
+      service_codes: ["same_day"],
+      coverage_codes: ["lagos_mainland"],
+      supports_api: false,
+      requires_manual_update: false,
+      integration_enabled: true,
+    },
+  ],
+};
+
+const response = (payload: unknown, status = 200) =>
+  new Response(JSON.stringify(payload), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+
+const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueResponse = emptyQueue, detail: typeof orderDetail = orderDetail) => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://127.0.0.1:8000");
+      if (url.pathname === "/auth/me") return user ? response(user) : response({ detail: "unauthorized" }, 401);
+      if (url.pathname === "/overview") return response({ ready_to_pack: 0, picked: 0, ready: 0, in_progress: 0, needs_attention: 0, overdue_summary: { total: 0, items: [] } });
+      if (url.pathname === "/orders" || url.pathname === "/deliveries") return response(queue);
+      if (url.pathname === `/orders/${orderId}`) return response(detail);
+      if (url.pathname === `/orders/${orderId}/timeline`) return response([]);
+      if (url.pathname === `/orders/${orderId}/customer-comms`) return response({ status: "ok", summary: { total_notifications: 0, sent: 0, pending: 0, processing: 0, failed: 0, suppressed: 0, retryable: 0 }, items: [] });
+      if (url.pathname === `/deliveries/${orderId}/assignment-options`) return response(assignmentOptions);
+      if (url.pathname === `/orders/${orderId}/delivery-mapping-options`) return response({ items: [{ delivery_area_code: "ikeja", delivery_area_label: "Ikeja", coverage_code: "lagos_mainland", coverage_label: "Lagos Mainland", state_code: "LA" }] });
+      if (url.pathname === "/orders/packing-slips/pdf" && (init?.method === "POST" || (input && typeof input !== "string"))) return new Response("pdf", { status: 200, headers: { "Content-Type": "application/pdf" } });
+      if (url.pathname.endsWith("/mark-ready") || url.pathname.endsWith("/handover") || url.pathname.endsWith("/mark-picked")) return response({ status: "ok", order_operation_id: orderId });
+      if (url.pathname.endsWith("/assign-provider") || url.pathname.endsWith("/status-updates") || url.pathname.endsWith("/pickup-notification") || url.pathname.endsWith("/pickup-complete")) return response({ status: "ok", order_operation_id: orderId });
+      if (url.pathname.endsWith("/customer-comms/replay")) return response({ status: "replay_requested" });
+      if (url.pathname.endsWith("/feedback-requests")) return response({ public_url: "https://feedback.example/orders/BB-100" });
+      if (url.pathname === "/exports/manifest") return response({ workspace: "exports", access_rule: "queue.read", items: [], message: "No exports yet." });
+      if (url.pathname === "/productivity/kpis") return response({ metrics: [], kpis: [] });
+      if (url.pathname === "/productivity/summary") return response({
+        start_date: "2026-08-26",
+        end_date: "2026-08-26",
+        day_count: 1,
+        teams: [
+          {
+            team_code: "order_processing",
+            team_label: "Order Processing",
+            total_actions: 7,
+            metrics: [],
+            actors: [
+              {
+                actor_ref: "amaka@buybetter.ng",
+                total_actions: 7,
+                metrics: [
+                  { metric_code: "slips_printed", metric_label: "Slips printed", actual_value: 3 },
+                  { metric_code: "orders_picked", metric_label: "Orders picked", actual_value: 2 },
+                  { metric_code: "qc_passed", metric_label: "QC passed", actual_value: 2 },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      if (url.pathname === "/settings/free-delivery-policy/meta") return response({
+        store_options: [{ value: "trr", label: "TRR" }],
+        channel_options: [{ value: "woocommerce", label: "WooCommerce" }],
+        currency_options: [{ value: "NGN", label: "NGN" }],
+      });
+      if (url.pathname === "/settings/free-delivery-policy") {
+        if (init?.method === "PATCH") return response({ id: "policy-1", is_enabled: false, threshold_amount: "120000.00" });
+        return response({ items: [], defaults: { is_enabled: false, threshold_amount: "120000.00", currency_code: "NGN" } });
+      }
+      if (url.pathname.startsWith("/settings/")) return response({ items: [] });
+      if (url.pathname === "/diagnostics/quote-audits") return response({ items: [], total: 0 });
+      return response({});
+    }),
+  );
+};
+
+const renderRoute = (path: string) => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/",
+        element: <AppShell />,
+        children: [
+          { index: true, element: <OverviewPage /> },
+          { path: "orders", element: <OrdersPage /> },
+          { path: "orders/:orderId", element: <OrderDetailPage routeKind="orders" /> },
+          { path: "logistics", element: <LogisticsPage /> },
+          { path: "logistics/:orderId", element: <OrderDetailPage routeKind="logistics" /> },
+          { path: "productivity", element: <ProductivityPage /> },
+          { path: "finance-review", element: <FinanceReviewPage /> },
+          { path: "finance-review/:orderId", element: <OrderDetailPage routeKind="finance" /> },
+          { path: "exports", element: <ExportsPage /> },
+          { path: "customer-comms", element: <CustomerCommsPage /> },
+          { path: "settings", element: <SettingsPage /> },
+          { path: "diagnostics", element: <DiagnosticsPage /> },
+        ],
+      },
+    ],
+    { initialEntries: [path] },
+  );
+
+  const result = render(
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <RouterProvider router={router} />
+      </AuthProvider>
+    </QueryClientProvider>,
+  );
+
+  return { ...result, router };
+};
+
+describe("route-owned Cart Titan frontend", () => {
+  beforeEach(() => {
+    installFetchMock();
+    vi.stubGlobal("open", vi.fn());
+    URL.createObjectURL = vi.fn(() => "blob:cart-titan-slip");
+    URL.revokeObjectURL = vi.fn();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["/", "Operations overview"],
+    ["/orders", "Orders"],
+    ["/logistics", "Logistics"],
+    ["/productivity", "Team KPI performance"],
+    ["/finance-review", "Finance review"],
+    ["/exports", "Operational packets"],
+    ["/customer-comms", "Order notification trace"],
+    ["/settings", "Operational settings and routing control."],
+    ["/diagnostics", "Quote and integration audits"],
+  ])("renders %s through the React shell", async (path, title) => {
+    renderRoute(path);
+
+    expect(await screen.findByRole("heading", { name: title, level: 1 })).toBeInTheDocument();
+  });
+
+  it("renders the redesigned overview from existing Cart Titan endpoints", async () => {
+    installFetchMock(fullAccessUser, queueWithItem);
+    renderRoute("/");
+
+    expect(await screen.findByRole("heading", { name: "Operations overview", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText("Operational scorecard")).toBeInTheDocument();
+    expect(await screen.findByText("Live activity")).toBeInTheDocument();
+    expect(await screen.findByText("Order processing")).toBeInTheDocument();
+    expect(await screen.findByText("amaka@buybetter.ng")).toBeInTheDocument();
+
+    await waitFor(() => {
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
+      expect(calls.some((url) => url.includes("/overview"))).toBe(true);
+      expect(calls.some((url) => url.includes("/orders?bucket=needs_printing"))).toBe(true);
+      expect(calls.some((url) => url.includes("/deliveries?bucket=ready"))).toBe(true);
+      expect(calls.some((url) => url.includes("/productivity/summary"))).toBe(true);
+    });
+  });
+
+  it("shows a blocked state when a user reaches a restricted route", async () => {
+    installFetchMock({ ...fullAccessUser, permissions: ["queue.read"], role_codes: [] });
+
+    renderRoute("/diagnostics");
+
+    expect(await screen.findByText("Restricted workspace")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Quote and integration audits")).not.toBeInTheDocument());
+  });
+
+  it("lets admins configure free delivery without code changes", async () => {
+    renderRoute("/settings");
+
+    fireEvent.click(await screen.findByRole("button", { name: /Free delivery/ }));
+
+    expect(await screen.findByText("Default 120000.00 NGN")).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("Free delivery threshold")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "On" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Off" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "On" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save free delivery policy" }));
+
+    await waitFor(() => {
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
+      const saveCall = calls.find(([input, init]) => String(input).endsWith("/settings/free-delivery-policy") && init?.method === "PATCH");
+      expect(saveCall).toBeTruthy();
+      expect(JSON.parse(String(saveCall?.[1]?.body))).toMatchObject({
+        store_code: "trr",
+        channel_code: "woocommerce",
+        is_enabled: true,
+        threshold_amount: "120000.00",
+        currency_code: "NGN",
+      });
+    });
+  });
+
+  it("shows the login page when there is no active session", async () => {
+    installFetchMock(null);
+
+    renderRoute("/");
+
+    expect(await screen.findByRole("heading", { name: "Run order work from one clean queue." })).toBeInTheDocument();
+  });
+
+  it("keeps print, QC, and handover action flows wired to backend routes", async () => {
+    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, current_status: "picked" });
+    const pickedRoute = renderRoute("/orders");
+
+    fireEvent.click(await screen.findByText("BB-100"));
+    expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Print slip" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mark ready" }));
+
+    await waitFor(() => {
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
+      expect(calls.some((url) => url.endsWith("/orders/packing-slips/pdf"))).toBe(true);
+      expect(calls.some((url) => url.endsWith(`/orders/${orderId}/mark-ready`))).toBe(true);
+    });
+
+    pickedRoute.unmount();
+
+    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, current_status: "ready" });
+    renderRoute("/orders");
+
+    fireEvent.click(await screen.findByText("BB-100"));
+    expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Start delivery" }));
+
+    await waitFor(() => {
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
+      expect(calls.some((url) => url.endsWith(`/deliveries/${orderId}/handover`))).toBe(true);
+    });
+  });
+
+  it("uses backend provider election instead of hardcoded FEZ assignment", async () => {
+    const unassignedDetail = { ...orderDetail, current_status: "ready", assignments: [] };
+    installFetchMock(fullAccessUser, queueWithItem, unassignedDetail);
+    renderRoute(`/orders/${orderId}`);
+
+    expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Assign FEZ" })).not.toBeInTheDocument();
+    expect(await screen.findByText(/ABC · Sheet Update/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getAllByLabelText("Approved provider")[0], { target: { value: "abc" } });
+    fireEvent.change(screen.getByLabelText("Estimated delivery cost"), { target: { value: "3400" } });
+    fireEvent.click(screen.getByRole("button", { name: "Assign provider" }));
+
+    await waitFor(() => {
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
+      const assignCall = calls.find(([input]) => String(input).endsWith(`/deliveries/${orderId}/assign-provider`));
+      expect(assignCall).toBeTruthy();
+      expect(JSON.parse(String(assignCall?.[1]?.body))).toMatchObject({
+        provider_code: "abc",
+        provider_mode: "sheet_update",
+        estimated_delivery_cost_amount: "3400",
+      });
+    });
+  });
+
+  it("keeps queue date, service-level, order export, and quick-pick controls available", async () => {
+    installFetchMock(fullAccessUser, queueWithItem);
+    renderRoute("/orders");
+
+    expect(await screen.findByRole("button", { name: /Quick pick scan/i })).toBeInTheDocument();
+    expect(await screen.findByText("Service: All")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Export selected/i })).toBeDisabled();
+    expect(screen.getByLabelText("From")).toBeInTheDocument();
+    expect(screen.getByLabelText("To")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Quick pick scan/i }));
+    fireEvent.change(screen.getByPlaceholderText("Paste or scan Cart Titan order UUID"), { target: { value: orderId } });
+    fireEvent.click(screen.getByRole("button", { name: "Mark picked" }));
+
+    await waitFor(() => {
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
+      expect(calls.some((url) => url.endsWith(`/orders/${orderId}/mark-picked`))).toBe(true);
+    });
+  });
+
+  it("keeps orders search and filters in the table column beside the queue rail", async () => {
+    installFetchMock(fullAccessUser, queueWithItem);
+    const { container } = renderRoute("/orders");
+
+    expect(await screen.findByRole("heading", { name: "Orders", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText("BB-100")).toBeInTheDocument();
+    const queueLayout = container.querySelector('[data-route="orders"] .queue-layout');
+    const queueRail = queueLayout?.querySelector(".queue-rail");
+    const queueMain = queueLayout?.querySelector(".order-queue-main");
+    const queueControls = queueMain?.querySelector(".queue-controls");
+    expect(container.querySelector('[data-route="orders"] .orders-metric-grid')).not.toBeInTheDocument();
+    expect(queueRail).toBeInTheDocument();
+    expect(queueMain).toBeInTheDocument();
+    expect(queueControls).toBeInTheDocument();
+    expect(screen.getByText("Fulfillment: All")).toBeInTheDocument();
+    expect(screen.getByText("Service: All")).toBeInTheDocument();
+    expect(queueLayout?.firstElementChild).toBe(queueRail);
+    expect(queueLayout?.children[1]).toBe(queueMain);
+    expect(queueMain?.firstElementChild).toBe(queueControls);
+  });
+
+  it("closes queue filter dropdowns when clicking outside", async () => {
+    installFetchMock(fullAccessUser, queueWithItem);
+    const { container } = renderRoute("/orders");
+
+    fireEvent.click(await screen.findByText("Fulfillment: All"));
+    const dropdown = container.querySelector(".filter-dropdown");
+    expect(dropdown).toHaveAttribute("open");
+
+    fireEvent.pointerDown(document.body);
+
+    await waitFor(() => expect(dropdown).not.toHaveAttribute("open"));
+  });
+
+  it("opens order detail as a routed full page, not a drawer", async () => {
+    installFetchMock(fullAccessUser, queueWithItem);
+    const { container, router } = renderRoute("/orders");
+
+    fireEvent.click(await screen.findByText("BB-100"));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/orders/11111111-1111-1111-1111-111111111111"));
+    expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
+    expect(container.querySelector(".ct-order-detail-page")).toBeInTheDocument();
+    expect(container.querySelector(".ct-order-detail-page-body")).toBeInTheDocument();
+    expect(container.querySelector(".ct-order-detail-side")).toBeInTheDocument();
+    expect(screen.getByText("Workflow state")).toBeInTheDocument();
+    expect(screen.getByText("Payment evidence")).toBeInTheDocument();
+    expect(screen.getAllByText("Packing slip").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("Fulfillment")).toBeInTheDocument();
+    expect(container.querySelector(".ct-order-drawer")).not.toBeInTheDocument();
+  });
+
+  it("renders routed pages inside the sticky desktop shell", async () => {
+    const { container } = renderRoute("/orders");
+
+    expect(await screen.findByRole("heading", { name: "Orders", level: 1 })).toBeInTheDocument();
+    const shell = container.querySelector(".sticky-sidebar-shell");
+    expect(shell).toBeInTheDocument();
+    expect(shell?.querySelector(".dub-sidebar")).toBeInTheDocument();
+    expect(shell?.querySelector(".dub-content")).toBeInTheDocument();
+  });
+});

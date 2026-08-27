@@ -6,6 +6,7 @@ COPY package.json pnpm-lock.yaml /app/
 RUN corepack enable && pnpm install --frozen-lockfile
 
 COPY index.html /app/
+COPY tsconfig.json vite.config.ts /app/
 COPY src /app/src
 
 ARG VITE_CART_TITAN_API_URL=https://orders.buybetter.ng/api

@@ -29,7 +29,7 @@ from app.services.service_levels import (
     canonical_service_level_codes_list,
 )
 from app.services.storefront_config_cache import invalidate_storefront_config_cache
-from app.services.storefront_scope import STORE_OPTIONS, STORE_VALUES, UBY_STORE_CODE
+from app.services.storefront_scope import STORE_OPTIONS, STORE_VALUES, TRR_STORE_CODE, UBY_STORE_CODE
 from app.services.token_auth import AuthContext
 
 SCOPE_TYPE_OPTIONS: tuple[dict[str, str], ...] = (
@@ -183,6 +183,51 @@ SEEDED_FULFILLMENT_RULES: tuple[dict, ...] = (
     },
 )
 
+ABUJA_FEZ_LOCKER_FULFILLMENT_RULES: tuple[dict, ...] = tuple(
+    {
+        "rule_name": spec["rule_name"],
+        "store_code": store_code,
+        "scope_type": "pickup_point",
+        "area_code": spec["location_code"],
+        "area_label": spec["area_label"],
+        "alias_texts": spec["alias_texts"],
+        "fulfillment_method_code": "locker_pickup",
+        "service_level_codes": [],
+        "available_day_codes": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+        "pickup_location_code": spec["location_code"],
+        "pickup_location_label": spec["area_label"],
+        "provider_code": "fez",
+        "provider_location_id": spec["provider_location_id"],
+        "provider_location_label": spec["provider_location_label"],
+        "provider_location_address": spec["provider_location_address"],
+        "notes": "Approved Abuja Fez locker pickup launch location.",
+        "approval_status": "approved",
+        "approved_by": "system_seed",
+        "approved_at": datetime.now(UTC),
+    }
+    for store_code in (TRR_STORE_CODE, UBY_STORE_CODE)
+    for spec in (
+        {
+            "rule_name": "Abuja Fez locker - AP Filling Station, Apo",
+            "location_code": "abuja_apo_ap_locker",
+            "area_label": "AP Filling Station, Apo",
+            "alias_texts": ["ap apo", "apo ap filling station", "fez apo locker"],
+            "provider_location_id": "2100016566",
+            "provider_location_label": "AP Apo",
+            "provider_location_address": "AP Apo - Opp GTBank, Along GUDU ROAD, Abuja.",
+        },
+        {
+            "rule_name": "Abuja Fez locker - AP Filling Station, Maitama",
+            "location_code": "abuja_maitama_ap_locker",
+            "area_label": "AP Filling Station, Maitama",
+            "alias_texts": ["ap maitama", "maitama ap filling station", "fez maitama locker"],
+            "provider_location_id": "2100016567",
+            "provider_location_label": "AP Maitama",
+            "provider_location_address": "AP Maitama - Aguiyi Ironsi Street, Opp Transcorp Hilton, Maitama, Abuja.",
+        },
+    )
+)
+
 SEEDED_PRICING_RULES: tuple[dict, ...] = (
     {
         "rule_name": "Lekki store pickup",
@@ -261,6 +306,37 @@ SEEDED_PRICING_RULES: tuple[dict, ...] = (
     },
 )
 
+ABUJA_FEZ_LOCKER_PRICING_RULES: tuple[dict, ...] = tuple(
+    {
+        "rule_name": spec["rule_name"],
+        "store_code": store_code,
+        "scope_type": "pickup_point",
+        "area_code": spec["location_code"],
+        "area_label": spec["area_label"],
+        "fulfillment_method_code": "locker_pickup",
+        "service_level_code": None,
+        "customer_charge_amount": Decimal("0.00"),
+        "currency_code": "NGN",
+        "priority": 100,
+        "approval_status": "approved",
+        "approved_by": "system_seed",
+        "approved_at": datetime.now(UTC),
+    }
+    for store_code in (TRR_STORE_CODE, UBY_STORE_CODE)
+    for spec in (
+        {
+            "rule_name": "Abuja Fez locker - AP Filling Station, Apo",
+            "location_code": "abuja_apo_ap_locker",
+            "area_label": "AP Filling Station, Apo",
+        },
+        {
+            "rule_name": "Abuja Fez locker - AP Filling Station, Maitama",
+            "location_code": "abuja_maitama_ap_locker",
+            "area_label": "AP Filling Station, Maitama",
+        },
+    )
+)
+
 SEEDED_INTEGRATIONS: tuple[dict, ...] = (
     {
         "connection_code": "uby_woo_checkout",
@@ -318,20 +394,56 @@ class RecordAvailability:
 
 
 def ensure_seeded_settings_workspace(db: Session) -> int:
+    from app.services.provider_directory import ensure_seeded_provider_directory
+
     created = 0
+    created += ensure_seeded_provider_directory(db)
     if not list_fulfillment_rules(db):
         for spec in SEEDED_FULFILLMENT_RULES:
             create_fulfillment_rule(db, FulfillmentLogicRule(**deepcopy(spec)))
             created += 1
+    for spec in ABUJA_FEZ_LOCKER_FULFILLMENT_RULES:
+        if _find_fulfillment_seed(db, spec) is not None:
+            continue
+        create_fulfillment_rule(db, FulfillmentLogicRule(**deepcopy(spec)))
+        created += 1
     if not list_pricing_rules(db):
         for spec in SEEDED_PRICING_RULES:
             create_pricing_rule(db, DeliveryPricingRule(**deepcopy(spec)))
             created += 1
+    for spec in ABUJA_FEZ_LOCKER_PRICING_RULES:
+        if _find_pricing_seed(db, spec) is not None:
+            continue
+        create_pricing_rule(db, DeliveryPricingRule(**deepcopy(spec)))
+        created += 1
     if not list_integration_settings(db):
         for spec in SEEDED_INTEGRATIONS:
             create_integration_setting(db, IntegrationSetting(**deepcopy(spec)))
             created += 1
     return created
+
+
+def _find_fulfillment_seed(db: Session, spec: dict) -> FulfillmentLogicRule | None:
+    for rule in list_fulfillment_rules(db):
+        if (
+            rule.store_code == spec["store_code"]
+            and rule.area_code == spec["area_code"]
+            and rule.fulfillment_method_code == spec["fulfillment_method_code"]
+        ):
+            return rule
+    return None
+
+
+def _find_pricing_seed(db: Session, spec: dict) -> DeliveryPricingRule | None:
+    for rule in list_pricing_rules(db):
+        if (
+            rule.store_code == spec["store_code"]
+            and rule.area_code == spec["area_code"]
+            and rule.fulfillment_method_code == spec["fulfillment_method_code"]
+            and rule.service_level_code == spec["service_level_code"]
+        ):
+            return rule
+    return None
 
 
 def get_fulfillment_rule_meta(db: Session) -> dict:
@@ -394,6 +506,9 @@ def create_fulfillment_rule_draft(db: Session, *, auth: AuthContext, payload: di
             pickup_location_code=_optional_text(payload.get("pickup_location_code")),
             pickup_location_label=_optional_text(payload.get("pickup_location_label")),
             provider_code=provider_code,
+            provider_location_id=_optional_text(payload.get("provider_location_id")),
+            provider_location_label=_optional_text(payload.get("provider_location_label")),
+            provider_location_address=_optional_text(payload.get("provider_location_address")),
             review_required=bool(payload.get("review_required", False)),
             approval_status="draft",
             last_updated_by=auth.email,
@@ -429,6 +544,9 @@ def update_fulfillment_rule_draft(db: Session, *, auth: AuthContext, rule_id: st
     rule.pickup_location_code = _optional_text(payload.get("pickup_location_code"), fallback=rule.pickup_location_code)
     rule.pickup_location_label = _optional_text(payload.get("pickup_location_label"), fallback=rule.pickup_location_label)
     rule.provider_code = _clean_provider_code(db, payload.get("provider_code"), fallback=rule.provider_code)
+    rule.provider_location_id = _optional_text(payload.get("provider_location_id"), fallback=rule.provider_location_id)
+    rule.provider_location_label = _optional_text(payload.get("provider_location_label"), fallback=rule.provider_location_label)
+    rule.provider_location_address = _optional_text(payload.get("provider_location_address"), fallback=rule.provider_location_address)
     rule.review_required = bool(payload.get("review_required", rule.review_required))
     rule.is_active = bool(payload.get("is_active", rule.is_active))
     rule.notes = _optional_text(payload.get("notes"), fallback=rule.notes)
@@ -655,6 +773,9 @@ def _serialize_fulfillment_rule(rule: FulfillmentLogicRule) -> dict:
         "pickup_location_code": rule.pickup_location_code,
         "pickup_location_label": rule.pickup_location_label,
         "provider_code": rule.provider_code,
+        "provider_location_id": rule.provider_location_id,
+        "provider_location_label": rule.provider_location_label,
+        "provider_location_address": rule.provider_location_address,
         "review_required": rule.review_required,
         "approval_status": rule.approval_status,
         "submitted_for_approval_by": rule.submitted_for_approval_by,

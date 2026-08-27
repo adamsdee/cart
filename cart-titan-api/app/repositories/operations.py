@@ -15,6 +15,7 @@ from app.models.operations import (
     PrintBatch,
     PrintBatchItem,
     ProviderAssignment,
+    ProviderOrderSubmission,
     ProviderStatusUpdate,
     QualityCheck,
 )
@@ -31,6 +32,7 @@ class OrderOperationContext:
     handovers: list[HandoverRecord]
     resolutions: list[ResolutionCase]
     payment_snapshots: list[PaymentTransactionSnapshot]
+    provider_order_submissions: list[ProviderOrderSubmission]
     print_batch_ids: list[UUID]
 
 
@@ -117,6 +119,13 @@ def get_order_operation_context(db: Session, order_operation_id: UUID) -> OrderO
             .order_by(PaymentTransactionSnapshot.created_at.desc())
         )
     )
+    provider_order_submissions = list(
+        db.scalars(
+            select(ProviderOrderSubmission)
+            .where(ProviderOrderSubmission.order_operation_id == order_operation_id)
+            .order_by(ProviderOrderSubmission.submitted_at.desc())
+        )
+    )
     print_batch_ids = [
         row[0]
         for row in db.execute(
@@ -134,6 +143,7 @@ def get_order_operation_context(db: Session, order_operation_id: UUID) -> OrderO
         handovers=handovers,
         resolutions=resolutions,
         payment_snapshots=payment_snapshots,
+        provider_order_submissions=provider_order_submissions,
         print_batch_ids=print_batch_ids,
     )
 
@@ -195,6 +205,14 @@ def list_contexts_for_operations(db: Session, operations: list[OrderOperation]) 
     ):
         payment_by_id[row.order_operation_id].append(row)
 
+    provider_order_submissions_by_id: dict[UUID, list[ProviderOrderSubmission]] = defaultdict(list)
+    for row in db.scalars(
+        select(ProviderOrderSubmission)
+        .where(ProviderOrderSubmission.order_operation_id.in_(operation_ids))
+        .order_by(ProviderOrderSubmission.submitted_at.desc())
+    ):
+        provider_order_submissions_by_id[row.order_operation_id].append(row)
+
     print_batch_ids_by_id: dict[UUID, list[UUID]] = defaultdict(list)
     for print_batch_id, order_operation_id in db.execute(
         select(PrintBatchItem.print_batch_id, PrintBatchItem.order_operation_id).where(
@@ -213,6 +231,7 @@ def list_contexts_for_operations(db: Session, operations: list[OrderOperation]) 
             handovers=handovers_by_id[operation.id],
             resolutions=resolutions_by_id[operation.id],
             payment_snapshots=payment_by_id[operation.id],
+            provider_order_submissions=provider_order_submissions_by_id[operation.id],
             print_batch_ids=print_batch_ids_by_id[operation.id],
         )
         for operation in operations

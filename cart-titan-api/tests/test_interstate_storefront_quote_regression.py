@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from decimal import Decimal
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -112,6 +113,154 @@ def test_abuja_checkout_quote_returns_explicit_interstate_provider_options() -> 
         assert fez_delivery["checkout_delivery_charge_amount"] == 7750
         assert fez_delivery["metadata"]["resolution_source"] == "interstate_rate_card"
         assert fez_delivery["metadata"]["terminal_pickup"] is False
+
+
+def test_abuja_checkout_quote_returns_only_approved_fez_locker_pickup_options() -> None:
+    clear_in_process_storefront_config_cache()
+    with _build_session() as session:
+        _seed_interstate_foundation(session)
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.post(
+            "/api/v1/storefront/woo/quotes",
+            json={
+                "channel": "woocommerce",
+                "store_code": "trr",
+                "currency": "NGN",
+                "requested_at": "2026-08-27T10:30:00+01:00",
+                "cart": {"subtotal_amount": 35500, "lines": []},
+                "customer_context": {
+                    "country_code": "NG",
+                    "state_code": "FC",
+                    "city_name": "Abuja Municipal Area Council",
+                    "delivery_area_code": "fc_standard_delivery",
+                },
+                "fulfillment_intent": {"mode": "locker_pickup"},
+            },
+        )
+
+        assert response.status_code == 200
+        locker_options = [option for option in response.json()["options"] if option["mode"] == "locker_pickup"]
+        assert [option["option_code"] for option in locker_options] == [
+            "locker_pickup.abuja_apo_ap_locker",
+            "locker_pickup.abuja_maitama_ap_locker",
+        ]
+
+        apo = next(option for option in locker_options if option["locker_location_code"] == "abuja_apo_ap_locker")
+        maitama = next(option for option in locker_options if option["locker_location_code"] == "abuja_maitama_ap_locker")
+
+        assert apo["label"] == "AP Filling Station, Apo"
+        assert apo["checkout_delivery_charge_amount"] == 0
+        assert apo["service_level_code"] == "locker"
+        assert apo["provider_hint"] == "fez"
+        assert apo["metadata"]["provider_location_id"] == "2100016566"
+        assert apo["metadata"]["provider_location_address"] == "AP Apo - Opp GTBank, Along GUDU ROAD, Abuja."
+
+        assert maitama["label"] == "AP Filling Station, Maitama"
+        assert maitama["checkout_delivery_charge_amount"] == 0
+        assert maitama["service_level_code"] == "locker"
+        assert maitama["provider_hint"] == "fez"
+        assert maitama["metadata"]["provider_location_id"] == "2100016567"
+        assert maitama["metadata"]["provider_location_address"] == (
+            "AP Maitama - Aguiyi Ironsi Street, Opp Transcorp Hilton, Maitama, Abuja."
+        )
+
+
+def test_abuja_checkout_quote_can_revalidate_single_selected_fez_locker() -> None:
+    clear_in_process_storefront_config_cache()
+    with _build_session() as session:
+        _seed_interstate_foundation(session)
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.post(
+            "/api/v1/storefront/woo/quotes",
+            json={
+                "channel": "woocommerce",
+                "store_code": "trr",
+                "currency": "NGN",
+                "requested_at": "2026-08-27T10:30:00+01:00",
+                "cart": {"subtotal_amount": 35500, "lines": []},
+                "customer_context": {
+                    "country_code": "NG",
+                    "state_code": "FC",
+                    "city_name": "Abuja Municipal Area Council",
+                    "delivery_area_code": "fc_standard_delivery",
+                },
+                "fulfillment_intent": {
+                    "mode": "locker_pickup",
+                    "locker_location_code": "abuja_maitama_ap_locker",
+                },
+            },
+        )
+
+        assert response.status_code == 200
+        assert [option["locker_location_code"] for option in response.json()["options"]] == ["abuja_maitama_ap_locker"]
+
+
+def test_abuja_locker_intent_for_default_woo_store_does_not_show_lagos_locker() -> None:
+    clear_in_process_storefront_config_cache()
+    with _build_session() as session:
+        ensure_seeded_settings_workspace(session)
+        session.commit()
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.post(
+            "/api/v1/storefront/woo/quotes",
+            json={
+                "channel": "woocommerce",
+                "store_code": "uby",
+                "currency": "NGN",
+                "requested_at": "2026-08-27T10:30:00+01:00",
+                "cart": {"subtotal_amount": 35500, "lines": []},
+                "customer_context": {
+                    "country_code": "NG",
+                    "state_code": "FC",
+                    "city_name": "Abuja Municipal Area Council",
+                },
+                "fulfillment_intent": {"mode": "locker_pickup"},
+            },
+        )
+
+        assert response.status_code == 200
+        assert [option["locker_location_code"] for option in response.json()["options"]] == [
+            "abuja_apo_ap_locker",
+            "abuja_maitama_ap_locker",
+        ]
+
+
+@pytest.mark.parametrize("city_name", ["Utako", "Jabi", "Wuse"])
+def test_abuja_neighbourhood_city_names_return_fez_locker_options(city_name: str) -> None:
+    clear_in_process_storefront_config_cache()
+    with _build_session() as session:
+        ensure_seeded_settings_workspace(session)
+        session.commit()
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.post(
+            "/api/v1/storefront/woo/quotes",
+            json={
+                "channel": "woocommerce",
+                "store_code": "uby",
+                "currency": "NGN",
+                "requested_at": "2026-08-27T10:30:00+01:00",
+                "cart": {"subtotal_amount": 35500, "lines": []},
+                "customer_context": {
+                    "country_code": "NG",
+                    "city_name": city_name,
+                },
+                "fulfillment_intent": {"mode": "locker_pickup"},
+            },
+        )
+
+        assert response.status_code == 200
+        assert [option["locker_location_code"] for option in response.json()["options"]] == [
+            "abuja_apo_ap_locker",
+            "abuja_maitama_ap_locker",
+        ]
 
 
 def test_ondo_checkout_quote_uses_preferred_abc_rate_and_south_west_fez_rate() -> None:

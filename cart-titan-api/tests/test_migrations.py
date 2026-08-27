@@ -35,6 +35,7 @@ def test_alembic_upgrade_head_creates_phase1_schema(tmp_path: Path, monkeypatch)
     assert "delivery_quote_audit" in table_names
     assert "reference_state" in table_names
     assert "reference_lga" in table_names
+    assert "productivity_kpi" in table_names
     assert "order_feedback_request" in table_names
     assert "order_feedback_response" in table_names
     assert "order_feedback_media" in table_names
@@ -52,6 +53,11 @@ def test_alembic_upgrade_head_creates_phase1_schema(tmp_path: Path, monkeypatch)
     assert "state_code" in order_operation_columns
     assert "same_day_policy_version_used" in order_operation_columns
     assert "geopolitical_zone_code" in fallback_columns
+
+    productivity_columns = {column["name"] for column in inspector.get_columns("productivity_kpi")}
+    assert "team_code" in productivity_columns
+    assert "metric_code" in productivity_columns
+    assert "target_value" in productivity_columns
 
 
 def test_alembic_upgrade_renames_extreme_service_levels_to_extended(tmp_path: Path, monkeypatch) -> None:

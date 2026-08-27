@@ -95,6 +95,8 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         if reconciliation_block_reasons
         else _derive_is_actionable(payload.get("is_actionable"), payment_state=payment_state),
         customer_ref=customer.get("email") or customer.get("phone"),
+        customer_email=_text_or_none(customer.get("email")),
+        customer_phone=_text_or_none(customer.get("phone")),
         customer_name_snapshot=customer.get("name") or "Customer",
         delivery_address_line_1=delivery_address.get("address_1"),
         delivery_address_line_2=delivery_address.get("address_2"),
@@ -148,6 +150,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     _replace_operation_lines(db, operation=operation, line_items=line_items)
     if reconciliation_block_reasons:
         _attempt_auto_source_reconciliation(db, operation=operation, occurred_at=occurred_at)
+    _maybe_submit_fez_locker_order(db, operation=operation, actor_ref="ymir_ingest")
     db.commit()
     return operation.id, True
 
@@ -275,6 +278,14 @@ def _update_existing_operation_from_ymir(
     if customer_ref and operation.customer_ref != customer_ref:
         operation.customer_ref = str(customer_ref)
         updated = True
+    customer_email = _text_or_none(customer.get("email"))
+    if customer_email and operation.customer_email != customer_email:
+        operation.customer_email = customer_email
+        updated = True
+    customer_phone = _text_or_none(customer.get("phone"))
+    if customer_phone and operation.customer_phone != customer_phone:
+        operation.customer_phone = customer_phone
+        updated = True
     if customer_name and operation.customer_name_snapshot != customer_name:
         operation.customer_name_snapshot = str(customer_name)
         updated = True
@@ -344,6 +355,7 @@ def _update_existing_operation_from_ymir(
         db.commit()
     if allow_auto_reconcile and operation.current_status == "needs_reconciliation":
         _attempt_auto_source_reconciliation(db, operation=operation, occurred_at=occurred_at)
+    _maybe_submit_fez_locker_order(db, operation=operation, actor_ref="ymir_ingest")
 
 
 def retry_ymir_source_reconciliation(
@@ -945,3 +957,14 @@ def _resolve_delivery_address_snapshot(payload: dict) -> dict[str, str]:
         if cleaned:
             return cleaned
     return {}
+
+
+def _maybe_submit_fez_locker_order(db: Session, *, operation: OrderOperation, actor_ref: str) -> None:
+    try:
+        from app.services.fez_locker import auto_submit_fez_locker_order
+
+        auto_submit_fez_locker_order(db, operation=operation, actor_ref=actor_ref)
+    except Exception:
+        # Woo has already accepted the order by the time this path runs; failures
+        # must be recorded by the FEZ service instead of breaking order ingest.
+        return

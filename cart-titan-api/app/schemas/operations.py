@@ -60,6 +60,7 @@ class OrderQueueResponse(BaseModel):
     buckets: list[QueueBucketSummary]
     active_bucket: str
     fulfillment_filters: list[FulfillmentFilterSummary]
+    service_level_filters: list[FulfillmentFilterSummary] = []
     items: list[OrderQueueItem]
     total: int
     limit: int
@@ -121,6 +122,19 @@ class PaymentSnapshotResponse(BaseModel):
     verification_status: str
     settlement_status: str | None = None
     verified_at: datetime | None
+
+
+class ProviderOrderSubmissionResponse(BaseModel):
+    id: UUID
+    provider_code: str
+    provider_location_id: str | None = None
+    provider_reference: str | None = None
+    submission_status: str
+    attempt_count: int
+    failure_reason: str | None = None
+    submitted_by: str
+    submitted_at: datetime
+    last_attempted_at: datetime | None = None
 
 
 class OrderFeedbackRequestSummaryResponse(BaseModel):
@@ -229,6 +243,7 @@ class OrderDetailResponse(BaseModel):
     assignments: list[AssignmentResponse]
     resolutions: list[ResolutionCaseResponse]
     payment_snapshots: list[PaymentSnapshotResponse]
+    provider_order_submissions: list[ProviderOrderSubmissionResponse] = []
     print_batch_ids: list[UUID]
     feedback: OrderFeedbackSummaryResponse | None = None
 
@@ -377,6 +392,20 @@ class PickupCompletionRequest(BaseModel):
     note: str | None = None
 
 
+class FezLockerSubmissionResponse(BaseModel):
+    status: str
+    submission_id: UUID | None = None
+    order_operation_id: UUID
+    provider_code: str
+    provider_reference: str | None = None
+    provider_location_id: str | None = None
+    failure_reason: str | None = None
+
+
+class FezStatusIngestResponse(FezLockerSubmissionResponse):
+    pass
+
+
 class OrderFeedbackCreateRequest(BaseModel):
     trigger_event_type: str = "manual"
 
@@ -443,7 +472,7 @@ class StatusOverrideRequest(BaseModel):
 
 class ProviderAssignmentRequest(BaseModel):
     provider_code: str
-    provider_mode: str
+    provider_mode: str | None = None
     estimated_delivery_cost_amount: Decimal | None = None
     note: str | None = None
 
@@ -501,6 +530,28 @@ class WorkflowMutationResponse(BaseModel):
     order_operation_id: UUID
 
 
+class DeliveryMappingOptionResponse(BaseModel):
+    delivery_area_code: str
+    delivery_area_label: str
+    state_code: str
+    coverage_code: str
+    coverage_label: str
+
+
+class DeliveryMappingOptionsResponse(BaseModel):
+    order_operation_id: UUID
+    current_delivery_area_code: str | None = None
+    current_state_code: str | None = None
+    current_coverage_code: str | None = None
+    items: list[DeliveryMappingOptionResponse]
+
+
+class DeliveryMappingUpdateRequest(BaseModel):
+    delivery_area_code: str
+    coverage_code: str
+    note: str | None = None
+
+
 class DeliveryAssignmentOptionResponse(BaseModel):
     provider_code: str
     provider_name: str
@@ -531,6 +582,7 @@ class ProviderWorkspaceOrderResponse(BaseModel):
     current_status: str
     latest_provider_code: str | None
     provider_assignment_id: UUID
+    provider_instruction: str | None = None
     actual_delivery_cost_amount: Decimal | None = None
 
 

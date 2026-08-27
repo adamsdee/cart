@@ -47,6 +47,7 @@ def _auth(email: str = "ops1@buybetter.ng") -> AuthContext:
         user_id=1,
         email=email,
         name="Ops",
+        provider_code=None,
         role_codes=("head_ops",),
         permissions=frozenset(),
     )

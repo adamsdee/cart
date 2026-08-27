@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
 from time import perf_counter
 from uuid import UUID
 
@@ -14,6 +15,8 @@ from app.schemas.operations import (
     OrderDetailResponse,
     OrderCustomerCommsResponse,
     CustomerCommRetryResponse,
+    DeliveryMappingOptionsResponse,
+    DeliveryMappingUpdateRequest,
     OrderQueueResponse,
     OrderSourceReconciliationRetryResponse,
     PackingSlipPdfRequest,
@@ -40,6 +43,7 @@ from app.services.operations import (
     create_print_batch_for_orders,
     get_order_detail,
     get_timeline,
+    list_delivery_mapping_options,
     list_orders_queue,
     mark_ready,
     mark_picked,
@@ -49,6 +53,7 @@ from app.services.operations import (
     retry_order_source_reconciliation,
     return_for_rework,
     send_to_finance_review,
+    update_order_delivery_mapping,
 )
 from app.services.packing_slips import generate_packing_slips_pdf
 from app.services.token_auth import AuthContext
@@ -62,17 +67,23 @@ def list_orders(
     bucket: str = Query(default="needs_printing"),
     search: str | None = Query(default=None),
     fulfillment: str | None = Query(default=None),
+    service_level: str | None = Query(default=None),
+    date_from: date | None = Query(default=None),
+    date_to: date | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=250),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("queue.read")),
 ) -> OrderQueueResponse:
-    buckets, items, total, fulfillment_filters = list_orders_queue(
+    buckets, items, total, fulfillment_filters, service_level_filters = list_orders_queue(
         db,
         auth=auth,
         bucket=bucket,
         search=search,
         fulfillment=fulfillment,
+        service_level=service_level,
+        date_from=date_from,
+        date_to=date_to,
         limit=limit,
         offset=offset,
     )
@@ -80,6 +91,7 @@ def list_orders(
         buckets=buckets,
         active_bucket=bucket,
         fulfillment_filters=fulfillment_filters,
+        service_level_filters=service_level_filters,
         items=items,
         total=total,
         limit=limit,
@@ -173,6 +185,33 @@ def order_customer_comms(
     if operation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="order operation not found")
     return fetch_order_customer_comms(operation=operation, auth=auth)
+
+
+@router.get("/{order_operation_id}/delivery-mapping-options", response_model=DeliveryMappingOptionsResponse)
+def order_delivery_mapping_options(
+    order_operation_id: UUID,
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("order.read")),
+) -> DeliveryMappingOptionsResponse:
+    return list_delivery_mapping_options(db, order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/delivery-mapping", response_model=WorkflowMutationResponse)
+def order_update_delivery_mapping(
+    order_operation_id: UUID,
+    payload: DeliveryMappingUpdateRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("order.reconciliation.retry")),
+) -> WorkflowMutationResponse:
+    update_order_delivery_mapping(
+        db,
+        auth=auth,
+        order_operation_id=order_operation_id,
+        delivery_area_code=payload.delivery_area_code,
+        coverage_code=payload.coverage_code,
+        note=payload.note,
+    )
+    return WorkflowMutationResponse(status="delivery_mapping_updated", order_operation_id=order_operation_id)
 
 
 @router.post("/{order_operation_id}/customer-comms/{notification_id}/retry", response_model=CustomerCommRetryResponse)
