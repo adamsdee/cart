@@ -1876,20 +1876,32 @@ def _format_delivery_address_label(operation: OrderOperation) -> str | None:
     return ", ".join(normalized) or None
 
 
-def _normalize_fulfillment_filter(value: str | None) -> str:
-    normalized = str(value or "all").strip().lower() or "all"
+def _normalize_fulfillment_filter(value: str | None) -> tuple[str, ...]:
     allowed = {key for key, _ in FULFILLMENT_FILTER_DEFINITIONS}
-    return normalized if normalized in allowed else "all"
+    selected = tuple(
+        dict.fromkeys(
+            part.strip().lower()
+            for part in str(value or "").split(",")
+            if part.strip().lower() in allowed and part.strip().lower() != "all"
+        )
+    )
+    return selected or ("all",)
 
 
-def _matches_fulfillment_filter(group_code: str, requested: str) -> bool:
-    return requested == "all" or group_code == requested
+def _matches_fulfillment_filter(group_code: str, requested: tuple[str, ...]) -> bool:
+    return "all" in requested or group_code in requested
 
 
-def _normalize_service_level_filter(value: str | None) -> str:
-    normalized = str(value or "all").strip().lower() or "all"
+def _normalize_service_level_filter(value: str | None) -> tuple[str, ...]:
     allowed = {key for key, _ in SERVICE_LEVEL_FILTER_DEFINITIONS}
-    return normalized if normalized in allowed else "all"
+    selected = tuple(
+        dict.fromkeys(
+            part.strip().lower()
+            for part in str(value or "").split(",")
+            if part.strip().lower() in allowed and part.strip().lower() != "all"
+        )
+    )
+    return selected or ("all",)
 
 
 def _service_level_filter_key(service_level_code: str | None) -> str | None:
@@ -1899,8 +1911,8 @@ def _service_level_filter_key(service_level_code: str | None) -> str | None:
     return None
 
 
-def _matches_service_level_filter(service_level_code: str | None, requested: str) -> bool:
-    return requested == "all" or _service_level_filter_key(service_level_code) == requested
+def _matches_service_level_filter(service_level_code: str | None, requested: tuple[str, ...]) -> bool:
+    return "all" in requested or _service_level_filter_key(service_level_code) in requested
 
 
 def _filter_operations_by_placed_date(

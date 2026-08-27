@@ -2228,6 +2228,21 @@ def test_orders_queue_exposes_fulfillment_labels_and_filters() -> None:
         assert same_day_only.status_code == 200
         assert [row["external_order_ref"] for row in same_day_only.json()["items"]] == ["WOO-SAME-DAY-QUEUE-1"]
 
+        delivery_and_pickup = processor.get("/orders?bucket=needs_printing&fulfillment=delivery,pickup")
+        assert delivery_and_pickup.status_code == 200
+        assert {
+            row["external_order_ref"]
+            for row in delivery_and_pickup.json()["items"]
+        } == {
+            operation.external_order_ref,
+            "WOO-PICKUP-QUEUE-1",
+            "WOO-SAME-DAY-QUEUE-1",
+        }
+
+        same_day_multi = processor.get("/orders?bucket=needs_printing&service_level=same_day,unknown")
+        assert same_day_multi.status_code == 200
+        assert [row["external_order_ref"] for row in same_day_multi.json()["items"]] == ["WOO-SAME-DAY-QUEUE-1"]
+
 
 def test_orders_queue_filters_by_placed_date_range() -> None:
     with _build_session() as session:

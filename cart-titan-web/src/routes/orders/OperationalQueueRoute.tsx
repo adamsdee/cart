@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, postJson } from "../../shared/api/client";
-import type { OrderQueueItem, QueueResponse } from "../../shared/api/types";
+import type { FulfillmentFilter, OrderQueueItem, QueueResponse, ServiceLevelFilter } from "../../shared/api/types";
 import { money, dateTime, titleCase } from "../../shared/formatting/format";
 import { PageHeader } from "../../shared/ui/PageHeader";
 import { QueueRail } from "../../shared/ui/QueueRail";
@@ -43,8 +43,6 @@ const routeConfig = {
 
 const routePath = (kind: QueueKind) => (kind === "finance" ? "/finance-review" : `/${kind}`);
 
-const bucketCount = (queue: QueueResponse | undefined, key: string) => queue?.buckets.find((bucket) => bucket.key === key)?.count || 0;
-
 const csv = (rows: OrderQueueItem[]) => {
   const header = ["Order", "Customer", "Status", "Payment", "Total", "Delivery", "Provider", "Fulfillment", "Service level", "Latest event"];
   const body = rows.map((row) => [
@@ -70,6 +68,104 @@ const downloadCsv = (rows: OrderQueueItem[], filename: string) => {
   link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
+};
+
+type QueueFilterOption = FulfillmentFilter | ServiceLevelFilter;
+
+const selectedFilterValues = (value: string) =>
+  value
+    .split(",")
+    .map((item) => item.trim().toLowerCase())
+    .filter((item) => item && item !== "all");
+
+const toggleFilterValue = (current: string, key: string) => {
+  const selected = new Set(selectedFilterValues(current));
+  if (selected.has(key)) selected.delete(key);
+  else selected.add(key);
+  return [...selected].join(",");
+};
+
+const filterSummary = (label: string, selected: string[], filters: QueueFilterOption[]) => {
+  if (!selected.length) return `${label}: All`;
+  const lookup = new Map(filters.map((filter) => [filter.key, filter.label || titleCase(filter.key)]));
+  const names = selected.map((key) => lookup.get(key) || titleCase(key));
+  if (names.length <= 2) return `${label}: ${names.join(", ")}`;
+  return `${label}: ${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+};
+
+const FilterDropdown = ({
+  label,
+  value,
+  filters,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  filters: QueueFilterOption[];
+  onChange: (next: string) => void;
+}) => {
+  const selected = selectedFilterValues(value);
+  const options = filters.filter((filter) => filter.key !== "all");
+  const allCount = filters.find((filter) => filter.key === "all")?.count;
+
+  if (!options.length) return null;
+
+  return (
+    <details className="filter-dropdown">
+      <summary>
+        <span>{filterSummary(label, selected, options)}</span>
+        <strong>{selected.length || "All"}</strong>
+      </summary>
+      <div className="filter-dropdown-menu">
+        <button className={`filter-dropdown-option ${selected.length ? "" : "active"}`} type="button" onClick={() => onChange("")}>
+          <span>All</span>
+          {typeof allCount === "number" ? <strong>{allCount.toLocaleString("en-NG")}</strong> : null}
+        </button>
+        {options.map((filter) => {
+          const checked = selected.includes(filter.key);
+          return (
+            <label key={filter.key} className={`filter-dropdown-option ${checked ? "active" : ""}`}>
+              <input type="checkbox" checked={checked} onChange={() => onChange(toggleFilterValue(value, filter.key))} />
+              <span>{filter.label || titleCase(filter.key)}</span>
+              {typeof filter.count === "number" ? <strong>{filter.count.toLocaleString("en-NG")}</strong> : null}
+            </label>
+          );
+        })}
+      </div>
+    </details>
+  );
+};
+
+const DateFilterDropdown = ({
+  dateFrom,
+  dateTo,
+  onApply,
+  onClear,
+}: {
+  dateFrom: string;
+  dateTo: string;
+  onApply: (dateFrom: string, dateTo: string) => void;
+  onClear: () => void;
+}) => {
+  const isActive = Boolean(dateFrom || dateTo);
+  return (
+    <details className="filter-dropdown date-dropdown">
+      <summary>
+        <span>{isActive ? "Dates: Set" : "Dates: All"}</span>
+        <strong>{isActive ? "Set" : "All"}</strong>
+      </summary>
+      <form className="filter-dropdown-menu date-dropdown-menu" onSubmit={(event) => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        onApply(String(form.get("date_from") || ""), String(form.get("date_to") || ""));
+      }}>
+        <input name="date_from" type="date" defaultValue={dateFrom} aria-label="From" />
+        <input name="date_to" type="date" defaultValue={dateTo} aria-label="To" />
+        <button className="dub-button dub-button-outline" type="submit">Apply</button>
+        {isActive ? <button className="dub-button dub-button-outline" type="button" onClick={onClear}>Clear</button> : null}
+      </form>
+    </details>
+  );
 };
 
 export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
@@ -111,6 +207,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
       if (dateTo) requestParams.set("date_to", dateTo);
       return api<QueueResponse>(`${config.endpoint}?${requestParams.toString()}`);
     },
+    placeholderData: (previousData) => previousData,
   });
 
   const printMutation = useMutation({
@@ -230,15 +327,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
           {quickPickFeedback ? <p className="muted">{quickPickFeedback}</p> : null}
         </section>
       ) : null}
-      {kind === "orders" ? (
-        <section className="orders-metric-grid">
-          <MetricCard label="Needs printing" value={bucketCount(query.data, "needs_printing")} note="Start here" />
-          <MetricCard label="Ready to pack" value={bucketCount(query.data, "ready_to_pack")} note="Waiting for packing" />
-          <MetricCard label="Ready for handover" value={bucketCount(query.data, "ready")} note="Send to logistics" />
-          <MetricCard label="Need help" value={bucketCount(query.data, "needs_resolution")} note="No blocked orders" />
-        </section>
-      ) : null}
-      {query.isLoading ? <LoadingState label={`Loading ${config.title.toLowerCase()}`} /> : null}
+      {query.isLoading && !query.data ? <LoadingState label={`Loading ${config.title.toLowerCase()}`} /> : null}
       {query.isError ? <ErrorState message={query.error.message} onRetry={() => void query.refetch()} /> : null}
       {query.data ? (
         <>
@@ -261,51 +350,26 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                   <input name="search" defaultValue={search} placeholder={kind === "logistics" ? "Search delivery, customer, route, or channel" : kind === "finance" ? "Search order, customer, or payment reference" : "Search order, customer, channel, or route"} />
                   <button className="dub-button dub-button-outline" type="submit">Search</button>
                 </form>
-                {query.data.fulfillment_filters?.length ? (
-                  <div className="fulfillment-filter-row">
-                    {query.data.fulfillment_filters.map((filter) => (
-                      <button
-                        key={filter.key}
-                        className={`fulfillment-filter-pill ${fulfillment === filter.key ? "active" : ""}`}
-                        type="button"
-                        onClick={() => setRouteState({ fulfillment: filter.key, offset: 0 })}
-                      >
-                        {filter.label || titleCase(filter.key)}
-                      </button>
-                    ))}
-                  </div>
+                <FilterDropdown
+                  label="Fulfillment"
+                  value={fulfillment}
+                  filters={query.data.fulfillment_filters || []}
+                  onChange={(next) => setRouteState({ fulfillment: next, offset: 0 })}
+                />
+                {kind !== "finance" ? (
+                  <FilterDropdown
+                    label="Service"
+                    value={serviceLevel}
+                    filters={query.data.service_level_filters || []}
+                    onChange={(next) => setRouteState({ service_level: next, offset: 0 })}
+                  />
                 ) : null}
-                {kind !== "finance" && query.data.service_level_filters?.length ? (
-                  <div className="fulfillment-filter-row">
-                    <button className={`fulfillment-filter-pill ${!serviceLevel ? "active" : ""}`} type="button" onClick={() => setRouteState({ service_level: null, offset: 0 })}>
-                      All service levels
-                    </button>
-                    {query.data.service_level_filters.map((filter) => (
-                      <button
-                        key={filter.key}
-                        className={`fulfillment-filter-pill ${serviceLevel === filter.key ? "active" : ""}`}
-                        type="button"
-                        onClick={() => setRouteState({ service_level: filter.key, offset: 0 })}
-                      >
-                        {filter.label || titleCase(filter.key)}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-                <form className="search-card compact-search-card" onSubmit={(event) => {
-                  event.preventDefault();
-                  const form = new FormData(event.currentTarget);
-                  setRouteState({
-                    date_from: String(form.get("date_from") || ""),
-                    date_to: String(form.get("date_to") || ""),
-                    offset: 0,
-                  });
-                }}>
-                  <input name="date_from" type="date" defaultValue={dateFrom} aria-label="From" />
-                  <input name="date_to" type="date" defaultValue={dateTo} aria-label="To" />
-                  <button className="dub-button dub-button-outline" type="submit">Apply dates</button>
-                  {dateFrom || dateTo ? <button className="dub-button dub-button-outline" type="button" onClick={() => setRouteState({ date_from: null, date_to: null, offset: 0 })}>Clear</button> : null}
-                </form>
+                <DateFilterDropdown
+                  dateFrom={dateFrom}
+                  dateTo={dateTo}
+                  onApply={(nextDateFrom, nextDateTo) => setRouteState({ date_from: nextDateFrom, date_to: nextDateTo, offset: 0 })}
+                  onClear={() => setRouteState({ date_from: null, date_to: null, offset: 0 })}
+                />
               </div>
               <DataTable
                 rows={visibleRows}
@@ -327,11 +391,3 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     </div>
   );
 };
-
-const MetricCard = ({ label, value, note }: { label: string; value: number; note: string }) => (
-  <article className="dub-card orders-metric-card">
-    <p className="dub-card-label">{label}</p>
-    <strong>{value.toLocaleString("en-NG")}</strong>
-    <span>{note}</span>
-  </article>
-);

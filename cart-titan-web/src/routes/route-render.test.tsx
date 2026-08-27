@@ -347,7 +347,7 @@ describe("route-owned Cart Titan frontend", () => {
     renderRoute("/orders");
 
     expect(await screen.findByRole("button", { name: /Quick pick scan/i })).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: /Same day/i })).toBeInTheDocument();
+    expect(await screen.findByText("Service: All")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Export selected/i })).toBeDisabled();
     expect(screen.getByLabelText("From")).toBeInTheDocument();
     expect(screen.getByLabelText("To")).toBeInTheDocument();
@@ -372,10 +372,12 @@ describe("route-owned Cart Titan frontend", () => {
     const queueRail = queueLayout?.querySelector(".queue-rail");
     const queueMain = queueLayout?.querySelector(".order-queue-main");
     const queueControls = queueMain?.querySelector(".queue-controls");
-    expect(container.querySelector('[data-route="orders"] .orders-metric-grid')).toBeInTheDocument();
+    expect(container.querySelector('[data-route="orders"] .orders-metric-grid')).not.toBeInTheDocument();
     expect(queueRail).toBeInTheDocument();
     expect(queueMain).toBeInTheDocument();
     expect(queueControls).toBeInTheDocument();
+    expect(screen.getByText("Fulfillment: All")).toBeInTheDocument();
+    expect(screen.getByText("Service: All")).toBeInTheDocument();
     expect(queueLayout?.firstElementChild).toBe(queueRail);
     expect(queueLayout?.children[1]).toBe(queueMain);
     expect(queueMain?.firstElementChild).toBe(queueControls);

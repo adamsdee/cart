@@ -1334,6 +1334,13 @@ textarea:focus {
   justify-content: flex-end;
 }
 
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
+}
+
 .dub-button,
 .icon-btn,
 .queue-pill {
@@ -1798,29 +1805,7 @@ textarea:focus {
 
 .orders-workspace {
   display: grid;
-  gap: 16px;
-}
-
-.orders-metric-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 16px;
-}
-
-.orders-metric-card {
-  gap: 6px;
-}
-
-.orders-metric-card strong {
-  font-size: 28px;
-  line-height: 1.14;
-  font-weight: 700;
-}
-
-.orders-metric-card span {
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.43;
+  gap: 14px;
 }
 
 .orders-workspace .queue-layout {
@@ -1834,10 +1819,12 @@ textarea:focus {
 
 .queue-controls {
   display: grid;
-  gap: 12px;
-  padding: 14px;
+  grid-template-columns: minmax(220px, 1fr) minmax(154px, 166px) minmax(146px, 156px) 144px;
+  gap: 10px;
+  align-items: center;
+  padding: 10px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 10px;
   background: #fff;
   box-shadow: rgba(0, 0, 0, 0.05) 0 1px 2px 0;
 }
@@ -1889,7 +1876,7 @@ textarea:focus {
 
 .search-card {
   display: flex;
-  gap: 12px;
+  gap: 8px;
   align-items: center;
   margin-top: 0;
   margin-bottom: 0;
@@ -1901,27 +1888,151 @@ textarea:focus {
   min-width: 0;
 }
 
-.fulfillment-filter-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 12px;
+.queue-controls .dub-button {
+  padding: 9px 12px;
+  white-space: nowrap;
 }
 
-.fulfillment-filter-pill {
+.filter-dropdown {
+  position: relative;
+  min-width: 0;
+}
+
+.filter-dropdown summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
   border: 1px solid var(--line);
   background: #fff;
-  border-radius: 9999px;
-  padding: 12px 22px;
+  border-radius: 8px;
+  padding: 8px 10px;
   font: inherit;
   font-weight: 500;
   color: var(--muted-2);
+  cursor: pointer;
+  list-style: none;
+  white-space: nowrap;
 }
 
-.fulfillment-filter-pill.active {
+.filter-dropdown summary::-webkit-details-marker {
+  display: none;
+}
+
+.filter-dropdown summary::after {
+  content: "v";
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.filter-dropdown summary span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.filter-dropdown summary strong {
+  min-width: 28px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bg-soft);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.filter-dropdown[open] summary {
+  border-color: #111;
+}
+
+.filter-dropdown-menu {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(280px, 86vw);
+  display: grid;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: rgba(0, 0, 0, 0.12) 0 12px 32px;
+}
+
+.filter-dropdown:not([open]) .filter-dropdown-menu {
+  display: none;
+}
+
+.date-dropdown-menu {
+  left: auto;
+  right: 0;
+  width: 292px;
+  grid-template-columns: 1fr 1fr;
+}
+
+.date-dropdown-menu input[type="date"] {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px;
+}
+
+.date-dropdown-menu .dub-button {
+  width: 100%;
+}
+
+.filter-dropdown-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  width: 100%;
+  min-height: 34px;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-2);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.filter-dropdown-option input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+}
+
+.filter-dropdown-option span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.filter-dropdown-option strong {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+button.filter-dropdown-option {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.filter-dropdown-option:hover,
+.filter-dropdown-option.active {
   background: #111;
   color: #fff;
-  border-color: #111;
+}
+
+.filter-dropdown-option:hover strong,
+.filter-dropdown-option.active strong {
+  color: #fff;
 }
 
 .table-card {
@@ -4187,10 +4298,6 @@ textarea:focus {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .orders-metric-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .overview-focus-grid,
   .overview-breakdown-grid {
     grid-template-columns: 1fr;
@@ -4223,6 +4330,10 @@ textarea:focus {
 
   .queue-layout {
     grid-template-columns: 1fr;
+  }
+
+  .queue-controls {
+    grid-template-columns: minmax(0, 1fr) minmax(150px, 1fr) minmax(150px, 1fr);
   }
 
   .queue-rail {
@@ -4263,7 +4374,12 @@ textarea:focus {
     justify-content: stretch;
   }
 
-  .dub-actions .dub-button {
+  .hero-actions {
+    width: 100%;
+  }
+
+  .dub-actions .dub-button,
+  .hero-actions .dub-button {
     width: 100%;
   }
 
@@ -4372,7 +4488,6 @@ textarea:focus {
   .dub-metrics,
   .dub-main-grid,
   .overview-metric-grid,
-  .orders-metric-grid,
   .overview-focus-grid,
   .overview-breakdown-grid,
   .queue-layout,
@@ -4440,9 +4555,24 @@ textarea:focus {
 
   .search-card,
   .dub-actions,
+  .hero-actions,
   .line-row,
   .audit-card-top {
     flex-direction: column;
+  }
+
+  .queue-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .filter-dropdown summary {
+    width: 100%;
+  }
+
+  .date-dropdown-menu {
+    left: 0;
+    right: auto;
+    width: min(292px, 86vw);
   }
 }
 
