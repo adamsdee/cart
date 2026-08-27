@@ -137,6 +137,9 @@ jobs:
           print("FREE_DELIVERY_POLICY=" + json.dumps(policy, sort_keys=True))
           PY
 
+          set -a
+          . stack.env
+          set +a
           CART_TITAN_API_IMAGE="$(docker inspect --format '{{.Config.Image}}' cart-titan-api)"
           export CART_TITAN_API_IMAGE
           docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml up -d --no-deps --pull never cart-titan-api
