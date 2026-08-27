@@ -126,19 +126,22 @@ jobs:
           if missing:
               raise SystemExit("missing FEZ env values: " + ", ".join(missing))
 
+          def compose_env_value(value: str) -> str:
+              return value.replace("$", "$$")
+
           lines = env_path.read_text().splitlines()
           seen = set()
           rendered = []
           for line in lines:
               key = line.split("=", 1)[0] if "=" in line else ""
               if key in updates:
-                  rendered.append(f"{key}={updates[key]}")
+                  rendered.append(f"{key}={compose_env_value(updates[key])}")
                   seen.add(key)
               else:
                   rendered.append(line)
           for key, value in updates.items():
               if key not in seen:
-                  rendered.append(f"{key}={value}")
+                  rendered.append(f"{key}={compose_env_value(value)}")
           env_path.write_text("\n".join(rendered) + "\n")
           PY
 
