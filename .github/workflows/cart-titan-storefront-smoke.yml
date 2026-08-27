@@ -73,6 +73,7 @@ jobs:
           set -euo pipefail
 
           BACKEND_ENV="${DEPLOY_ROOT}/backend.env"
+          export BACKEND_ENV
           test -f "${BACKEND_ENV}"
 
           python3 - <<'PY'
