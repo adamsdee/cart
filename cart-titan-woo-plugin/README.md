@@ -38,6 +38,7 @@ Operational rules already enforced:
 - checkout options are sourced from `Cart Titan`
 - repeated checkout refreshes reuse the active quote when the checkout state is unchanged and the quote has not expired
 - quote requests send the active fulfillment mode and, on revalidation, the selected pickup or locker code where relevant
+- virtual-only carts, including digital gift cards, bypass Cart Titan fulfillment selection while retaining checkout stock validation
 - no plugin-side price computation
 - order placement revalidates the selected option
 - normalized order meta is persisted for downstream ingest

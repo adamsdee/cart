@@ -1,21 +1,10 @@
 <?php
-/**
- * Plugin Name: Cart Titan Woo Order Column
- * Plugin URI: https://buybetter.ng
- * Description: Adds a Cart Titan fulfillment summary column to WooCommerce orders without changing checkout behavior.
- * Version: 0.1.0
- * Author: BuyBetter
- * Author URI: https://buybetter.ng
- * Requires at least: 6.0
- * Requires PHP: 8.1
- * Text Domain: cart-titan-woo-order-column
- */
 
 if (! defined('ABSPATH')) {
     exit;
 }
 
-final class CT_Woo_Order_Column
+final class CT_Woo_Order_Admin
 {
     private const COLUMN_KEY = 'ct_fulfillment';
 
@@ -30,14 +19,13 @@ final class CT_Woo_Order_Column
         'surulere_store' => 'Surulere store',
     ];
 
-    public static function boot(): void
+    public function register(): void
     {
-        $self = new self();
-        add_filter('manage_edit-shop_order_columns', [$self, 'add_order_column'], 20);
-        add_action('manage_shop_order_posts_custom_column', [$self, 'render_legacy_order_column'], 20, 2);
-        add_filter('manage_woocommerce_page_wc-orders_columns', [$self, 'add_order_column'], 20);
-        add_action('manage_woocommerce_page_wc-orders_custom_column', [$self, 'render_hpos_order_column'], 20, 2);
-        add_action('woocommerce_admin_order_data_after_shipping_address', [$self, 'render_order_detail_summary'], 20);
+        add_filter('manage_edit-shop_order_columns', [$this, 'add_order_column'], 20);
+        add_action('manage_shop_order_posts_custom_column', [$this, 'render_legacy_order_column'], 20, 2);
+        add_filter('manage_woocommerce_page_wc-orders_columns', [$this, 'add_order_column'], 20);
+        add_action('manage_woocommerce_page_wc-orders_custom_column', [$this, 'render_hpos_order_column'], 20, 2);
+        add_action('woocommerce_admin_order_data_after_shipping_address', [$this, 'render_order_detail_summary'], 20);
     }
 
     public function add_order_column(array $columns): array
@@ -48,13 +36,13 @@ final class CT_Woo_Order_Column
         foreach ($columns as $key => $label) {
             $next[$key] = $label;
             if ($key === 'order_status') {
-                $next[self::COLUMN_KEY] = __('Cart Titan', 'cart-titan-woo-order-column');
+                $next[self::COLUMN_KEY] = __('Cart Titan', 'cart-titan-woo-plugin');
                 $inserted = true;
             }
         }
 
         if (! $inserted) {
-            $next[self::COLUMN_KEY] = __('Cart Titan', 'cart-titan-woo-order-column');
+            $next[self::COLUMN_KEY] = __('Cart Titan', 'cart-titan-woo-plugin');
         }
 
         return $next;
@@ -89,7 +77,7 @@ final class CT_Woo_Order_Column
             return;
         }
 
-        echo '<p class="ct-woo-order-detail-fulfillment"><strong>' . esc_html__('Cart Titan:', 'cart-titan-woo-order-column') . '</strong> ';
+        echo '<p class="ct-woo-order-detail-fulfillment"><strong>' . esc_html__('Cart Titan:', 'cart-titan-woo-plugin') . '</strong> ';
         echo esc_html($summary['primary']);
         if ($summary['secondary'] !== '') {
             echo '<br><span>' . esc_html($summary['secondary']) . '</span>';
@@ -106,14 +94,17 @@ final class CT_Woo_Order_Column
         $mode = $this->normalize($order->get_meta('_ct_fulfillment_mode', true));
         $provider = $this->normalize($order->get_meta('_ct_provider_hint', true));
         $locker_code = $this->normalize($order->get_meta('_ct_locker_location_code', true));
+        $locker_label = $this->normalize($order->get_meta('_ct_provider_location_label', true));
+        $locker_id = $this->normalize($order->get_meta('_ct_provider_location_id', true));
         $pickup_code = $this->normalize($order->get_meta('_ct_pickup_location_code', true));
         $service_level = $this->normalize($order->get_meta('_ct_service_level_code', true));
 
         if ($mode === 'locker_pickup' || $locker_code !== '') {
-            $is_fez = $provider === 'fez' || str_starts_with($locker_code, 'abuja_');
+            $is_fez = $provider === 'fez' || str_starts_with($locker_code, 'abuja_') || $locker_id !== '';
+            $location = $locker_label ?: (self::LOCKER_LABELS[$locker_code] ?? $locker_code);
             return [
                 'primary' => $is_fez ? 'FEZ Locker' : 'Locker pickup',
-                'secondary' => self::LOCKER_LABELS[$locker_code] ?? $locker_code,
+                'secondary' => $locker_id !== '' ? $location . ' / ' . $locker_id : $location,
                 'badge' => $is_fez ? 'FEZ' : 'Locker',
             ];
         }
@@ -180,5 +171,3 @@ final class CT_Woo_Order_Column
         return trim((string) $value);
     }
 }
-
-CT_Woo_Order_Column::boot();

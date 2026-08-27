@@ -63,6 +63,9 @@ final class CT_Woo_Order_Meta
         $order->update_meta_data('_ct_delivery_discount_reason', (string) ($option['metadata']['delivery_discount_reason'] ?? ''));
         $order->update_meta_data('_ct_rule_refs_json', wp_json_encode($option['metadata']['rule_refs'] ?? []));
         $order->update_meta_data('_ct_provider_hint', (string) ($option['provider_hint'] ?? ''));
+        $order->update_meta_data('_ct_provider_location_id', (string) ($option['metadata']['provider_location_id'] ?? ''));
+        $order->update_meta_data('_ct_provider_location_label', (string) ($option['metadata']['provider_location_label'] ?? ''));
+        $order->update_meta_data('_ct_provider_location_address', (string) ($option['metadata']['provider_location_address'] ?? ''));
         $order->update_meta_data('_ct_quote_expires_at', (string) ($selected['expires_at'] ?? ''));
         $order->update_meta_data('_ct_quote_snapshot_json', wp_json_encode($snapshot));
     }
