@@ -1649,6 +1649,7 @@ textarea:focus {
 }
 
 .overview-workspace {
+  display: grid;
   gap: 16px;
 }
 
@@ -1656,7 +1657,7 @@ textarea:focus {
 .overview-breakdown-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
+  gap: 16px;
 }
 
 .overview-breakdown-grid {
