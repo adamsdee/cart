@@ -299,20 +299,32 @@ describe("route-owned Cart Titan frontend", () => {
   });
 
   it("keeps print, QC, and handover action flows wired to backend routes", async () => {
-    installFetchMock(fullAccessUser, queueWithItem);
-    renderRoute("/orders");
+    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, current_status: "picked" });
+    const pickedRoute = renderRoute("/orders");
 
     fireEvent.click(await screen.findByText("BB-100"));
-    expect(await screen.findByRole("heading", { name: "Ada Buyer" })).toBeInTheDocument();
+    expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Print slip" }));
-    fireEvent.click(screen.getByRole("button", { name: "QC passed" }));
-    fireEvent.click(screen.getByRole("button", { name: "Record handover" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mark ready" }));
 
     await waitFor(() => {
       const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
       expect(calls.some((url) => url.endsWith("/orders/packing-slips/pdf"))).toBe(true);
       expect(calls.some((url) => url.endsWith(`/orders/${orderId}/mark-ready`))).toBe(true);
+    });
+
+    pickedRoute.unmount();
+
+    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, current_status: "ready" });
+    renderRoute("/orders");
+
+    fireEvent.click(await screen.findByText("BB-100"));
+    expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Start delivery" }));
+
+    await waitFor(() => {
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
       expect(calls.some((url) => url.endsWith(`/deliveries/${orderId}/handover`))).toBe(true);
     });
   });
@@ -322,12 +334,12 @@ describe("route-owned Cart Titan frontend", () => {
     installFetchMock(fullAccessUser, queueWithItem, unassignedDetail);
     renderRoute(`/orders/${orderId}`);
 
-    expect(await screen.findByRole("heading", { name: "Ada Buyer" })).toBeInTheDocument();
+    expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Assign FEZ" })).not.toBeInTheDocument();
-    expect(await screen.findByText(/ABC · Sheet-assisted/)).toBeInTheDocument();
+    expect(await screen.findByText(/ABC · Sheet Update/)).toBeInTheDocument();
 
-    fireEvent.change(screen.getAllByLabelText("Provider")[0], { target: { value: "abc" } });
-    fireEvent.change(screen.getByLabelText("Estimated cost"), { target: { value: "3400" } });
+    fireEvent.change(screen.getAllByLabelText("Approved provider")[0], { target: { value: "abc" } });
+    fireEvent.change(screen.getByLabelText("Estimated delivery cost"), { target: { value: "3400" } });
     fireEvent.click(screen.getByRole("button", { name: "Assign provider" }));
 
     await waitFor(() => {
@@ -390,8 +402,14 @@ describe("route-owned Cart Titan frontend", () => {
     fireEvent.click(await screen.findByText("BB-100"));
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/orders/11111111-1111-1111-1111-111111111111"));
-    expect(await screen.findByRole("heading", { name: "Ada Buyer" })).toBeInTheDocument();
+    expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
     expect(container.querySelector(".ct-order-detail-page")).toBeInTheDocument();
+    expect(container.querySelector(".ct-order-detail-page-body")).toBeInTheDocument();
+    expect(container.querySelector(".ct-order-detail-side")).toBeInTheDocument();
+    expect(screen.getByText("Workflow state")).toBeInTheDocument();
+    expect(screen.getByText("Payment evidence")).toBeInTheDocument();
+    expect(screen.getAllByText("Packing slip").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText("Fulfillment")).toBeInTheDocument();
     expect(container.querySelector(".ct-order-drawer")).not.toBeInTheDocument();
   });
 
