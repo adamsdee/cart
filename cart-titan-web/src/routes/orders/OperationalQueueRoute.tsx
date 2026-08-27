@@ -114,7 +114,7 @@ const FilterDropdown = ({
     <details className="filter-dropdown">
       <summary>
         <span>{filterSummary(label, selected, options)}</span>
-        <strong>{selected.length || "All"}</strong>
+        {selected.length ? <strong>{selected.length}</strong> : null}
       </summary>
       <div className="filter-dropdown-menu">
         <button className={`filter-dropdown-option ${selected.length ? "" : "active"}`} type="button" onClick={() => onChange("")}>
@@ -152,7 +152,7 @@ const DateFilterDropdown = ({
     <details className="filter-dropdown date-dropdown">
       <summary>
         <span>{isActive ? "Dates: Set" : "Dates: All"}</span>
-        <strong>{isActive ? "Set" : "All"}</strong>
+        {isActive ? <strong>Set</strong> : null}
       </summary>
       <form className="filter-dropdown-menu date-dropdown-menu" onSubmit={(event) => {
         event.preventDefault();
@@ -273,7 +273,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   ];
 
   return (
-    <div className={`route-stack ${kind === "orders" ? "orders-workspace" : ""}`} data-route={kind}>
+    <div className={`route-stack queue-workspace ${kind === "orders" ? "orders-workspace" : ""}`} data-route={kind}>
       <PageHeader
         kicker={config.kicker}
         title={config.title}

@@ -1803,12 +1803,16 @@ textarea:focus {
   border-color: #fed7aa;
 }
 
-.orders-workspace {
+.queue-workspace {
   display: grid;
+  gap: 20px;
+}
+
+.orders-workspace {
   gap: 14px;
 }
 
-.orders-workspace .queue-layout {
+.queue-workspace .queue-layout {
   margin-top: 0;
 }
 
@@ -2098,8 +2102,15 @@ button.filter-dropdown-option {
 .table-card .dub-table-wrap {
   margin-top: 0;
   flex: 1 1 auto;
+  align-self: stretch;
+  width: 100%;
   min-height: 0;
   overflow: auto;
+}
+
+.queue-layout .table-card .dub-table {
+  min-width: 0;
+  table-layout: fixed;
 }
 
 .table-card .dub-table th {
