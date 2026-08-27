@@ -362,6 +362,25 @@ describe("route-owned Cart Titan frontend", () => {
     });
   });
 
+  it("keeps orders search and filters in the table column beside the queue rail", async () => {
+    installFetchMock(fullAccessUser, queueWithItem);
+    const { container } = renderRoute("/orders");
+
+    expect(await screen.findByRole("heading", { name: "Orders", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText("BB-100")).toBeInTheDocument();
+    const queueLayout = container.querySelector('[data-route="orders"] .queue-layout');
+    const queueRail = queueLayout?.querySelector(".queue-rail");
+    const queueMain = queueLayout?.querySelector(".order-queue-main");
+    const queueControls = queueMain?.querySelector(".queue-controls");
+    expect(container.querySelector('[data-route="orders"] .orders-metric-grid')).toBeInTheDocument();
+    expect(queueRail).toBeInTheDocument();
+    expect(queueMain).toBeInTheDocument();
+    expect(queueControls).toBeInTheDocument();
+    expect(queueLayout?.firstElementChild).toBe(queueRail);
+    expect(queueLayout?.children[1]).toBe(queueMain);
+    expect(queueMain?.firstElementChild).toBe(queueControls);
+  });
+
   it("opens order detail as a routed full page, not a drawer", async () => {
     installFetchMock(fullAccessUser, queueWithItem);
     const { container, router } = renderRoute("/orders");

@@ -43,6 +43,8 @@ const routeConfig = {
 
 const routePath = (kind: QueueKind) => (kind === "finance" ? "/finance-review" : `/${kind}`);
 
+const bucketCount = (queue: QueueResponse | undefined, key: string) => queue?.buckets.find((bucket) => bucket.key === key)?.count || 0;
+
 const csv = (rows: OrderQueueItem[]) => {
   const header = ["Order", "Customer", "Status", "Payment", "Total", "Delivery", "Provider", "Fulfillment", "Service level", "Latest event"];
   const body = rows.map((row) => [
@@ -174,7 +176,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   ];
 
   return (
-    <div className="route-stack" data-route={kind}>
+    <div className={`route-stack ${kind === "orders" ? "orders-workspace" : ""}`} data-route={kind}>
       <PageHeader
         kicker={config.kicker}
         title={config.title}
@@ -228,59 +230,14 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
           {quickPickFeedback ? <p className="muted">{quickPickFeedback}</p> : null}
         </section>
       ) : null}
-      <form className="search-card" onSubmit={(event) => {
-            event.preventDefault();
-            const form = new FormData(event.currentTarget);
-            setRouteState({ search: String(form.get("search") || ""), offset: 0 });
-          }}>
-        <input name="search" defaultValue={search} placeholder={kind === "logistics" ? "Search delivery, customer, route, or channel" : kind === "finance" ? "Search order, customer, or payment reference" : "Search order, customer, channel, or route"} />
-        <button className="dub-button dub-button-outline" type="submit">Search</button>
-      </form>
-      {query.data?.fulfillment_filters?.length ? (
-        <div className="fulfillment-filter-row">
-          {query.data.fulfillment_filters.map((filter) => (
-            <button
-              key={filter.key}
-              className={`fulfillment-filter-pill ${fulfillment === filter.key ? "active" : ""}`}
-              type="button"
-              onClick={() => setRouteState({ fulfillment: filter.key, offset: 0 })}
-            >
-              {filter.label || titleCase(filter.key)}
-            </button>
-          ))}
-        </div>
+      {kind === "orders" ? (
+        <section className="orders-metric-grid">
+          <MetricCard label="Needs printing" value={bucketCount(query.data, "needs_printing")} note="Start here" />
+          <MetricCard label="Ready to pack" value={bucketCount(query.data, "ready_to_pack")} note="Waiting for packing" />
+          <MetricCard label="Ready for handover" value={bucketCount(query.data, "ready")} note="Send to logistics" />
+          <MetricCard label="Need help" value={bucketCount(query.data, "needs_resolution")} note="No blocked orders" />
+        </section>
       ) : null}
-      {kind !== "finance" && query.data?.service_level_filters?.length ? (
-        <div className="fulfillment-filter-row">
-          <button className={`fulfillment-filter-pill ${!serviceLevel ? "active" : ""}`} type="button" onClick={() => setRouteState({ service_level: null, offset: 0 })}>
-            All service levels
-          </button>
-          {query.data.service_level_filters.map((filter) => (
-            <button
-              key={filter.key}
-              className={`fulfillment-filter-pill ${serviceLevel === filter.key ? "active" : ""}`}
-              type="button"
-              onClick={() => setRouteState({ service_level: filter.key, offset: 0 })}
-            >
-              {filter.label || titleCase(filter.key)}
-            </button>
-          ))}
-        </div>
-      ) : null}
-      <form className="search-card compact-search-card" onSubmit={(event) => {
-            event.preventDefault();
-            const form = new FormData(event.currentTarget);
-            setRouteState({
-              date_from: String(form.get("date_from") || ""),
-              date_to: String(form.get("date_to") || ""),
-              offset: 0,
-            });
-          }}>
-        <input name="date_from" type="date" defaultValue={dateFrom} aria-label="From" />
-        <input name="date_to" type="date" defaultValue={dateTo} aria-label="To" />
-        <button className="dub-button dub-button-outline" type="submit">Apply dates</button>
-        {dateFrom || dateTo ? <button className="dub-button dub-button-outline" type="button" onClick={() => setRouteState({ date_from: null, date_to: null, offset: 0 })}>Clear</button> : null}
-      </form>
       {query.isLoading ? <LoadingState label={`Loading ${config.title.toLowerCase()}`} /> : null}
       {query.isError ? <ErrorState message={query.error.message} onRetry={() => void query.refetch()} /> : null}
       {query.data ? (
@@ -294,7 +251,62 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                 setRouteState({ bucket: nextBucket, offset: 0 });
               }}
             />
-            <div className="table-stack">
+            <div className="table-stack order-queue-main">
+              <div className="queue-controls">
+                <form className="search-card" onSubmit={(event) => {
+                  event.preventDefault();
+                  const form = new FormData(event.currentTarget);
+                  setRouteState({ search: String(form.get("search") || ""), offset: 0 });
+                }}>
+                  <input name="search" defaultValue={search} placeholder={kind === "logistics" ? "Search delivery, customer, route, or channel" : kind === "finance" ? "Search order, customer, or payment reference" : "Search order, customer, channel, or route"} />
+                  <button className="dub-button dub-button-outline" type="submit">Search</button>
+                </form>
+                {query.data.fulfillment_filters?.length ? (
+                  <div className="fulfillment-filter-row">
+                    {query.data.fulfillment_filters.map((filter) => (
+                      <button
+                        key={filter.key}
+                        className={`fulfillment-filter-pill ${fulfillment === filter.key ? "active" : ""}`}
+                        type="button"
+                        onClick={() => setRouteState({ fulfillment: filter.key, offset: 0 })}
+                      >
+                        {filter.label || titleCase(filter.key)}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                {kind !== "finance" && query.data.service_level_filters?.length ? (
+                  <div className="fulfillment-filter-row">
+                    <button className={`fulfillment-filter-pill ${!serviceLevel ? "active" : ""}`} type="button" onClick={() => setRouteState({ service_level: null, offset: 0 })}>
+                      All service levels
+                    </button>
+                    {query.data.service_level_filters.map((filter) => (
+                      <button
+                        key={filter.key}
+                        className={`fulfillment-filter-pill ${serviceLevel === filter.key ? "active" : ""}`}
+                        type="button"
+                        onClick={() => setRouteState({ service_level: filter.key, offset: 0 })}
+                      >
+                        {filter.label || titleCase(filter.key)}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                <form className="search-card compact-search-card" onSubmit={(event) => {
+                  event.preventDefault();
+                  const form = new FormData(event.currentTarget);
+                  setRouteState({
+                    date_from: String(form.get("date_from") || ""),
+                    date_to: String(form.get("date_to") || ""),
+                    offset: 0,
+                  });
+                }}>
+                  <input name="date_from" type="date" defaultValue={dateFrom} aria-label="From" />
+                  <input name="date_to" type="date" defaultValue={dateTo} aria-label="To" />
+                  <button className="dub-button dub-button-outline" type="submit">Apply dates</button>
+                  {dateFrom || dateTo ? <button className="dub-button dub-button-outline" type="button" onClick={() => setRouteState({ date_from: null, date_to: null, offset: 0 })}>Clear</button> : null}
+                </form>
+              </div>
               <DataTable
                 rows={visibleRows}
                 columns={columns}
@@ -315,3 +327,11 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     </div>
   );
 };
+
+const MetricCard = ({ label, value, note }: { label: string; value: number; note: string }) => (
+  <article className="dub-card orders-metric-card">
+    <p className="dub-card-label">{label}</p>
+    <strong>{value.toLocaleString("en-NG")}</strong>
+    <span>{note}</span>
+  </article>
+);
