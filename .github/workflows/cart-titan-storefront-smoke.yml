@@ -1,0 +1,221 @@
+name: Cart Titan Storefront Smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Target environment
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+
+jobs:
+  smoke:
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
+    timeout-minutes: 10
+    environment: ${{ inputs.target == 'production' && 'cart-titan-production' || 'cart-titan-staging' }}
+    steps:
+      - name: Configure target
+        id: target
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ inputs.target }}" in
+            production)
+              echo "host=10.20.0.3" >> "$GITHUB_OUTPUT"
+              echo "user=root" >> "$GITHUB_OUTPUT"
+              echo "deploy_root=/srv/cart-titan/deploy/hetzner" >> "$GITHUB_OUTPUT"
+              echo "public_api_base_url=https://orders.buybetter.ng/api" >> "$GITHUB_OUTPUT"
+              ;;
+            staging)
+              echo "host=${{ secrets.CART_TITAN_STAGING_HOST || '10.20.0.2' }}" >> "$GITHUB_OUTPUT"
+              echo "user=${{ secrets.CART_TITAN_STAGING_USER || 'root' }}" >> "$GITHUB_OUTPUT"
+              echo "deploy_root=/srv/cart-titan-staging/deploy/hetzner" >> "$GITHUB_OUTPUT"
+              echo "public_api_base_url=https://orders-staging.buybetter.ng/api" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "unsupported target" >&2
+              exit 2
+              ;;
+          esac
+
+      - name: Configure SSH
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          STAGING_SSH_KEY: ${{ secrets.CART_TITAN_STAGING_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          chmod 700 ~/.ssh
+          if [ "${TARGET}" = "staging" ] && [ -n "${STAGING_SSH_KEY}" ]; then
+            install -m 600 /dev/null "${RUNNER_TEMP}/cart_titan_staging_key"
+            printf '%s\n' "${STAGING_SSH_KEY}" > "${RUNNER_TEMP}/cart_titan_staging_key"
+            echo "SSH_IDENTITY=${RUNNER_TEMP}/cart_titan_staging_key" >> "$GITHUB_ENV"
+          else
+            test -f ~/.ssh/ymir_internal
+            chmod 600 ~/.ssh/ymir_internal
+            echo "SSH_IDENTITY=$HOME/.ssh/ymir_internal" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run storefront quote checks
+        shell: bash
+        env:
+          TARGET_HOST: ${{ steps.target.outputs.host }}
+          TARGET_USER: ${{ steps.target.outputs.user }}
+          DEPLOY_ROOT: ${{ steps.target.outputs.deploy_root }}
+          PUBLIC_API_BASE_URL: ${{ steps.target.outputs.public_api_base_url }}
+        run: |
+          set -euo pipefail
+          ssh -i "${SSH_IDENTITY}" -o StrictHostKeyChecking=accept-new "${TARGET_USER}@${TARGET_HOST}" \
+            "env DEPLOY_ROOT='${DEPLOY_ROOT}' PUBLIC_API_BASE_URL='${PUBLIC_API_BASE_URL}' bash -s" <<'REMOTE'
+          set -euo pipefail
+
+          BACKEND_ENV="${DEPLOY_ROOT}/backend.env"
+          test -f "${BACKEND_ENV}"
+
+          python3 - <<'PY'
+          from __future__ import annotations
+
+          import json
+          import os
+          from pathlib import Path
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+
+          api_base = os.environ["PUBLIC_API_BASE_URL"].rstrip("/")
+          env_path = Path(os.environ["BACKEND_ENV"])
+
+          values: dict[str, str] = {}
+          for raw_line in env_path.read_text().splitlines():
+              line = raw_line.strip()
+              if not line or line.startswith("#") or "=" not in line:
+                  continue
+              key, value = line.split("=", 1)
+              values[key.strip()] = value.strip().replace("$$", "$")
+
+          storefront_secret = values.get("CART_TITAN_STOREFRONT_SHARED_SECRET", "")
+          if not storefront_secret:
+              raise SystemExit("CART_TITAN_STOREFRONT_SHARED_SECRET is missing")
+
+          def post_quote(payload: dict) -> dict:
+              request = Request(
+                  f"{api_base}/v1/storefront/woo/quotes",
+                  data=json.dumps(payload).encode("utf-8"),
+                  headers={
+                      "Authorization": f"Bearer {storefront_secret}",
+                      "Content-Type": "application/json",
+                  },
+                  method="POST",
+              )
+              try:
+                  with urlopen(request, timeout=20) as response:
+                      return json.loads(response.read().decode("utf-8"))
+              except HTTPError as exc:
+                  body = exc.read().decode("utf-8", errors="replace")
+                  raise SystemExit(f"quote request failed: HTTP {exc.code}: {body}") from exc
+
+          expected_locker_codes = ["abuja_apo_ap_locker", "abuja_maitama_ap_locker"]
+          expected_locker_ids = ["2100016566", "2100016567"]
+          for city_name in ("Utako", "Jabi", "Wuse"):
+              body = post_quote(
+                  {
+                      "channel": "woocommerce",
+                      "store_code": "uby",
+                      "currency": "NGN",
+                      "requested_at": "2026-08-27T10:30:00+01:00",
+                      "cart": {"subtotal_amount": 35500, "lines": []},
+                      "customer_context": {"country_code": "NG", "city_name": city_name},
+                      "fulfillment_intent": {"mode": "locker_pickup"},
+                  }
+              )
+              options = body["options"]
+              locker_codes = [option.get("locker_location_code") for option in options]
+              locker_ids = [option.get("metadata", {}).get("provider_location_id") for option in options]
+              provider_hints = [option.get("provider_hint") for option in options]
+              if locker_codes != expected_locker_codes or locker_ids != expected_locker_ids or provider_hints != ["fez", "fez"]:
+                  raise SystemExit(
+                      f"Abuja FEZ locker mismatch for {city_name}: "
+                      f"codes={locker_codes} ids={locker_ids} providers={provider_hints}"
+                  )
+              print(f"ABUJA_LOCKER {city_name}: codes={locker_codes} locker_ids={locker_ids} providers={provider_hints}")
+
+          interstate_body = post_quote(
+              {
+                  "channel": "woocommerce",
+                  "store_code": "uby",
+                  "currency": "NGN",
+                  "requested_at": "2026-08-27T10:30:00+01:00",
+                  "cart": {"subtotal_amount": 35500, "lines": []},
+                  "customer_context": {
+                      "country_code": "NG",
+                      "state_code": "FC",
+                      "city_name": "Abuja Municipal Area Council",
+                      "delivery_area_code": "fc_standard_delivery",
+                  },
+                  "fulfillment_intent": {"mode": "delivery"},
+              }
+          )
+          delivery_options = [option for option in interstate_body["options"] if option.get("mode") == "delivery"]
+          delivery_providers = [option.get("provider_hint") for option in delivery_options]
+          if delivery_providers != ["abc", "fez_interstate"]:
+              raise SystemExit(f"outside Lagos provider mismatch: providers={delivery_providers}")
+          print(
+              "OUTSIDE_LAGOS_DELIVERY FC: "
+              + json.dumps(
+                  [
+                      {
+                          "option_code": option.get("option_code"),
+                          "provider": option.get("provider_hint"),
+                          "charge": option.get("checkout_delivery_charge_amount"),
+                      }
+                      for option in delivery_options
+                  ],
+                  sort_keys=True,
+              )
+          )
+
+          free_delivery_body = post_quote(
+              {
+                  "channel": "woocommerce",
+                  "store_code": "uby",
+                  "currency": "NGN",
+                  "requested_at": "2026-08-27T10:30:00+01:00",
+                  "cart": {"subtotal_amount": 140000, "discounted_subtotal_amount": 120000, "lines": []},
+                  "customer_context": {
+                      "country_code": "NG",
+                      "state_code": "LA",
+                      "city_name": "Agungi",
+                      "delivery_area_code": "agungi",
+                  },
+                  "fulfillment_intent": {"mode": "delivery"},
+              }
+          )
+          free_options = [
+              option
+              for option in free_delivery_body["options"]
+              if option.get("mode") == "delivery"
+              and option.get("metadata", {}).get("free_delivery_applied") is True
+              and option.get("checkout_delivery_charge_amount") == 0
+          ]
+          if not free_options:
+              raise SystemExit("free delivery threshold mismatch: no zero-charge delivery option at NGN 120000 discounted subtotal")
+          print(
+              "FREE_DELIVERY_120000: "
+              + json.dumps(
+                  [
+                      {
+                          "option_code": option.get("option_code"),
+                          "charge": option.get("checkout_delivery_charge_amount"),
+                          "threshold": option.get("metadata", {}).get("free_delivery_threshold_amount"),
+                          "basis": option.get("metadata", {}).get("free_delivery_basis"),
+                          "policy_enabled": option.get("metadata", {}).get("free_delivery_policy_enabled"),
+                      }
+                      for option in free_options
+                  ],
+                  sort_keys=True,
+              )
+          )
+          PY
+          REMOTE
