@@ -231,8 +231,30 @@ def test_abuja_locker_intent_for_default_woo_store_does_not_show_lagos_locker() 
         ]
 
 
-@pytest.mark.parametrize("city_name", ["Utako", "Jabi", "Wuse"])
-def test_abuja_neighbourhood_city_names_return_fez_locker_options(city_name: str) -> None:
+@pytest.mark.parametrize(
+    "city_name",
+    [
+        "Abaji",
+        "Abuja Municipal Area Council",
+        "Apo",
+        "Asokoro",
+        "Bwari",
+        "Garki",
+        "Gwagwalada",
+        "Gwarinpa",
+        "Jabi",
+        "Kuje",
+        "Kubwa",
+        "Kwali",
+        "Life Camp",
+        "Lugbe",
+        "Maitama",
+        "Utako",
+        "Wuse",
+        "Wuye",
+    ],
+)
+def test_abuja_city_names_return_fez_locker_options(city_name: str) -> None:
     clear_in_process_storefront_config_cache()
     with _build_session() as session:
         ensure_seeded_settings_workspace(session)
@@ -261,6 +283,40 @@ def test_abuja_neighbourhood_city_names_return_fez_locker_options(city_name: str
             "abuja_apo_ap_locker",
             "abuja_maitama_ap_locker",
         ]
+        assert [option["checkout_delivery_charge_amount"] for option in response.json()["options"]] == [2500, 2500]
+
+
+def test_abuja_state_name_without_state_code_returns_fez_locker_options() -> None:
+    clear_in_process_storefront_config_cache()
+    with _build_session() as session:
+        ensure_seeded_settings_workspace(session)
+        session.commit()
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.post(
+            "/api/v1/storefront/woo/quotes",
+            json={
+                "channel": "woocommerce",
+                "store_code": "uby",
+                "currency": "NGN",
+                "requested_at": "2026-08-27T10:30:00+01:00",
+                "cart": {"subtotal_amount": 35500, "lines": []},
+                "customer_context": {
+                    "country_code": "NG",
+                    "state_name": "Federal Capital Territory",
+                    "city_name": "Not separately mapped",
+                },
+                "fulfillment_intent": {"mode": "locker_pickup"},
+            },
+        )
+
+        assert response.status_code == 200
+        assert [option["locker_location_code"] for option in response.json()["options"]] == [
+            "abuja_apo_ap_locker",
+            "abuja_maitama_ap_locker",
+        ]
+        assert [option["checkout_delivery_charge_amount"] for option in response.json()["options"]] == [2500, 2500]
 
 
 def test_ondo_checkout_quote_uses_preferred_abc_rate_and_south_west_fez_rate() -> None:

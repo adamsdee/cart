@@ -119,7 +119,7 @@ jobs:
 
           expected_locker_codes = ["abuja_apo_ap_locker", "abuja_maitama_ap_locker"]
           expected_locker_ids = ["2100016566", "2100016567"]
-          for city_name in ("Utako", "Jabi", "Wuse"):
+          for city_name in ("Abaji", "Apo", "Bwari", "Garki", "Gwagwalada", "Gwarinpa", "Jabi", "Kuje", "Kubwa", "Kwali", "Life Camp", "Lugbe", "Maitama", "Utako", "Wuse", "Wuye"):
               body = post_quote(
                   {
                       "channel": "woocommerce",
@@ -144,6 +144,23 @@ jobs:
               if locker_charges != [2500, 2500]:
                   raise SystemExit(f"Abuja FEZ locker charge mismatch for {city_name}: charges={locker_charges}")
               print(f"ABUJA_LOCKER {city_name}: codes={locker_codes} locker_ids={locker_ids} providers={provider_hints} charges={locker_charges}")
+
+          state_name_body = post_quote(
+              {
+                  "channel": "woocommerce",
+                  "store_code": "uby",
+                  "currency": "NGN",
+                  "requested_at": "2026-08-27T10:30:00+01:00",
+                  "cart": {"subtotal_amount": 35500, "lines": []},
+                  "customer_context": {"country_code": "NG", "state_name": "Federal Capital Territory", "city_name": "Unmapped Abuja district"},
+                  "fulfillment_intent": {"mode": "locker_pickup"},
+              }
+          )
+          state_name_charges = [option.get("checkout_delivery_charge_amount") for option in state_name_body["options"]]
+          state_name_codes = [option.get("locker_location_code") for option in state_name_body["options"]]
+          if state_name_codes != expected_locker_codes or state_name_charges != [2500, 2500]:
+              raise SystemExit(f"Abuja FEZ locker state-name mismatch: codes={state_name_codes} charges={state_name_charges}")
+          print(f"ABUJA_LOCKER_STATE_NAME: codes={state_name_codes} charges={state_name_charges}")
 
           interstate_body = post_quote(
               {

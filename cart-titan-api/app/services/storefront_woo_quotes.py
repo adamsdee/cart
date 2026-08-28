@@ -71,7 +71,46 @@ REFERENCE_STATE_ZONE_CODES = {
     "YO": "north_east",
     "ZA": "north_west",
 }
-ABUJA_CITY_ALIASES = frozenset({"utako", "jabi", "wuse"})
+ABUJA_CITY_ALIASES = frozenset(
+    {
+        "abaji",
+        "abuja municipal",
+        "abuja municipal area council",
+        "amac",
+        "apo",
+        "asokoro",
+        "bwari",
+        "dawaki",
+        "dei-dei",
+        "durumi",
+        "federal capital territory",
+        "galadimawa",
+        "garki",
+        "gudu",
+        "guzape",
+        "gwagwalada",
+        "gwarinpa",
+        "jabi",
+        "jahi",
+        "jikwoyi",
+        "kado",
+        "karu",
+        "karsana",
+        "katampe",
+        "kuje",
+        "kubwa",
+        "kwali",
+        "life camp",
+        "lokogoma",
+        "lugbe",
+        "maitama",
+        "mpape",
+        "nyanya",
+        "utako",
+        "wuse",
+        "wuye",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -535,10 +574,14 @@ def _customer_context_is_abuja(payload: WooQuoteRequest, area: ResolvedArea) -> 
     state_code = _normalized_state_code(payload.customer_context.state_code or area.state_code)
     if state_code in {"FC", "FCT", "ABJ"}:
         return True
+    state_name = _normalize(payload.customer_context.state_name)
     city_name = _normalize(payload.customer_context.city_name)
     area_label = _normalize(area.delivery_area_label)
     return (
-        "abuja" in city_name
+        "fct" in state_name
+        or "abuja" in state_name
+        or "federal capital territory" in state_name
+        or "abuja" in city_name
         or "fct" in city_name
         or city_name in ABUJA_CITY_ALIASES
         or "abuja" in area_label
