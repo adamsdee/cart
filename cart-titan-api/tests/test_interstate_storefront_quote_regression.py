@@ -151,14 +151,14 @@ def test_abuja_checkout_quote_returns_only_approved_fez_locker_pickup_options() 
         maitama = next(option for option in locker_options if option["locker_location_code"] == "abuja_maitama_ap_locker")
 
         assert apo["label"] == "AP Filling Station, Apo"
-        assert apo["checkout_delivery_charge_amount"] == 0
+        assert apo["checkout_delivery_charge_amount"] == 2500
         assert apo["service_level_code"] == "locker"
         assert apo["provider_hint"] == "fez"
         assert apo["metadata"]["provider_location_id"] == "2100016566"
         assert apo["metadata"]["provider_location_address"] == "AP Apo - Opp GTBank, Along GUDU ROAD, Abuja."
 
         assert maitama["label"] == "AP Filling Station, Maitama"
-        assert maitama["checkout_delivery_charge_amount"] == 0
+        assert maitama["checkout_delivery_charge_amount"] == 2500
         assert maitama["service_level_code"] == "locker"
         assert maitama["provider_hint"] == "fez"
         assert maitama["metadata"]["provider_location_id"] == "2100016567"

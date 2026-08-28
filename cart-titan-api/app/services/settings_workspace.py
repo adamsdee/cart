@@ -315,7 +315,7 @@ ABUJA_FEZ_LOCKER_PRICING_RULES: tuple[dict, ...] = tuple(
         "area_label": spec["area_label"],
         "fulfillment_method_code": "locker_pickup",
         "service_level_code": None,
-        "customer_charge_amount": Decimal("0.00"),
+        "customer_charge_amount": Decimal("2500.00"),
         "currency_code": "NGN",
         "priority": 100,
         "approval_status": "approved",
@@ -412,7 +412,13 @@ def ensure_seeded_settings_workspace(db: Session) -> int:
             create_pricing_rule(db, DeliveryPricingRule(**deepcopy(spec)))
             created += 1
     for spec in ABUJA_FEZ_LOCKER_PRICING_RULES:
-        if _find_pricing_seed(db, spec) is not None:
+        existing_pricing_rule = _find_pricing_seed(db, spec)
+        if existing_pricing_rule is not None:
+            if existing_pricing_rule.customer_charge_amount != spec["customer_charge_amount"]:
+                existing_pricing_rule.customer_charge_amount = spec["customer_charge_amount"]
+                existing_pricing_rule.last_updated_by = "system_seed"
+                invalidate_storefront_config_cache(store_code=existing_pricing_rule.store_code, channel_code=existing_pricing_rule.channel_code)
+                created += 1
             continue
         create_pricing_rule(db, DeliveryPricingRule(**deepcopy(spec)))
         created += 1
