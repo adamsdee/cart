@@ -135,12 +135,15 @@ jobs:
               locker_codes = [option.get("locker_location_code") for option in options]
               locker_ids = [option.get("metadata", {}).get("provider_location_id") for option in options]
               provider_hints = [option.get("provider_hint") for option in options]
+              locker_charges = [option.get("checkout_delivery_charge_amount") for option in options]
               if locker_codes != expected_locker_codes or locker_ids != expected_locker_ids or provider_hints != ["fez", "fez"]:
                   raise SystemExit(
                       f"Abuja FEZ locker mismatch for {city_name}: "
                       f"codes={locker_codes} ids={locker_ids} providers={provider_hints}"
                   )
-              print(f"ABUJA_LOCKER {city_name}: codes={locker_codes} locker_ids={locker_ids} providers={provider_hints}")
+              if locker_charges != [2500, 2500]:
+                  raise SystemExit(f"Abuja FEZ locker charge mismatch for {city_name}: charges={locker_charges}")
+              print(f"ABUJA_LOCKER {city_name}: codes={locker_codes} locker_ids={locker_ids} providers={provider_hints} charges={locker_charges}")
 
           interstate_body = post_quote(
               {
