@@ -12,17 +12,21 @@ export const DataTable = <T extends { id?: string | number }>({
   rows,
   columns,
   emptyTitle = "Nothing to show here",
+  isRefreshing = false,
+  skeletonRows = 5,
   onRowClick,
 }: {
   rows: T[];
   columns: Array<Column<T>>;
   emptyTitle?: string;
+  isRefreshing?: boolean;
+  skeletonRows?: number;
   onRowClick?: (row: T) => void;
 }) => {
-  if (!rows.length) return <EmptyState title={emptyTitle} />;
+  if (!rows.length && !isRefreshing) return <EmptyState title={emptyTitle} />;
 
   return (
-    <div className="dub-card table-card">
+    <div className={`dub-card table-card ${isRefreshing ? "table-card-refreshing" : ""}`} aria-busy={isRefreshing}>
       <div className="dub-table-wrap">
         <table className="dub-table">
           <thead>
@@ -35,7 +39,17 @@ export const DataTable = <T extends { id?: string | number }>({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row, index) => (
+            {isRefreshing && !rows.length
+              ? Array.from({ length: skeletonRows }).map((_, index) => (
+                  <tr key={`skeleton-${index}`} className="table-skeleton-row">
+                    {columns.map((column) => (
+                      <td key={column.key} className={column.className}>
+                        <span className="table-skeleton-bar" />
+                      </td>
+                    ))}
+                  </tr>
+                ))
+              : rows.map((row, index) => (
               <tr
                 key={String(row.id ?? index)}
                 tabIndex={onRowClick ? 0 : undefined}
@@ -57,6 +71,7 @@ export const DataTable = <T extends { id?: string | number }>({
           </tbody>
         </table>
       </div>
+      {isRefreshing ? <div className="table-refresh-indicator"><span /> Updating queue</div> : null}
     </div>
   );
 };

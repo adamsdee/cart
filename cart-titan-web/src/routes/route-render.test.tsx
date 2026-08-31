@@ -86,7 +86,10 @@ const emptyQueue: QueueResponse = {
 
 const queueWithItem: QueueResponse = {
   ...emptyQueue,
-  buckets: [{ key: "needs_printing", label: "Needs printing", count: 1, is_visible: true }],
+  buckets: [
+    { key: "needs_printing", label: "Needs printing", count: 1, is_visible: true },
+    { key: "ready_to_pack", label: "Ready to Pack", count: 0, is_visible: true },
+  ],
   fulfillment_filters: [{ key: "delivery", label: "Delivery", count: 1 }],
   service_level_filters: [{ key: "same_day", label: "Same day", count: 1 }],
   items: [queueItem],
@@ -145,6 +148,14 @@ const response = (payload: unknown, status = 200) =>
     status,
     headers: { "Content-Type": "application/json" },
   });
+
+const deferred = <T,>() => {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+};
 
 const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueResponse = emptyQueue, detail: typeof orderDetail = orderDetail) => {
   vi.stubGlobal(
@@ -499,6 +510,37 @@ describe("route-owned Cart Titan frontend", () => {
     expect(queueLayout?.firstElementChild).toBe(queueRail);
     expect(queueLayout?.children[1]).toBe(queueMain);
     expect(queueMain?.firstElementChild).toBe(queueControls);
+  });
+
+  it("keeps the queue shell mounted while switching buckets", async () => {
+    const nextQueue = deferred<Response>();
+    let ordersRequestCount = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "http://127.0.0.1:8000");
+        if (url.pathname === "/auth/me") return response(fullAccessUser);
+        if (url.pathname === "/overview") return response({ ready_to_pack: 0, picked: 0, ready: 0, in_progress: 0, needs_attention: 0, overdue_summary: { total: 0, items: [] } });
+        if (url.pathname === "/orders") {
+          ordersRequestCount += 1;
+          if (ordersRequestCount === 1) return response(queueWithItem);
+          return nextQueue.promise;
+        }
+        return response({});
+      }),
+    );
+    const { container } = renderRoute("/orders");
+
+    expect(await screen.findByText("BB-100")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Ready to Pack/i }));
+
+    await waitFor(() => expect(ordersRequestCount).toBe(2));
+    expect(container.querySelector('[data-route="orders"] .queue-rail')).toBeInTheDocument();
+    expect(container.querySelector('[data-route="orders"] .table-card-refreshing')).toBeInTheDocument();
+    expect(screen.queryByText("Fetching current operational truth")).not.toBeInTheDocument();
+
+    nextQueue.resolve(response({ ...queueWithItem, items: [], total: 0, offset: 0 }));
   });
 
   it("closes queue filter dropdowns when clicking outside", async () => {

@@ -49,3 +49,15 @@ Release the current Cart Titan changes without losing live behavior:
 
 - Do not overwrite staging from `main` without the storefront Caddy route.
 - Do not treat `main` merge as harmless; the production workflow still has a push trigger.
+
+## 2026-09-01 Follow-up
+
+- [x] Disable UBY WooCommerce free delivery policy in production.
+- [x] Disable UBY WooCommerce free delivery policy in staging.
+- [x] Confirm both maintenance workflow runs wrote `is_enabled=false`.
+- [x] Fix orders/logistics queue changes so search-param updates do not remount the whole route.
+- [x] Add animated table refresh state for queue fetches.
+- [x] Add frontend regression coverage for bucket switching.
+- [x] Frontend route render tests pass.
+- [x] Frontend production build passes.
+- [x] Full frontend test suite passes.

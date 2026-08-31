@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, postJson } from "../../shared/api/client";
@@ -188,6 +188,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const [quickPickOpen, setQuickPickOpen] = useState(false);
   const [quickPickFeedback, setQuickPickFeedback] = useState("");
   const [queueError, setQueueError] = useState("");
+  const lastQueueDataRef = useRef<QueueResponse | null>(null);
 
   const setRouteState = (next: Record<string, string | number | null>) => {
     const updated = new URLSearchParams(params);
@@ -239,7 +240,11 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     onError: (error) => setQueueError(error.message),
   });
 
-  const visibleRows = query.data?.items || [];
+  if (query.data) lastQueueDataRef.current = query.data;
+
+  const queueData = query.data || lastQueueDataRef.current;
+  const isQueueRefreshing = query.isFetching && Boolean(queueData);
+  const visibleRows = queueData?.items || [];
   const selectedRows = useMemo(() => visibleRows.filter((row) => selected.has(row.id)), [selected, visibleRows]);
   const allSelected = visibleRows.length > 0 && visibleRows.every((row) => selected.has(row.id));
 
@@ -329,13 +334,13 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
           {quickPickFeedback ? <p className="quick-pick-feedback">{quickPickFeedback}</p> : null}
         </section>
       ) : null}
-      {query.isLoading && !query.data ? <LoadingState label={`Loading ${config.title.toLowerCase()}`} /> : null}
+      {query.isLoading && !queueData ? <LoadingState label={`Loading ${config.title.toLowerCase()}`} /> : null}
       {query.isError ? <ErrorState message={query.error.message} onRetry={() => void query.refetch()} /> : null}
-      {query.data ? (
+      {queueData ? (
         <>
           <section className="queue-layout">
             <QueueRail
-              buckets={query.data.buckets}
+              buckets={queueData.buckets}
               activeBucket={bucket}
               onBucketChange={(nextBucket) => {
                 setSelected(new Set());
@@ -355,14 +360,14 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                 <FilterDropdown
                   label="Fulfillment"
                   value={fulfillment}
-                  filters={query.data.fulfillment_filters || []}
+                  filters={queueData.fulfillment_filters || []}
                   onChange={(next) => setRouteState({ fulfillment: next, offset: 0 })}
                 />
                 {kind !== "finance" ? (
                   <FilterDropdown
                     label="Service"
                     value={serviceLevel}
-                    filters={query.data.service_level_filters || []}
+                    filters={queueData.service_level_filters || []}
                     onChange={(next) => setRouteState({ service_level: next, offset: 0 })}
                   />
                 ) : null}
@@ -374,16 +379,17 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                 />
               </div>
               <DataTable
-                rows={visibleRows}
+                rows={isQueueRefreshing ? [] : visibleRows}
                 columns={columns}
                 emptyTitle="No orders in this bucket"
+                isRefreshing={isQueueRefreshing}
                 onRowClick={(row) => navigate(`${routePath(kind)}/${row.id}`)}
               />
               <div className="table-pagination">
-                <span className="dub-mono">Rows {query.data.total === 0 ? 0 : query.data.offset + 1}-{Math.min(query.data.offset + query.data.limit, query.data.total)} of {query.data.total}</span>
+                <span className="dub-mono">Rows {queueData.total === 0 ? 0 : queueData.offset + 1}-{Math.min(queueData.offset + queueData.limit, queueData.total)} of {queueData.total}</span>
                 <div className="table-pagination-actions">
                   <button className="icon-btn table-page-btn" type="button" aria-label="Previous page" disabled={offset <= 0} onClick={() => setRouteState({ offset: Math.max(0, offset - limit) })}>‹</button>
-                  <button className="icon-btn table-page-btn" type="button" aria-label="Next page" disabled={offset + limit >= query.data.total} onClick={() => setRouteState({ offset: offset + limit })}>›</button>
+                  <button className="icon-btn table-page-btn" type="button" aria-label="Next page" disabled={offset + limit >= queueData.total} onClick={() => setRouteState({ offset: offset + limit })}>›</button>
                 </div>
               </div>
             </div>

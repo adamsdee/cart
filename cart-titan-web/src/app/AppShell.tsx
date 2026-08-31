@@ -274,7 +274,7 @@ export const AppShell = () => {
         </header>
         <main className="ct-scroll">
           <div className="ct-route-stage">
-            <div key={`${location.pathname}${location.search}`} className="ct-route-content">
+            <div key={location.pathname} className="ct-route-content">
               <div className="page-stage">{canAccessCurrentRoute ? <Outlet /> : <BlockedState />}</div>
             </div>
           </div>
