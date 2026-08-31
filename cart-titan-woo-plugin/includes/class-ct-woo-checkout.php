@@ -247,7 +247,8 @@ jQuery(function($) {
     nonce: {$this->json_for_js(wp_create_nonce('ct_woo_serviceable_areas'))}
   };
   const cache = {};
-  const storageKey = 'ctWooServiceableAreasByState';
+  const storageKey = {$this->json_for_js('ctWooServiceableAreasByState:' . CT_WOO_PLUGIN_VERSION)};
+  const legacyStorageKey = 'ctWooServiceableAreasByState';
   const modeDescriptions = {
     delivery: '',
     store_pickup: 'Ready within 48 hours. We will email you when it is ready.',
@@ -299,6 +300,11 @@ jQuery(function($) {
   };
 
   const hydrateCache = function() {
+    try {
+      window.localStorage.removeItem(legacyStorageKey);
+    } catch (error) {
+      // Ignore storage permission failures; the live request path still works.
+    }
     const stored = readStoredCache();
     Object.keys(stored).forEach(function(key) {
       if (Array.isArray(stored[key]) && stored[key].length) {
