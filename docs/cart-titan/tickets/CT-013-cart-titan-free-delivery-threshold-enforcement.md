@@ -4,7 +4,7 @@
 
 Make Cart Titan the only authority for the Woo free-delivery threshold.
 
-Free delivery applies to delivery-mode Woo quote options when the discounted cart goods subtotal is at least `NGN 200000.00`.
+Free delivery applies only to Lagos (`LA`) delivery-mode Woo quote options when the discounted cart goods subtotal is at least `NGN 120000.00`.
 
 ## Blocking Edges
 
@@ -22,10 +22,11 @@ Free delivery applies to delivery-mode Woo quote options when the discounted car
 
 ## Acceptance Criteria
 
-- [x] delivery quote output returns `0` delivery charge at `NGN 200000.00+`
+- [x] Lagos delivery quote output returns `0` delivery charge at `NGN 120000.00+`
 - [x] same delivery option code is preserved when the price becomes free
 - [x] quote metadata records threshold, basis, original charge, and discount reason
-- [x] fallback delivery quotes also qualify
+- [x] Lagos fallback delivery quotes also qualify
+- [x] non-Lagos/interstate quotes do not qualify even when the threshold is met
 - [x] Woo sends discounted subtotal and revalidates stale selected-price changes
 - [x] Woo persists free-delivery facts on order meta
 - [x] ingest records an audit event for suspicious zero-charge delivery orders without a free-delivery marker
