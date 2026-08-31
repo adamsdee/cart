@@ -9,7 +9,8 @@ The first live threshold is:
 - channel: `woocommerce`
 - currency: `NGN`
 - fulfillment mode: `delivery`
-- threshold: `200000.00`
+- scope: Lagos (`LA`) destinations only
+- threshold: `120000.00`
 - comparison: `>=`
 - basis: discounted cart goods subtotal when the storefront sends it, otherwise raw cart subtotal
 
@@ -20,7 +21,7 @@ The first live threshold is:
 The stable KISS rule is:
 
 1. Cart Titan resolves the normal delivery price.
-2. Cart Titan applies the free-delivery threshold to the priced delivery option.
+2. Cart Titan applies the free-delivery threshold to the priced delivery option only when the destination state is Lagos (`LA`).
 3. Woo displays the exact `checkout_delivery_charge_amount` returned by Cart Titan.
 4. Woo revalidates the selected option before payment.
 5. Woo persists the quote facts onto order meta.
@@ -42,6 +43,6 @@ The stable KISS rule is:
 
 ## Proof
 
-- quote tests cover below-threshold, exact-threshold, and fallback delivery paths
+- quote tests cover below-threshold, exact-threshold, Lagos-only scope, and non-Lagos/interstate paid delivery paths
 - Woo adapter tests cover discounted subtotal in the quote fingerprint
 - ingest tests cover zero-charge anomaly detection and marked free-delivery pass-through

@@ -451,11 +451,32 @@ def test_storefront_woo_quotes_does_not_apply_free_delivery_when_discounted_subt
         assert standard["metadata"]["delivery_discount_reason"] is None
 
 
-def test_storefront_woo_quotes_applies_free_delivery_to_state_fallback_quotes() -> None:
+def test_storefront_woo_quotes_does_not_apply_free_delivery_to_non_lagos_state_fallback_quotes() -> None:
     with _build_session() as session:
         _seed_quote_foundation(session)
         _seed_free_delivery_policy(session)
-        _seed_trr_state_fallback(session, amount="6000.00")
+        create_reference_state(
+            session,
+            ReferenceState(
+                country_code="NG",
+                state_code="FC",
+                state_name="FCT",
+                geopolitical_zone_code="north_central",
+                is_active=True,
+            ),
+        )
+        create_delivery_fallback_rule(
+            session,
+            DeliveryFallbackRule(
+                store_code="trr",
+                state_code="FC",
+                fulfillment_method_code="delivery",
+                service_level_code="standard",
+                customer_charge_amount=Decimal("6000.00"),
+                currency_code="NGN",
+                source_note="abuja fallback",
+            ),
+        )
         session.commit()
         client = _client(session)
         client.headers.update({"Authorization": "Bearer storefront-secret"})
@@ -468,18 +489,37 @@ def test_storefront_woo_quotes_applies_free_delivery_to_state_fallback_quotes() 
                 "currency": "NGN",
                 "requested_at": "2026-07-14T10:00:00+01:00",
                 "cart": {"subtotal_amount": 250000, "discounted_subtotal_amount": 250000, "lines": []},
-                "customer_context": {"country_code": "NG", "state_code": "LA", "city_name": "Unknown Area"},
+                "customer_context": {"country_code": "NG", "state_code": "FC", "city_name": "Garki"},
                 "fulfillment_intent": {"mode": "delivery"},
             },
         )
 
         assert response.status_code == 200
-        standard = next(option for option in response.json()["options"] if option["mode"] == "delivery")
-        assert standard["option_code"] == "delivery.standard.state_fallback"
-        assert standard["checkout_delivery_charge_amount"] == 0
-        assert standard["metadata"]["resolution_source"] == "state_fallback"
-        assert standard["metadata"]["free_delivery_applied"] is True
-        assert standard["metadata"]["original_customer_charge_amount"] == "6000.00"
+        delivery_options = [option for option in response.json()["options"] if option["mode"] == "delivery"]
+
+    assert [option["option_code"] for option in delivery_options] == [
+        "delivery.extended.interstate.abc",
+        "delivery.extended.interstate.fez_interstate",
+    ]
+
+    abc_delivery = next(option for option in delivery_options if option["provider_hint"] == "abc")
+    fez_delivery = next(option for option in delivery_options if option["provider_hint"] == "fez_interstate")
+
+    assert abc_delivery["checkout_delivery_charge_amount"] == 6500
+    assert abc_delivery["metadata"]["resolution_source"] == "interstate_rate_card"
+    assert abc_delivery["metadata"]["terminal_pickup"] is True
+    assert abc_delivery["metadata"]["free_delivery_applied"] is False
+    assert abc_delivery["metadata"]["free_delivery_scope"] == "lagos_only"
+    assert abc_delivery["metadata"]["free_delivery_inactive_reason"] == "non_lagos_destination"
+    assert abc_delivery["metadata"]["original_customer_charge_amount"] == "6500.00"
+
+    assert fez_delivery["checkout_delivery_charge_amount"] == 7750
+    assert fez_delivery["metadata"]["resolution_source"] == "interstate_rate_card"
+    assert fez_delivery["metadata"]["terminal_pickup"] is False
+    assert fez_delivery["metadata"]["free_delivery_applied"] is False
+    assert fez_delivery["metadata"]["free_delivery_scope"] == "lagos_only"
+    assert fez_delivery["metadata"]["free_delivery_inactive_reason"] == "non_lagos_destination"
+    assert fez_delivery["metadata"]["original_customer_charge_amount"] == "7750.00"
 
 
 def test_storefront_woo_quotes_emits_extended_option_code_for_legacy_extreme_rows() -> None:

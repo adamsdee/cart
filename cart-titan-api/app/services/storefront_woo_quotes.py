@@ -183,6 +183,7 @@ def _build_delivery_options(
             customer_charge_amount=outcome.customer_charge_amount,
             snapshot=snapshot,
             requested_at=requested_at,
+            destination_state_code=area.state_code or payload.customer_context.state_code,
         )
         delivery_options.append(
             {
@@ -236,6 +237,7 @@ def _build_interstate_delivery_options(snapshot, payload: WooQuoteRequest, area:
             customer_charge_amount=customer_charge_amount,
             snapshot=snapshot,
             requested_at=requested_at,
+            destination_state_code=state_code,
         )
         options.append(
             {
@@ -289,6 +291,7 @@ def _build_generic_interstate_delivery_option(snapshot, payload: WooQuoteRequest
         customer_charge_amount=customer_charge_amount,
         snapshot=snapshot,
         requested_at=requested_at,
+        destination_state_code=state_code,
     )
     return {
         "option_code": f"delivery.extended.{area_code}",
@@ -322,12 +325,24 @@ def _build_generic_interstate_delivery_option(snapshot, payload: WooQuoteRequest
     }
 
 
-def _apply_free_delivery_threshold(*, payload: WooQuoteRequest, customer_charge_amount: Decimal, snapshot, requested_at: datetime) -> tuple[Decimal, dict]:
+def _apply_free_delivery_threshold(
+    *,
+    payload: WooQuoteRequest,
+    customer_charge_amount: Decimal,
+    snapshot,
+    requested_at: datetime,
+    destination_state_code: str | None,
+) -> tuple[Decimal, dict]:
     subtotal_basis = _cart_free_delivery_basis_amount(payload)
     decision = _resolve_free_delivery_decision(snapshot, requested_at=requested_at)
     threshold = decision.threshold_amount
+    is_lagos_destination = _normalized_state_code(destination_state_code) == "LA"
+    inactive_reason = decision.inactive_reason
+    if decision.is_enabled and not is_lagos_destination:
+        inactive_reason = "non_lagos_destination"
     free_delivery_applied = (
         decision.is_enabled
+        and is_lagos_destination
         and payload.currency.upper() == decision.currency_code
         and subtotal_basis >= threshold
         and customer_charge_amount > Decimal("0")
@@ -345,7 +360,8 @@ def _apply_free_delivery_threshold(*, payload: WooQuoteRequest, customer_charge_
         "free_delivery_policy_source": decision.source,
         "free_delivery_policy_id": decision.policy_id,
         "free_delivery_policy_enabled": decision.is_enabled,
-        "free_delivery_inactive_reason": decision.inactive_reason,
+        "free_delivery_scope": "lagos_only",
+        "free_delivery_inactive_reason": inactive_reason,
     }
     if free_delivery_applied:
         return Decimal("0.00"), metadata
