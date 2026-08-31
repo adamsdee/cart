@@ -242,6 +242,7 @@ def test_abuja_locker_intent_for_default_woo_store_does_not_show_lagos_locker() 
         "Garki",
         "Gwagwalada",
         "Gwarinpa",
+        "Gwarimpa",
         "Jabi",
         "Kuje",
         "Kubwa",

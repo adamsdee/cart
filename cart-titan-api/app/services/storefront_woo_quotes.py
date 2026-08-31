@@ -90,6 +90,7 @@ ABUJA_CITY_ALIASES = frozenset(
         "guzape",
         "gwagwalada",
         "gwarinpa",
+        "gwarimpa",
         "jabi",
         "jahi",
         "jikwoyi",

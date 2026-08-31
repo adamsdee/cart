@@ -16,6 +16,7 @@ from app.repositories.delivery_rules import (
     list_delivery_price_rules,
     list_delivery_route_eligibility_rules,
 )
+from app.services.coverage_workspace import list_storefront_area_rows
 from app.services.delivery_rule_seed import import_delivery_rules_workbook
 from app.services.reference_geography import import_reference_geography
 from app.services.standard_delivery_seed import ensure_standard_delivery_seed
@@ -376,3 +377,22 @@ def test_ensure_standard_delivery_seed_covers_non_lagos_reference_lgas() -> None
         ekiti_area = next(area for area in areas if area.delivery_area_code == "ek_standard_delivery")
         assert ekiti_area.city_label == "Ekiti standard delivery"
         assert ekiti_price.customer_charge_amount == Decimal("6500.00")
+
+
+def test_storefront_areas_include_customer_facing_fct_districts() -> None:
+    payload_path = Path(__file__).resolve().parents[1] / "data" / "standard_delivery_lgas.json"
+    payload = json.loads(payload_path.read_text())
+
+    with _build_session() as session:
+        import_reference_geography(session, states=payload["states"], lgas=payload["lgas"])
+        ensure_standard_delivery_seed(session)
+
+        rows = list_storefront_area_rows(session, store_code="uby", state_code="FC")
+        by_city = {row.city_name: row for row in rows}
+
+        assert "Abuja Municipal Area Council" in by_city
+        assert "Gwarinpa" in by_city
+        assert by_city["Gwarinpa"].area_code == "fc_standard_delivery"
+        assert by_city["Gwarinpa"].option_code == "fc_gwarinpa"
+        assert by_city["Gwarinpa"].source == "fct_district_alias"
+        assert "Gwarimpa" in by_city["Gwarinpa"].alias_texts

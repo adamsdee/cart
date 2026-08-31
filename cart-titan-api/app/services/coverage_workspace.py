@@ -19,6 +19,36 @@ from app.services.delivery_quote_parity import QuoteRequest, resolve_normalized_
 from app.services.storefront_config_cache import invalidate_storefront_config_cache
 from app.services.token_auth import AuthContext
 
+FCT_STOREFRONT_DISTRICTS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("fc_apo", "Apo", ()),
+    ("fc_asokoro", "Asokoro", ()),
+    ("fc_dawaki", "Dawaki", ()),
+    ("fc_dei_dei", "Dei-Dei", ()),
+    ("fc_durumi", "Durumi", ()),
+    ("fc_galadimawa", "Galadimawa", ()),
+    ("fc_garki", "Garki", ()),
+    ("fc_gudu", "Gudu", ()),
+    ("fc_guzape", "Guzape", ()),
+    ("fc_gwarinpa", "Gwarinpa", ("Gwarimpa",)),
+    ("fc_jabi", "Jabi", ()),
+    ("fc_jahi", "Jahi", ()),
+    ("fc_jikwoyi", "Jikwoyi", ()),
+    ("fc_kado", "Kado", ()),
+    ("fc_karu", "Karu", ()),
+    ("fc_karsana", "Karsana", ()),
+    ("fc_katampe", "Katampe", ()),
+    ("fc_kubwa", "Kubwa", ()),
+    ("fc_life_camp", "Life Camp", ()),
+    ("fc_lokogoma", "Lokogoma", ()),
+    ("fc_lugbe", "Lugbe", ()),
+    ("fc_maitama", "Maitama", ()),
+    ("fc_mpape", "Mpape", ()),
+    ("fc_nyanya", "Nyanya", ()),
+    ("fc_utako", "Utako", ()),
+    ("fc_wuse", "Wuse", ()),
+    ("fc_wuye", "Wuye", ()),
+)
+
 
 @dataclass(frozen=True)
 class StorefrontAreaRow:
@@ -89,6 +119,30 @@ def list_storefront_area_rows(
                         reference_lga_code=lga.lga_code,
                     )
                 )
+            if area.state_code == "FC" and area.delivery_area_code == "fc_standard_delivery":
+                state = reference_states.get("FC")
+                for option_code, city_name, district_aliases in FCT_STOREFRONT_DISTRICTS:
+                    results.append(
+                        StorefrontAreaRow(
+                            option_code=option_code,
+                            area_code=area.delivery_area_code,
+                            city_name=city_name,
+                            state_code="FC",
+                            state_name=state.state_name if state else None,
+                            alias_texts=tuple(sorted({*alias_texts, *district_aliases})),
+                            visible=True,
+                            serviceable=True,
+                            resolution_posture=_coverage_resolution_posture(
+                                db,
+                                store_code=area.store_code,
+                                delivery_area_code=area.delivery_area_code,
+                                state_code="FC",
+                                serviceable=True,
+                            ),
+                            source="fct_district_alias",
+                            reference_lga_code=None,
+                        )
+                    )
             continue
 
         default_row = next((row for row in rows if row.reference_lga_code is None), None)
