@@ -1,5 +1,5 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { api, postJson } from "../api/client";
+import { AUTH_UNAUTHORIZED_EVENT, api, postJson } from "../api/client";
 import type { AuthUser } from "../api/types";
 
 type AuthContextValue = {
@@ -35,6 +35,16 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      setUser(null);
+      setError("Session expired. Sign in again.");
+    };
+
+    window.addEventListener(AUTH_UNAUTHORIZED_EVENT, handleUnauthorized);
+    return () => window.removeEventListener(AUTH_UNAUTHORIZED_EVENT, handleUnauthorized);
+  }, []);
 
   const login = useCallback(async (email: string, password: string) => {
     setError("");

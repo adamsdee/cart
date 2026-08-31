@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../app/AppShell";
@@ -165,7 +165,37 @@ const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueRe
       if (url.pathname.endsWith("/customer-comms/replay")) return response({ status: "replay_requested" });
       if (url.pathname.endsWith("/feedback-requests")) return response({ public_url: "https://feedback.example/orders/BB-100" });
       if (url.pathname === "/exports/manifest") return response({ workspace: "exports", access_rule: "queue.read", items: [], message: "No exports yet." });
-      if (url.pathname === "/productivity/kpis") return response({ metrics: [], kpis: [] });
+      if (url.pathname === "/productivity/kpis") return response({
+        metrics: [],
+        kpis: [
+          {
+            team_code: "order_processing",
+            team_label: "Order Processing",
+            metric_code: "order_accuracy",
+            metric_label: "Order Accuracy",
+            calculation: "Error-free orders ÷ orders processed × 100",
+            target_label: "At least 99%",
+            weight_percent: "25",
+            measurement_mode: "manual",
+            target_value: "99.00",
+            period_code: "daily",
+            is_active: true,
+          },
+          {
+            team_code: "logistics",
+            team_label: "Logistics",
+            metric_code: "delivery_success_rate",
+            metric_label: "Delivery Success Rate",
+            calculation: "Successfully delivered orders ÷ dispatched orders × 100",
+            target_label: "At least 95%",
+            weight_percent: "25",
+            measurement_mode: "manual",
+            target_value: "95.00",
+            period_code: "daily",
+            is_active: true,
+          },
+        ],
+      });
       if (url.pathname === "/productivity/summary") return response({
         start_date: "2026-08-26",
         end_date: "2026-08-26",
@@ -252,6 +282,7 @@ describe("route-owned Cart Titan frontend", () => {
   });
 
   afterEach(() => {
+    cleanup();
     vi.unstubAllGlobals();
   });
 
@@ -259,7 +290,7 @@ describe("route-owned Cart Titan frontend", () => {
     ["/", "Operations overview"],
     ["/orders", "Orders"],
     ["/logistics", "Logistics"],
-    ["/productivity", "Team KPI performance"],
+    ["/productivity", "Productivity"],
     ["/finance-review", "Finance review"],
     ["/exports", "Operational packets"],
     ["/customer-comms", "Order notification trace"],
@@ -272,7 +303,17 @@ describe("route-owned Cart Titan frontend", () => {
   });
 
   it("renders the redesigned overview from existing Cart Titan endpoints", async () => {
-    installFetchMock(fullAccessUser, queueWithItem);
+    const paginatedPreview = {
+      ...queueWithItem,
+      items: Array.from({ length: 5 }, (_, index) => ({
+        ...queueItem,
+        id: `11111111-1111-1111-1111-11111111110${index}`,
+        external_order_ref: `BB-10${index}`,
+        latest_operational_event_at: `2026-08-26T12:0${index}:00Z`,
+      })),
+      total: 5,
+    };
+    installFetchMock(fullAccessUser, paginatedPreview);
     renderRoute("/");
 
     expect(await screen.findByRole("heading", { name: "Operations overview", level: 1 })).toBeInTheDocument();
@@ -280,6 +321,8 @@ describe("route-owned Cart Titan frontend", () => {
     expect(await screen.findByText("Live activity")).toBeInTheDocument();
     expect(await screen.findByText("Order processing")).toBeInTheDocument();
     expect(await screen.findByText("amaka@buybetter.ng")).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Full scorecard" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Next activity page" })).toBeEnabled();
 
     await waitFor(() => {
       const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
@@ -305,6 +348,8 @@ describe("route-owned Cart Titan frontend", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Free delivery/ }));
 
     expect(await screen.findByText("Default 120000.00 NGN")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Free delivery threshold")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(await screen.findByDisplayValue("Free delivery threshold")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "On" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Off" })).toBeInTheDocument();
@@ -332,6 +377,17 @@ describe("route-owned Cart Titan frontend", () => {
     renderRoute("/");
 
     expect(await screen.findByRole("heading", { name: "Run order work from one clean queue." })).toBeInTheDocument();
+  });
+
+  it("lets read-only productivity users view scorecards without edit controls", async () => {
+    installFetchMock({ ...fullAccessUser, permissions: ["productivity.read"], role_codes: ["order_processor"] });
+
+    renderRoute("/productivity");
+
+    expect(await screen.findByRole("heading", { name: "Productivity", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText("Order Accuracy")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit targets" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Daily targets" })).not.toBeInTheDocument();
   });
 
   it("keeps print, QC, and handover action flows wired to backend routes", async () => {
@@ -410,6 +466,20 @@ describe("route-owned Cart Titan frontend", () => {
     });
   });
 
+  it("keeps logistics bulk select and export controls available", async () => {
+    installFetchMock(fullAccessUser, queueWithItem);
+    renderRoute("/logistics");
+
+    expect(await screen.findByRole("heading", { name: "Logistics", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByText("BB-100")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Export selected/i })).toBeDisabled();
+
+    fireEvent.click(screen.getByLabelText("Select all visible rows"));
+
+    expect(screen.getByRole("button", { name: /Export selected \(1\)/i })).toBeEnabled();
+    expect(screen.getByLabelText("Select BB-100")).toBeChecked();
+  });
+
   it("keeps orders search and filters in the table column beside the queue rail", async () => {
     installFetchMock(fullAccessUser, queueWithItem);
     const { container } = renderRoute("/orders");
@@ -462,13 +532,14 @@ describe("route-owned Cart Titan frontend", () => {
     expect(container.querySelector(".ct-order-drawer")).not.toBeInTheDocument();
   });
 
-  it("renders routed pages inside the sticky desktop shell", async () => {
+  it("renders routed pages inside the desktop app shell", async () => {
     const { container } = renderRoute("/orders");
 
     expect(await screen.findByRole("heading", { name: "Orders", level: 1 })).toBeInTheDocument();
-    const shell = container.querySelector(".sticky-sidebar-shell");
+    const shell = container.querySelector(".ct-app");
     expect(shell).toBeInTheDocument();
-    expect(shell?.querySelector(".dub-sidebar")).toBeInTheDocument();
-    expect(shell?.querySelector(".dub-content")).toBeInTheDocument();
+    expect(shell?.querySelector(".ct-sidebar")).toBeInTheDocument();
+    expect(shell?.querySelector(".ct-topbar")).toBeInTheDocument();
+    expect(shell?.querySelector(".ct-scroll")).toBeInTheDocument();
   });
 });

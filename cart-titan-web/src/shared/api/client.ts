@@ -1,4 +1,5 @@
 const API_BASE_URL = import.meta.env.VITE_CART_TITAN_API_URL || "http://127.0.0.1:8000";
+export const AUTH_UNAUTHORIZED_EVENT = "cart-titan:unauthorized";
 
 const readCookie = (name: string) =>
   document.cookie
@@ -53,6 +54,9 @@ export const api = async <T>(path: string, options: RequestOptions = {}): Promis
   }
 
   if (!response.ok) {
+    if (response.status === 401 && !allowUnauthorized) {
+      window.dispatchEvent(new CustomEvent(AUTH_UNAUTHORIZED_EVENT, { detail: { path } }));
+    }
     const message =
       typeof body === "object" && body && "detail" in body
         ? String((body as { detail?: unknown }).detail || "Request failed")
@@ -84,6 +88,9 @@ export const apiBlob = async (path: string, options: RequestOptions = {}) => {
   }
 
   if (!response.ok) {
+    if (response.status === 401 && !allowUnauthorized) {
+      window.dispatchEvent(new CustomEvent(AUTH_UNAUTHORIZED_EVENT, { detail: { path } }));
+    }
     throw new ApiError("Download failed", response.status);
   }
 

@@ -29,6 +29,11 @@ class ProductivityMetric:
     metric_code: str
     metric_label: str
     event_types: tuple[str, ...]
+    calculation: str | None = None
+    target_label: str | None = None
+    weight_percent: Decimal | None = None
+    default_target_value: Decimal = Decimal("0")
+    measurement_mode: str = "automatic"
 
 
 PRODUCTIVITY_METRICS: tuple[ProductivityMetric, ...] = (
@@ -41,12 +46,136 @@ PRODUCTIVITY_METRICS: tuple[ProductivityMetric, ...] = (
     ProductivityMetric("logistics", "Logistics", "delivery_costs_recorded", "Delivery costs recorded", ("actual_delivery_cost_recorded",)),
 )
 
+PRODUCTIVITY_KPI_DEFINITIONS: tuple[ProductivityMetric, ...] = (
+    ProductivityMetric(
+        "order_processing",
+        "Order Processing",
+        "order_accuracy",
+        "Order Accuracy",
+        (),
+        calculation="Error-free orders ÷ orders processed × 100",
+        target_label="At least 99%",
+        weight_percent=Decimal("25"),
+        default_target_value=Decimal("99"),
+        measurement_mode="manual",
+    ),
+    ProductivityMetric(
+        "order_processing",
+        "Order Processing",
+        "order_backlog",
+        "Order Backlog",
+        (),
+        calculation="Unprocessed orders at 4:01pm; all orders on or before 4pm must be picked, packed, confirmed, and handed over to Logistics",
+        target_label="0/minimal",
+        weight_percent=Decimal("20"),
+        default_target_value=Decimal("0"),
+        measurement_mode="manual",
+    ),
+    ProductivityMetric(
+        "order_processing",
+        "Order Processing",
+        "orders_picked",
+        "Productivity",
+        ("order_picked",),
+        calculation="Orders processed per day",
+        target_label="100 orders per day",
+        weight_percent=Decimal("25"),
+        default_target_value=Decimal("100"),
+        measurement_mode="automatic",
+    ),
+    ProductivityMetric(
+        "order_processing",
+        "Order Processing",
+        "gkt",
+        "GKT",
+        (),
+        calculation="Manual GKT score",
+        target_label="100%",
+        weight_percent=Decimal("15"),
+        default_target_value=Decimal("100"),
+        measurement_mode="manual",
+    ),
+    ProductivityMetric(
+        "order_processing",
+        "Order Processing",
+        "behavioural",
+        "Behavioural",
+        (),
+        calculation="Manual behavioural score",
+        target_label="100%",
+        weight_percent=Decimal("10"),
+        default_target_value=Decimal("100"),
+        measurement_mode="manual",
+    ),
+    ProductivityMetric(
+        "logistics",
+        "Logistics",
+        "delivery_success_rate",
+        "Delivery Success Rate",
+        (),
+        calculation="Successfully delivered orders ÷ dispatched orders × 100",
+        target_label="At least 95%",
+        weight_percent=Decimal("25"),
+        default_target_value=Decimal("95"),
+        measurement_mode="manual",
+    ),
+    ProductivityMetric(
+        "logistics",
+        "Logistics",
+        "on_time_delivery_rate",
+        "On-Time Delivery Rate",
+        (),
+        calculation="On-time deliveries ÷ total deliveries × 100",
+        target_label="At least 95%",
+        weight_percent=Decimal("25"),
+        default_target_value=Decimal("95"),
+        measurement_mode="manual",
+    ),
+    ProductivityMetric(
+        "logistics",
+        "Logistics",
+        "failed_delivery_rate",
+        "Failed Delivery Rate",
+        (),
+        calculation="Failed deliveries ÷ dispatched orders × 100",
+        target_label="At most 5%",
+        weight_percent=Decimal("20"),
+        default_target_value=Decimal("5"),
+        measurement_mode="manual",
+    ),
+    ProductivityMetric(
+        "logistics",
+        "Logistics",
+        "gkt",
+        "GKT",
+        (),
+        calculation="Manual GKT score",
+        target_label="100%",
+        weight_percent=Decimal("15"),
+        default_target_value=Decimal("100"),
+        measurement_mode="manual",
+    ),
+    ProductivityMetric(
+        "logistics",
+        "Logistics",
+        "behavioural",
+        "Behavioural",
+        (),
+        calculation="Manual behavioural score",
+        target_label="100%",
+        weight_percent=Decimal("10"),
+        default_target_value=Decimal("100"),
+        measurement_mode="manual",
+    ),
+)
+
 _METRICS_BY_TEAM_AND_CODE = {(metric.team_code, metric.metric_code): metric for metric in PRODUCTIVITY_METRICS}
+_KPI_DEFINITIONS_BY_TEAM_AND_CODE = {(metric.team_code, metric.metric_code): metric for metric in PRODUCTIVITY_KPI_DEFINITIONS}
 
 
 def list_productivity_kpis(db: Session) -> list[ProductivityKpiResponse]:
     persisted = _kpi_map(db)
-    return [_serialize_kpi(metric, persisted.get((metric.team_code, metric.metric_code))) for metric in PRODUCTIVITY_METRICS]
+    return [_serialize_kpi(metric, persisted.get((metric.team_code, metric.metric_code))) for metric in PRODUCTIVITY_KPI_DEFINITIONS]
 
 
 def list_productivity_metric_definitions() -> list[ProductivityMetricDefinition]:
@@ -57,8 +186,12 @@ def list_productivity_metric_definitions() -> list[ProductivityMetricDefinition]
             metric_code=metric.metric_code,
             metric_label=metric.metric_label,
             event_types=list(metric.event_types),
+            calculation=metric.calculation,
+            target_label=metric.target_label,
+            weight_percent=metric.weight_percent,
+            measurement_mode=metric.measurement_mode,
         )
-        for metric in PRODUCTIVITY_METRICS
+        for metric in PRODUCTIVITY_KPI_DEFINITIONS
     ]
 
 
@@ -154,7 +287,9 @@ def get_productivity_summary(db: Session, *, start_date: date, end_date: date) -
 
 
 def _build_metric_summary(metric: ProductivityMetric, kpi: ProductivityKpi | None, actual_value: int, day_count: int) -> ProductivityMetricSummaryResponse:
-    target_value = kpi.target_value if kpi and kpi.is_active else Decimal("0")
+    default_definition = _KPI_DEFINITIONS_BY_TEAM_AND_CODE.get((metric.team_code, metric.metric_code))
+    default_target_value = default_definition.default_target_value if default_definition else Decimal("0")
+    target_value = kpi.target_value if kpi and kpi.is_active else default_target_value if kpi is None else Decimal("0")
     target_for_range = target_value * Decimal(day_count)
     attainment_percent = None
     if target_for_range > 0:
@@ -205,7 +340,11 @@ def _serialize_kpi(metric: ProductivityMetric, row: ProductivityKpi | None) -> P
         team_label=metric.team_label,
         metric_code=metric.metric_code,
         metric_label=metric.metric_label,
-        target_value=row.target_value if row else Decimal("0"),
+        calculation=metric.calculation,
+        target_label=metric.target_label,
+        weight_percent=metric.weight_percent,
+        measurement_mode=metric.measurement_mode,
+        target_value=row.target_value if row else metric.default_target_value,
         period_code=row.period_code if row else "daily",
         is_active=row.is_active if row else True,
         updated_by=row.updated_by if row else None,
@@ -221,7 +360,7 @@ def _kpi_map(db: Session) -> dict[tuple[str, str], ProductivityKpi]:
 
 
 def _require_metric(team_code: str, metric_code: str) -> ProductivityMetric:
-    metric = _METRICS_BY_TEAM_AND_CODE.get((team_code, metric_code))
+    metric = _KPI_DEFINITIONS_BY_TEAM_AND_CODE.get((team_code, metric_code)) or _METRICS_BY_TEAM_AND_CODE.get((team_code, metric_code))
     if metric is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown productivity metric")
     return metric

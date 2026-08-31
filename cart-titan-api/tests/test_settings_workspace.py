@@ -230,8 +230,8 @@ def test_fulfillment_rule_meta_and_detail_expose_locked_business_options() -> No
         assert meta.status_code == 200
 
         body = meta.json()
-        first_rule_id = listing.json()["items"][0]["id"]
-        detail = client.get(f"/settings/fulfillment-rules/{first_rule_id}")
+        uby_rule_id = next(item["id"] for item in listing.json()["items"] if item["store_code"] == "uby")
+        detail = client.get(f"/settings/fulfillment-rules/{uby_rule_id}")
 
         assert detail.status_code == 200
         assert "channel_options" not in body

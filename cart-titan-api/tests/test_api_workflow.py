@@ -442,6 +442,23 @@ def test_cookie_session_rejects_state_change_without_csrf_header() -> None:
         assert blocked.json()["detail"] == "csrf validation failed"
 
 
+def test_invalid_cookie_session_is_expired_on_unauthorized_response() -> None:
+    with _build_session() as session:
+        _seed_foundation(session)
+        client = _client_with_seed(session)
+        client.cookies.set("cart_titan_session", "not-a-valid-token")
+        client.cookies.set("cart_titan_csrf", "stale-csrf-token")
+
+        response = client.get("/productivity/kpis")
+
+        assert response.status_code == 401
+        assert response.json()["detail"] == "invalid authentication token"
+        set_cookie_header = response.headers.get("set-cookie", "")
+        assert "cart_titan_session=" in set_cookie_header
+        assert "cart_titan_csrf=" in set_cookie_header
+        assert "Max-Age=0" in set_cookie_header
+
+
 def test_print_mark_picked_and_mark_ready_flow_moves_between_queues() -> None:
     with _build_session() as session:
         operation = _seed_foundation(session)

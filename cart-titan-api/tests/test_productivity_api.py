@@ -154,8 +154,39 @@ def test_productivity_kpis_can_be_set_and_summary_uses_real_workflow_events() ->
         assert slips_printed["target_for_range"] == "2.00"
         assert slips_printed["attainment_percent"] == "50.00"
         assert orders_picked["actual_value"] == 1
+        assert orders_picked["target_for_range"] == "100"
         assert providers_assigned["actual_value"] == 1
         assert order_processing["actors"][0]["actor_ref"] == "processor@buybetter.ng"
+
+
+def test_productivity_kpis_expose_weighted_business_scorecard_definitions() -> None:
+    with _build_session() as session:
+        _seed_foundation(session)
+        ops = _client_with_seed(session)
+        _login(ops, "ops@buybetter.ng")
+
+        response = ops.get("/productivity/kpis")
+
+        assert response.status_code == 200
+        body = response.json()
+        kpis = {(row["team_code"], row["metric_code"]): row for row in body["kpis"]}
+
+        order_accuracy = kpis[("order_processing", "order_accuracy")]
+        assert order_accuracy["metric_label"] == "Order Accuracy"
+        assert order_accuracy["calculation"] == "Error-free orders ÷ orders processed × 100"
+        assert order_accuracy["target_label"] == "At least 99%"
+        assert order_accuracy["weight_percent"] == "25"
+        assert order_accuracy["target_value"] == "99"
+
+        productivity = kpis[("order_processing", "orders_picked")]
+        assert productivity["metric_label"] == "Productivity"
+        assert productivity["target_label"] == "100 orders per day"
+        assert productivity["measurement_mode"] == "automatic"
+
+        failed_delivery = kpis[("logistics", "failed_delivery_rate")]
+        assert failed_delivery["metric_label"] == "Failed Delivery Rate"
+        assert failed_delivery["target_label"] == "At most 5%"
+        assert failed_delivery["weight_percent"] == "20"
 
 
 def test_productivity_kpi_management_is_restricted_to_leads() -> None:

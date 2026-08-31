@@ -244,7 +244,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const allSelected = visibleRows.length > 0 && visibleRows.every((row) => selected.has(row.id));
 
   const columns = [
-    ...(kind === "orders" || kind === "finance"
+    ...(kind === "orders" || kind === "finance" || kind === "logistics"
       ? [{
           key: "select",
           header: <input type="checkbox" aria-label="Select all visible rows" checked={allSelected} onClick={(event) => event.stopPropagation()} onChange={(event) => setSelected(event.target.checked ? new Set(visibleRows.map((row) => row.id)) : new Set())} />,
@@ -292,8 +292,8 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                 Print selected{selected.size ? ` (${selected.size})` : ""}
               </button>
             ) : null}
-            {kind === "orders" || kind === "finance" ? (
-              <button className="dub-button dub-button-outline" type="button" disabled={!selectedRows.length} onClick={() => downloadCsv(selectedRows, kind === "finance" ? "cart-titan-finance-review.csv" : "cart-titan-orders.csv")}>
+            {kind === "orders" || kind === "finance" || kind === "logistics" ? (
+              <button className="dub-button dub-button-outline" type="button" disabled={!selectedRows.length} onClick={() => downloadCsv(selectedRows, kind === "finance" ? "cart-titan-finance-review.csv" : kind === "logistics" ? "cart-titan-logistics.csv" : "cart-titan-orders.csv")}>
                 Export selected{selectedRows.length ? ` (${selectedRows.length})` : ""}
               </button>
             ) : null}
@@ -303,15 +303,15 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
       {queueError ? <p className="form-error">{queueError}</p> : null}
       {quickPickOpen ? (
         <section className="drawer drawer-enter quick-pick-drawer">
-          <div className="drawer-header">
+          <div className="quick-pick-header">
             <div>
-              <p className="eyebrow">Orders</p>
-              <h2>Quick pick scan</h2>
-              <p className="muted">Scan once to move a ready-to-pack order into picked without opening the full order detail page.</p>
+              <p className="dub-card-label">Orders</p>
+              <h2 className="dub-heading-sm">Quick pick scan</h2>
+              <p className="quick-pick-copy">Scan or paste a Cart Titan order ID to mark the order as picked.</p>
             </div>
-            <button className="icon-btn" type="button" onClick={() => setQuickPickOpen(false)} aria-label="Close quick pick">x</button>
+            <button className="icon-btn quick-pick-close" type="button" onClick={() => setQuickPickOpen(false)} aria-label="Close quick pick">×</button>
           </div>
-          <form className="detail-form-grid" onSubmit={(event) => {
+          <form className="quick-pick-form" onSubmit={(event) => {
             event.preventDefault();
             setQueueError("");
             const form = new FormData(event.currentTarget);
@@ -323,10 +323,10 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
             quickPickMutation.mutate(orderOperationId);
             event.currentTarget.reset();
           }}>
-            <label className="detail-form-span">Cart Titan order ID<input name="order_operation_id" placeholder="Paste or scan Cart Titan order UUID" autoComplete="off" autoFocus /></label>
+            <label>Cart Titan order ID<input name="order_operation_id" placeholder="Paste or scan Cart Titan order UUID" autoComplete="off" autoFocus /></label>
             <button className="dub-button dub-button-primary" type="submit" disabled={quickPickMutation.isPending}>Mark picked</button>
           </form>
-          {quickPickFeedback ? <p className="muted">{quickPickFeedback}</p> : null}
+          {quickPickFeedback ? <p className="quick-pick-feedback">{quickPickFeedback}</p> : null}
         </section>
       ) : null}
       {query.isLoading && !query.data ? <LoadingState label={`Loading ${config.title.toLowerCase()}`} /> : null}

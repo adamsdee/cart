@@ -1,17 +1,69 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import {
+  Activity,
+  BarChart3,
+  Bell,
+  Boxes,
+  ChevronDown,
+  Download,
+  FileSearch,
+  Home,
+  MessageSquareText,
+  Search,
+  Settings,
+  ShieldCheck,
+  Sidebar,
+  Truck,
+} from "lucide-react";
 import { firstAccessibleRoute, routes } from "./access";
 import { useAuth } from "../shared/auth/AuthContext";
 import { BlockedState, LoadingState } from "../shared/ui/StateViews";
 import { api } from "../shared/api/client";
 import type { OverviewResponse } from "../shared/api/types";
 
-const getGreeting = () => {
-  const hour = new Date().getHours();
-  if (hour < 12) return "Good morning";
-  if (hour < 17) return "Good afternoon";
-  return "Good evening";
+type SidebarState = "expanded" | "icon";
+
+const routeIcons = {
+  overview: Home,
+  orders: Boxes,
+  logistics: Truck,
+  financeReview: ShieldCheck,
+  exports: Download,
+  productivity: BarChart3,
+  customerComms: MessageSquareText,
+  settings: Settings,
+  diagnostics: FileSearch,
+};
+
+const routeSections = {
+  main: ["overview", "orders", "logistics", "productivity"],
+  admin: ["financeReview", "exports", "settings", "diagnostics"],
+} as const;
+
+const breadcrumbsForPath = (pathname: string, businessName: string) => {
+  if (pathname === "/") return [businessName, "Overview"];
+  if (pathname.startsWith("/orders/")) return [businessName, "Orders", "Order"];
+  if (pathname === "/orders") return [businessName, "Orders"];
+  if (pathname.startsWith("/logistics/")) return [businessName, "Logistics", "Order"];
+  if (pathname === "/logistics") return [businessName, "Logistics"];
+  if (pathname === "/productivity") return [businessName, "Productivity"];
+  if (pathname.startsWith("/finance-review/")) return [businessName, "Finance review", "Order"];
+  if (pathname === "/finance-review") return [businessName, "Finance review"];
+  if (pathname === "/exports") return [businessName, "Exports"];
+  if (pathname === "/customer-comms") return [businessName, "Customer comms"];
+  if (pathname === "/settings") return [businessName, "Settings"];
+  if (pathname === "/diagnostics") return [businessName, "Diagnostics"];
+  return [businessName];
+};
+
+const formatCompactCount = (value: number | null | undefined) => {
+  const numeric = Number(value || 0);
+  if (!Number.isFinite(numeric) || numeric < 0) return "0";
+  if (numeric < 1000) return String(numeric);
+  const compact = numeric / 1000;
+  return `${compact.toFixed(compact >= 10 ? 0 : 1).replace(/\.0$/, "")}k`;
 };
 
 export const LoginPage = () => {
@@ -55,6 +107,7 @@ export const AppShell = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [sidebarState, setSidebarState] = useState<SidebarState>(() => (window.localStorage.getItem("ct.sidebar") === "icon" ? "icon" : "expanded"));
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const overviewQuery = useQuery({
     queryKey: ["overview", "sidebar"],
@@ -81,6 +134,10 @@ export const AppShell = () => {
     };
   }, [accountMenuOpen]);
 
+  useEffect(() => {
+    window.localStorage.setItem("ct.sidebar", sidebarState);
+  }, [sidebarState]);
+
   if (loading) return <LoadingState />;
   if (!user) return <LoginPage />;
 
@@ -90,70 +147,137 @@ export const AppShell = () => {
     firstAccessibleRoute(user);
   const canAccessCurrentRoute = currentRoute.canAccess(user);
   const visibleRoutes = routes.filter((route) => route.nav && route.canAccess(user));
+  const utilityRoutes = routes.filter((route) => !route.nav && route.canAccess(user) && ["settings", "diagnostics"].includes(route.key));
+  const businessName = "BuyBetter";
+  const breadcrumbs = breadcrumbsForPath(location.pathname, businessName);
+  const navCountByRoute = {
+    overview: undefined,
+    orders: overviewQuery.data?.ready_to_pack,
+    logistics: overviewQuery.data?.ready,
+    productivity: undefined,
+    financeReview: overviewQuery.data?.needs_attention,
+    exports: undefined,
+    customerComms: overviewQuery.data?.needs_attention,
+    settings: undefined,
+    diagnostics: undefined,
+  };
+  const renderNavSection = (label: string, keys: readonly string[]) => {
+    const items = visibleRoutes.filter((route) => keys.includes(route.key));
+    if (!items.length) return null;
+    return (
+      <>
+        <div className="ct-nav-section">{label}</div>
+        {items.map((route) => {
+          const Icon = routeIcons[route.key];
+          const isActive = currentRoute.key === route.key;
+          const count = navCountByRoute[route.key];
+          return (
+            <button
+              key={route.key}
+              className={`ct-nav-item ${isActive ? "is-active" : ""}`}
+              type="button"
+              title={route.label}
+              onClick={() => navigate(route.path)}
+            >
+              <Icon size={16} className="ct-nav-icon" />
+              <span className="ct-nav-label">{route.label}</span>
+              {typeof count === "number" ? <span className="ct-nav-badge">{formatCompactCount(count)}</span> : null}
+            </button>
+          );
+        })}
+      </>
+    );
+  };
 
   return (
-    <div className="dub-page sticky-sidebar-shell">
-      <div className="dub-grid-bg" aria-hidden="true" />
-      <div className="dub-shell">
-        <aside className="dub-sidebar">
-          <div className="dub-brand">
-            <div className="dub-brand-mark">B</div>
-            <div>
-              <p className="dub-kicker">BuyBetter</p>
-              <h1 className="dub-brand-title">Ops Console</h1>
-            </div>
+    <div className="ct-app" data-sidebar={sidebarState}>
+      <aside className="ct-sidebar">
+        <div className="ct-sidebar-head">
+          <div className="ct-brand-mark">B</div>
+          <div className="ct-brand-copy">
+            <span className="ct-brand-name">BuyBetter</span>
+            <span className="ct-brand-sub">Operations</span>
           </div>
-          <nav className="dub-sidebar-nav" aria-label="Main navigation">
-            {visibleRoutes.map((route) => (
-              <button
-                key={route.key}
-                className={`dub-sidebar-item ${currentRoute.key === route.key ? "is-active" : ""}`}
-                type="button"
-                onClick={() => navigate(route.path)}
-              >
-                <span>{route.label}</span>
-              </button>
-            ))}
-          </nav>
-          <div className="dub-side-card">
-            <div className="dub-side-card-top">
-              <span className="dub-feature-pill dub-pill-green">Daily pulse</span>
-              <span className="dub-mono">{new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "short" })}</span>
-            </div>
-            <p className="dub-side-stat">{overviewQuery.data?.ready_to_pack ?? 0}</p>
-            <p className="dub-side-copy">Orders currently waiting to enter the pack-ready lane across the live operation.</p>
+        </div>
+
+        <div className="ct-tenant" title="Workspace">
+          <div className="ct-tenant-logo">CT</div>
+          <div className="ct-tenant-meta">
+            <span className="ct-tenant-name">Cart Titan</span>
+            <span className="ct-tenant-plan">OPS CONSOLE · NGN</span>
           </div>
-          <div className="sidebar-user dub-sidebar-user">
-            <div>
-              <strong>{user.name || "Operator"}</strong>
-              <span>{user.role_codes?.map((role) => role.replaceAll("_", " ")).join(", ") || "Signed in"}</span>
-            </div>
-            <div className="account-menu-shell" ref={accountMenuRef}>
-              <button className="icon-btn" type="button" onClick={() => setAccountMenuOpen((open) => !open)} aria-label="Open account menu" aria-expanded={accountMenuOpen}>
-                ⋯
-              </button>
-              {accountMenuOpen ? (
-                <div className="account-menu">
-                  {routes.find((route) => route.key === "settings")?.canAccess(user) ? (
-                    <button className="account-menu-item" type="button" onClick={() => { setAccountMenuOpen(false); navigate("/settings"); }}>
-                      Settings
-                    </button>
-                  ) : null}
-                  {routes.find((route) => route.key === "diagnostics")?.canAccess(user) ? (
-                    <button className="account-menu-item" type="button" onClick={() => { setAccountMenuOpen(false); navigate("/diagnostics"); }}>
-                      Diagnostics
-                    </button>
-                  ) : null}
-                  <button className="account-menu-item" type="button" onClick={() => { setAccountMenuOpen(false); void logout(); }}>
-                    Logout
+          <ChevronDown size={12} className="ct-tenant-chevron" />
+        </div>
+
+        <nav className="ct-nav" aria-label="Main navigation">
+          {renderNavSection("Main", routeSections.main)}
+          {renderNavSection("Control", routeSections.admin)}
+        </nav>
+
+        <div className="ct-sidebar-foot">
+          <div className="ct-avatar">{(user.name || user.email || "OP").slice(0, 2).toUpperCase()}</div>
+          <div className="ct-user-meta">
+            <span className="ct-user-name">{user.name || "Operator"}</span>
+            <span className="ct-user-role">{user.role_codes?.map((role) => role.replaceAll("_", " ")).join(", ") || "Signed in"}</span>
+          </div>
+          <div className="account-menu-shell" ref={accountMenuRef}>
+            <button className="ct-icon-button" type="button" onClick={() => setAccountMenuOpen((open) => !open)} aria-label="Open account menu" aria-expanded={accountMenuOpen}>
+              <Settings size={14} />
+            </button>
+            {accountMenuOpen ? (
+              <div className="account-menu">
+                {utilityRoutes.map((route) => (
+                  <button key={route.key} className="account-menu-item" type="button" onClick={() => { setAccountMenuOpen(false); navigate(route.path); }}>
+                    {route.label}
                   </button>
-                </div>
-              ) : null}
+                ))}
+                <button className="account-menu-item" type="button" onClick={() => { setAccountMenuOpen(false); void logout(); }}>
+                  Logout
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </aside>
+
+      <div className="ct-main">
+        <header className="ct-topbar">
+          <button
+            type="button"
+            className="ct-icon-button"
+            title="Toggle sidebar"
+            onClick={() => setSidebarState((state) => (state === "expanded" ? "icon" : "expanded"))}
+          >
+            <Sidebar size={15} />
+          </button>
+          <div className="ct-breadcrumb">
+            {breadcrumbs.map((crumb, index) => (
+              <span key={`${crumb}-${index}`}>
+                {index > 0 ? <span className="ct-breadcrumb-sep">/</span> : null}
+                <span className={index === breadcrumbs.length - 1 ? "is-current" : ""}>{crumb}</span>
+              </span>
+            ))}
+          </div>
+          <div className="ct-topbar-actions">
+            <button className="ct-search-button" type="button">
+              <Search size={14} />
+              <span>Search orders, tracking, SKUs</span>
+              <kbd>⌘K</kbd>
+            </button>
+            <button className="ct-icon-button" type="button" title="Activity">
+              <Activity size={15} />
+            </button>
+            <button className="ct-icon-button" type="button" title="Notifications">
+              <Bell size={15} />
+            </button>
+          </div>
+        </header>
+        <main className="ct-scroll">
+          <div className="ct-route-stage">
+            <div key={`${location.pathname}${location.search}`} className="ct-route-content">
+              <div className="page-stage">{canAccessCurrentRoute ? <Outlet /> : <BlockedState />}</div>
             </div>
           </div>
-        </aside>
-        <main className="dub-content workspace-column">
-          <div className="page-stage">{canAccessCurrentRoute ? <Outlet /> : <BlockedState />}</div>
         </main>
       </div>
     </div>

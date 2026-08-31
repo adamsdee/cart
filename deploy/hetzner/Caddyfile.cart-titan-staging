@@ -12,6 +12,13 @@ orders-staging.buybetter.ng {
   encode gzip zstd
   import security_headers
 
+  # Storefront routes are defined with the /api/v1 prefix in the API.
+  handle /api/v1/storefront/* {
+    reverse_proxy 127.0.0.1:18110 {
+      header_down -Server
+    }
+  }
+
   handle_path /api/* {
     reverse_proxy 127.0.0.1:18110 {
       header_down -Server

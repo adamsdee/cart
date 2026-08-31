@@ -13,6 +13,10 @@ class ProductivityMetricDefinition(BaseModel):
     metric_code: str
     metric_label: str
     event_types: list[str]
+    calculation: str | None = None
+    target_label: str | None = None
+    weight_percent: Decimal | None = None
+    measurement_mode: str = "automatic"
 
 
 class ProductivityKpiUpdateRequest(BaseModel):
@@ -28,6 +32,10 @@ class ProductivityKpiResponse(BaseModel):
     team_label: str
     metric_code: str
     metric_label: str
+    calculation: str | None = None
+    target_label: str | None = None
+    weight_percent: Decimal | None = None
+    measurement_mode: str = "automatic"
     target_value: Decimal
     period_code: str
     is_active: bool

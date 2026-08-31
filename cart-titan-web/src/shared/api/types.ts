@@ -223,6 +223,10 @@ export type ProductivityKpi = {
   team_label: string;
   metric_code: string;
   metric_label: string;
+  calculation?: string | null;
+  target_label?: string | null;
+  weight_percent?: string | number | null;
+  measurement_mode?: string | null;
   target_value: string | number;
   period_code: string;
   is_active: boolean;

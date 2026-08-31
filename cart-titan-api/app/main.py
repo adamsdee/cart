@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 import uvicorn
 
 from app.api.routes import router
@@ -17,6 +18,32 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
+    response = JSONResponse(status_code=exc.status_code, content={"detail": exc.detail}, headers=exc.headers)
+    runtime_settings = get_settings()
+    if exc.status_code == 401 and (
+        request.cookies.get(runtime_settings.auth_cookie_name) or request.cookies.get(runtime_settings.auth_csrf_cookie_name)
+    ):
+        response.delete_cookie(
+            key=runtime_settings.auth_cookie_name,
+            domain=runtime_settings.auth_cookie_domain,
+            path="/",
+            secure=runtime_settings.auth_cookie_secure,
+            httponly=True,
+            samesite=runtime_settings.auth_cookie_samesite,
+        )
+        response.delete_cookie(
+            key=runtime_settings.auth_csrf_cookie_name,
+            domain=runtime_settings.auth_cookie_domain,
+            path="/",
+            secure=runtime_settings.auth_cookie_secure,
+            httponly=False,
+            samesite=runtime_settings.auth_cookie_samesite,
+        )
+    return response
 
 
 @app.middleware("http")

@@ -5,7 +5,6 @@ import type { ListResponse } from "../../shared/api/types";
 import { titleCase } from "../../shared/formatting/format";
 import { hasPermission, isHeadOps } from "../../app/access";
 import { useAuth } from "../../shared/auth/AuthContext";
-import { DataTable } from "../../shared/ui/DataTable";
 import { BlockedState, ErrorState, LoadingState } from "../../shared/ui/StateViews";
 
 type SettingsSection = "providers" | "coverage" | "deliveryRules" | "freeDelivery" | "fallbackRules" | "sameDayPolicies" | "users" | "integrations";
@@ -83,6 +82,8 @@ const apiDatetimeValue = (value: FormDataEntryValue | null) => {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 };
 
+const emptySettingsList: ListResponse = { items: [], total: 0 };
+
 export const SettingsPage = () => {
   const { user } = useAuth();
   const [section, setSection] = useState<SettingsSection>("providers");
@@ -98,7 +99,7 @@ export const SettingsPage = () => {
   const visibleSections = (Object.keys(sections) as SettingsSection[]).filter(canAccessSection);
   const effectiveSection = canAccessSection(section) ? section : visibleSections[0];
   const effectiveConfig = effectiveSection ? sections[effectiveSection] : config;
-  const listQuery = useQuery({ queryKey: ["settings", section, "list"], queryFn: () => api<ListResponse>(config.list) });
+  const listQuery = useQuery({ queryKey: ["settings", section, "list"], queryFn: () => api<ListResponse>(config.list), placeholderData: emptySettingsList });
   const metaQuery = useQuery({ queryKey: ["settings", section, "meta"], queryFn: () => api<Record<string, unknown>>(config.meta) });
   const detailQuery = useQuery({ queryKey: ["settings", section, activeId], enabled: Boolean(activeId), queryFn: () => api<Record<string, unknown>>(config.detail(activeId || "")) });
   const actionMutation = useMutation({
@@ -498,26 +499,14 @@ const CoverageDirectory = ({
   onImportGeography: () => void;
   onToggle: (row: Record<string, unknown>, field: "visible" | "serviceable") => void;
 }) => {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
   return (
     <div className="settings-directory">
       <form className="search-card settings-search" onSubmit={(event) => event.preventDefault()}>
         <input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="Search store, area, state, LGA, or mapping scope" />
         <button className="dub-button dub-button-outline" type="submit">Search</button>
-        <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onBootstrapStates}>Bootstrap states</button>
-        <button className="dub-button dub-button-outline" type="submit" form="coverage-import-form" disabled={saving || !geographyPayload.trim()}>Import geography JSON</button>
-      </form>
-      <form id="coverage-import-form" className="dub-card compact-form-card settings-form" onSubmit={(event) => {
-        event.preventDefault();
-        onImportGeography();
-      }}>
-        <div className="dub-card-head">
-          <div>
-            <p className="dub-card-label">Reference geography refresh</p>
-            <h3 className="dub-heading-sm">Paste the exported states/LGAs payload</h3>
-          </div>
-        </div>
-        <p className="muted-copy">Expected shape: <code>{"{\"states\":[...],\"lgas\":[...]}"}</code>. Use this only for the infrequent geography refresh path, not day-to-day coverage edits.</p>
-        <textarea rows={6} value={geographyPayload} onChange={(event) => onGeographyPayloadChange(event.target.value)} placeholder='{"states":[{"state_code":"LA","state_name":"Lagos","geopolitical_zone_code":"south_west"}],"lgas":[{"state_code":"LA","lga_code":"eti_osa","lga_name":"Eti-Osa"}]}' />
+        <button className="dub-button dub-button-primary" type="button" onClick={() => setDrawerOpen(true)}>Import geography</button>
       </form>
       <section className="dub-card table-card">
         <div className="dub-card-head">
@@ -563,6 +552,29 @@ const CoverageDirectory = ({
         ) : <div className="empty-copy">No coverage records match this search yet.</div>}
         <div className="settings-table-footer"><span className="dub-mono">Rows {rows.length ? 1 : 0}-{rows.length} of {rows.length}</span></div>
       </section>
+      {drawerOpen ? (
+        <aside className="drawer settings-drawer">
+          <div className="dub-card-head">
+            <div>
+              <p className="dub-card-label">Coverage</p>
+              <h2 className="dub-heading-sm">Reference geography refresh</h2>
+            </div>
+            <button className="icon-btn" type="button" onClick={() => setDrawerOpen(false)} aria-label="Close geography import">x</button>
+          </div>
+          <form className="settings-form settings-drawer-form" onSubmit={(event) => {
+            event.preventDefault();
+            onImportGeography();
+            setDrawerOpen(false);
+          }}>
+            <p className="muted-copy">Expected shape: <code>{"{\"states\":[...],\"lgas\":[...]}"}</code>. Use this only for the infrequent geography refresh path, not day-to-day coverage edits.</p>
+            <textarea rows={10} value={geographyPayload} onChange={(event) => onGeographyPayloadChange(event.target.value)} placeholder='{"states":[{"state_code":"LA","state_name":"Lagos","geopolitical_zone_code":"south_west"}],"lgas":[{"state_code":"LA","lga_code":"eti_osa","lga_name":"Eti-Osa"}]}' />
+            <div className="settings-form-actions">
+              <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onBootstrapStates}>Bootstrap states</button>
+              <button className="dub-button dub-button-primary" type="submit" disabled={saving || !geographyPayload.trim()}>Import geography JSON</button>
+            </div>
+          </form>
+        </aside>
+      ) : null}
     </div>
   );
 };
@@ -584,8 +596,7 @@ const FreeDeliveryPolicyDirectory = ({
   onSearchChange: (value: string) => void;
   onSave: (payload: unknown) => void;
 }) => {
-  const [selectedId, setSelectedId] = useState(rows[0]?.id || "__new__");
-  const selected = rows.find((row) => row.id === selectedId) || rows[0];
+  const [editingPolicy, setEditingPolicy] = useState<(Record<string, unknown> & { id?: string }) | null>(null);
   const storeOptions = ((meta?.store_options as Array<Option | string | Record<string, unknown>> | undefined) || [{ value: "trr", label: "TRR" }]).map(optionLabel);
   const channelOptions = ((meta?.channel_options as Array<Option | string | Record<string, unknown>> | undefined) || [{ value: "woocommerce", label: "WooCommerce" }]).map(optionLabel);
   const currencyOptions = ((meta?.currency_options as Array<Option | string | Record<string, unknown>> | undefined) || [{ value: "NGN", label: "NGN" }]).map(optionLabel);
@@ -593,7 +604,8 @@ const FreeDeliveryPolicyDirectory = ({
   const defaultChannel = channelOptions[0]?.value || "woocommerce";
   const defaultCurrency = String(defaults?.currency_code || currencyOptions[0]?.value || "NGN");
   const defaultThreshold = String(defaults?.threshold_amount || "120000.00");
-  const formSeed = selected || {
+  const newPolicySeed = {
+    id: "__new__",
     policy_name: "Free delivery threshold",
     store_code: defaultStore,
     channel_code: defaultChannel,
@@ -605,85 +617,22 @@ const FreeDeliveryPolicyDirectory = ({
     notes: "",
   };
 
-  useEffect(() => {
-    if (!rows.some((row) => row.id === selectedId)) setSelectedId(rows[0]?.id || "__new__");
-  }, [rows, selectedId]);
-
   return (
     <div className="settings-directory">
       <form className="search-card settings-search" onSubmit={(event) => event.preventDefault()}>
         <input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="Search store, channel, threshold, or policy status" />
         <button className="dub-button dub-button-outline" type="submit">Search</button>
-      </form>
-      <form className="dub-card compact-form-card settings-form" key={String(formSeed.id || "__new__")} onSubmit={(event) => {
-        event.preventDefault();
-        const form = new FormData(event.currentTarget);
-        onSave({
-          policy_name: String(form.get("policy_name") || "Free delivery threshold"),
-          store_code: String(form.get("store_code") || defaultStore),
-          channel_code: String(form.get("channel_code") || defaultChannel),
-          is_enabled: form.get("is_enabled") === "true",
-          threshold_amount: String(form.get("threshold_amount") || defaultThreshold),
-          currency_code: String(form.get("currency_code") || defaultCurrency),
-          effective_from: apiDatetimeValue(form.get("effective_from")),
-          effective_to: apiDatetimeValue(form.get("effective_to")),
-          notes: String(form.get("notes") || "") || null,
-        });
-      }}>
-        <div className="dub-card-head">
-          <div>
-            <p className="dub-card-label">Free delivery</p>
-            <h3 className="dub-heading-sm">Checkout threshold control</h3>
-          </div>
-          <div className="settings-pills">
-            <span className="dub-feature-pill">Default {defaultThreshold} {defaultCurrency}</span>
-            <span className="dub-feature-pill">{defaults?.is_enabled ? "Enabled by default" : "Off until enabled"}</span>
-          </div>
-        </div>
-        <div className="settings-form-grid">
-          <label className="settings-form-span">Policy name<input name="policy_name" defaultValue={String(formSeed.policy_name || "Free delivery threshold")} required /></label>
-          <label>Store<select name="store_code" defaultValue={String(formSeed.store_code || defaultStore)} required>
-            {storeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-          </select></label>
-          <label>Channel<select name="channel_code" defaultValue={String(formSeed.channel_code || defaultChannel)} required>
-            {channelOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-          </select></label>
-          <div className="settings-toggle-field">
-            <span className="settings-provider-label">Status</span>
-            <input name="is_enabled" type="hidden" value={formSeed.is_enabled ? "true" : "false"} />
-            <div className="settings-toggle-buttons" role="group" aria-label="Free delivery status">
-              <button className={`queue-pill compact-btn ${formSeed.is_enabled ? "active" : ""}`} type="button" onClick={(event) => {
-                const form = event.currentTarget.form;
-                const input = form?.elements.namedItem("is_enabled") as HTMLInputElement | null;
-                if (input) input.value = "true";
-                event.currentTarget.parentElement?.querySelectorAll("button").forEach((button) => button.classList.toggle("active", button === event.currentTarget));
-              }}>On</button>
-              <button className={`queue-pill compact-btn ${!formSeed.is_enabled ? "active" : ""}`} type="button" onClick={(event) => {
-                const form = event.currentTarget.form;
-                const input = form?.elements.namedItem("is_enabled") as HTMLInputElement | null;
-                if (input) input.value = "false";
-                event.currentTarget.parentElement?.querySelectorAll("button").forEach((button) => button.classList.toggle("active", button === event.currentTarget));
-              }}>Off</button>
-            </div>
-          </div>
-          <label>Threshold<input name="threshold_amount" type="number" min="1" step="0.01" defaultValue={String(formSeed.threshold_amount || defaultThreshold)} required /></label>
-          <label>Currency<select name="currency_code" defaultValue={String(formSeed.currency_code || defaultCurrency)} required>
-            {currencyOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-          </select></label>
-          <label>Starts<input name="effective_from" type="datetime-local" defaultValue={datetimeInputValue(formSeed.effective_from)} /></label>
-          <label>Ends<input name="effective_to" type="datetime-local" defaultValue={datetimeInputValue(formSeed.effective_to)} /></label>
-          <label className="settings-form-span">Notes<textarea name="notes" rows={3} defaultValue={String(formSeed.notes || "")} /></label>
-        </div>
-        <div className="settings-form-actions">
-          <button className="dub-button dub-button-outline" type="button" onClick={() => setSelectedId("__new__")}>New policy</button>
-          <button className="dub-button dub-button-primary" type="submit" disabled={saving}>Save free delivery policy</button>
-        </div>
+        <button className="dub-button dub-button-primary" type="button" onClick={() => setEditingPolicy(newPolicySeed)}>Add</button>
       </form>
       <section className="dub-card table-card">
         <div className="dub-card-head">
           <div>
             <p className="dub-card-label">Free delivery</p>
             <h3 className="dub-heading-sm">Storefront checkout policies</h3>
+          </div>
+          <div className="settings-pills">
+            <span className="dub-feature-pill">Default {defaultThreshold} {defaultCurrency}</span>
+            <span className="dub-feature-pill">{defaults?.is_enabled ? "Enabled by default" : "Off until enabled"}</span>
           </div>
         </div>
         {rows.length ? (
@@ -702,10 +651,10 @@ const FreeDeliveryPolicyDirectory = ({
                   const from = row.effective_from ? new Date(String(row.effective_from)).toLocaleString("en-NG") : "Now";
                   const to = row.effective_to ? new Date(String(row.effective_to)).toLocaleString("en-NG") : "No end";
                   return (
-                    <tr className="provider-table-row" key={row.id} tabIndex={0} role="button" onClick={() => setSelectedId(row.id)} onKeyDown={(event) => {
+                    <tr className="provider-table-row" key={row.id} tabIndex={0} role="button" onClick={() => setEditingPolicy(row)} onKeyDown={(event) => {
                       if (event.key !== "Enter" && event.key !== " ") return;
                       event.preventDefault();
-                      setSelectedId(row.id);
+                      setEditingPolicy(row);
                     }}>
                       <td><strong>{String(row.policy_name || row.store_code || "Free delivery")}</strong><span>{String(row.store_code || "").toUpperCase()} · {titleCase(row.channel_code)}</span></td>
                       <td><span className="status-chip">{row.is_enabled ? "On" : "Off"}</span></td>
@@ -720,9 +669,117 @@ const FreeDeliveryPolicyDirectory = ({
         ) : <div className="empty-copy">No free delivery policies have been loaded yet.</div>}
         <div className="settings-table-footer"><span className="dub-mono">Rows {rows.length ? 1 : 0}-{rows.length} of {rows.length}</span></div>
       </section>
+      {editingPolicy ? (
+        <FreeDeliveryPolicyDrawer
+          formSeed={editingPolicy}
+          storeOptions={storeOptions}
+          channelOptions={channelOptions}
+          currencyOptions={currencyOptions}
+          defaultStore={defaultStore}
+          defaultChannel={defaultChannel}
+          defaultCurrency={defaultCurrency}
+          defaultThreshold={defaultThreshold}
+          saving={saving}
+          onClose={() => setEditingPolicy(null)}
+          onSave={(payload) => {
+            onSave(payload);
+            setEditingPolicy(null);
+          }}
+        />
+      ) : null}
     </div>
   );
 };
+
+const FreeDeliveryPolicyDrawer = ({
+  formSeed,
+  storeOptions,
+  channelOptions,
+  currencyOptions,
+  defaultStore,
+  defaultChannel,
+  defaultCurrency,
+  defaultThreshold,
+  saving,
+  onClose,
+  onSave,
+}: {
+  formSeed: Record<string, unknown>;
+  storeOptions: Option[];
+  channelOptions: Option[];
+  currencyOptions: Option[];
+  defaultStore: string;
+  defaultChannel: string;
+  defaultCurrency: string;
+  defaultThreshold: string;
+  saving: boolean;
+  onClose: () => void;
+  onSave: (payload: unknown) => void;
+}) => (
+  <aside className="drawer settings-drawer">
+    <div className="dub-card-head">
+      <div>
+        <p className="dub-card-label">Free delivery</p>
+        <h2 className="dub-heading-sm">{formSeed.id === "__new__" ? "Add checkout threshold control" : "Edit checkout threshold control"}</h2>
+      </div>
+      <button className="icon-btn" type="button" onClick={onClose} aria-label="Close free delivery policy">x</button>
+    </div>
+    <form className="settings-form settings-drawer-form" key={String(formSeed.id || "__new__")} onSubmit={(event) => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      onSave({
+        policy_name: String(form.get("policy_name") || "Free delivery threshold"),
+        store_code: String(form.get("store_code") || defaultStore),
+        channel_code: String(form.get("channel_code") || defaultChannel),
+        is_enabled: form.get("is_enabled") === "true",
+        threshold_amount: String(form.get("threshold_amount") || defaultThreshold),
+        currency_code: String(form.get("currency_code") || defaultCurrency),
+        effective_from: apiDatetimeValue(form.get("effective_from")),
+        effective_to: apiDatetimeValue(form.get("effective_to")),
+        notes: String(form.get("notes") || "") || null,
+      });
+    }}>
+      <div className="settings-form-grid">
+        <label className="settings-form-span">Policy name<input name="policy_name" defaultValue={String(formSeed.policy_name || "Free delivery threshold")} required /></label>
+        <label>Store<select name="store_code" defaultValue={String(formSeed.store_code || defaultStore)} required>
+          {storeOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select></label>
+        <label>Channel<select name="channel_code" defaultValue={String(formSeed.channel_code || defaultChannel)} required>
+          {channelOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select></label>
+        <div className="settings-toggle-field">
+          <span className="settings-provider-label">Status</span>
+          <input name="is_enabled" type="hidden" value={formSeed.is_enabled ? "true" : "false"} />
+          <div className="settings-toggle-buttons" role="group" aria-label="Free delivery status">
+            <button className={`queue-pill compact-btn ${formSeed.is_enabled ? "active" : ""}`} type="button" onClick={(event) => {
+              const form = event.currentTarget.form;
+              const input = form?.elements.namedItem("is_enabled") as HTMLInputElement | null;
+              if (input) input.value = "true";
+              event.currentTarget.parentElement?.querySelectorAll("button").forEach((button) => button.classList.toggle("active", button === event.currentTarget));
+            }}>On</button>
+            <button className={`queue-pill compact-btn ${!formSeed.is_enabled ? "active" : ""}`} type="button" onClick={(event) => {
+              const form = event.currentTarget.form;
+              const input = form?.elements.namedItem("is_enabled") as HTMLInputElement | null;
+              if (input) input.value = "false";
+              event.currentTarget.parentElement?.querySelectorAll("button").forEach((button) => button.classList.toggle("active", button === event.currentTarget));
+            }}>Off</button>
+          </div>
+        </div>
+        <label>Threshold<input name="threshold_amount" type="number" min="1" step="0.01" defaultValue={String(formSeed.threshold_amount || defaultThreshold)} required /></label>
+        <label>Currency<select name="currency_code" defaultValue={String(formSeed.currency_code || defaultCurrency)} required>
+          {currencyOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select></label>
+        <label>Starts<input name="effective_from" type="datetime-local" defaultValue={datetimeInputValue(formSeed.effective_from)} /></label>
+        <label>Ends<input name="effective_to" type="datetime-local" defaultValue={datetimeInputValue(formSeed.effective_to)} /></label>
+        <label className="settings-form-span">Notes<textarea name="notes" rows={5} defaultValue={String(formSeed.notes || "")} /></label>
+      </div>
+      <div className="settings-form-actions">
+        <button className="dub-button dub-button-outline" type="button" onClick={onClose}>Cancel</button>
+        <button className="dub-button dub-button-primary" type="submit" disabled={saving}>Save free delivery policy</button>
+      </div>
+    </form>
+  </aside>
+);
 
 const UsersDirectory = ({
   rows,
@@ -749,6 +806,7 @@ const UsersDirectory = ({
   onGeneratePassword: () => void;
   onCreateUser: () => void;
 }) => {
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const roleOptions = ((meta?.role_options as Array<Option | string | Record<string, unknown>> | undefined) || []).map(optionLabel);
   const canGenerate = Boolean(userForm.first_name.trim() && userForm.last_name.trim() && userForm.email.trim() && userForm.role_codes.length);
   const updateRoles = (roleCode: string, checked: boolean) => {
@@ -758,19 +816,11 @@ const UsersDirectory = ({
 
   return (
     <div className="settings-directory ct-users-shell">
-      <div className="ct-users-page-head">
-        <div>
-          <div className="ct-users-breadcrumb">Settings</div>
-          <h2 className="ct-users-title">Users</h2>
-          <p className="ct-users-subtitle">Create and manage internal Cart Titan access.</p>
-        </div>
-      </div>
-      <div className="ct-users-toolbar">
-        <div className="ct-users-search">
-          <input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="Search by name or email" />
-        </div>
+      <form className="search-card settings-search" onSubmit={(event) => event.preventDefault()}>
+        <input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="Search by name or email" />
         <button className="dub-button dub-button-outline" type="button">Search</button>
-      </div>
+        <button className="dub-button dub-button-primary" type="button" onClick={() => setDrawerOpen(true)}>Add</button>
+      </form>
       {lastCreatedUser ? (
         <section className="settings-provider-summary">
           <h3>Last created user</h3>
@@ -781,48 +831,83 @@ const UsersDirectory = ({
           </div>
         </section>
       ) : null}
-      <form className="settings-form" onSubmit={(event) => {
-        event.preventDefault();
-        onCreateUser();
-      }}>
-        <div className="settings-form-grid">
-          <label>First name<input value={userForm.first_name} onChange={(event) => onUserFormChange({ ...userForm, first_name: event.target.value })} required /></label>
-          <label>Last name<input value={userForm.last_name} onChange={(event) => onUserFormChange({ ...userForm, last_name: event.target.value })} required /></label>
-          <label className="settings-form-span">Email<input type="email" value={userForm.email} onChange={(event) => onUserFormChange({ ...userForm, email: event.target.value })} required /></label>
-          <div className="settings-form-span settings-check-group-shell">
-            <span className="settings-provider-label">Roles</span>
-            <div className="settings-check-group">
-              {roleOptions.map((option) => (
-                <label className="settings-check-option" key={option.value}>
-                  <input type="checkbox" checked={userForm.role_codes.includes(option.value)} onChange={(event) => updateRoles(option.value, event.target.checked)} />
-                  <span>{option.label}</span>
-                </label>
-              ))}
+      <section className="dub-card table-card">
+        <div className="dub-card-head">
+          <div>
+            <p className="dub-card-label">Users</p>
+            <h3 className="dub-heading-sm">User directory</h3>
+          </div>
+          <button className="dub-button dub-button-primary" type="button" onClick={() => setDrawerOpen(true)}>Add user</button>
+        </div>
+        {rows.length ? (
+          <div className="dub-table-wrap">
+            <table className="dub-table provider-table settings-directory-table">
+              <thead>
+                <tr>
+                  <th>User</th>
+                  <th>Roles</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr className="provider-table-row" key={row.id}>
+                    <td><strong>{String(row.name || `${row.first_name || ""} ${row.last_name || ""}`.trim() || row.email)}</strong><span>{String(row.email || "")}</span></td>
+                    <td>{Array.isArray(row.role_codes) ? row.role_codes.map(String).join(" · ") : "-"}</td>
+                    <td><span className="status-chip">{titleCase(row.status || (row.is_active ? "active" : "inactive"))}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : <div className="empty-copy">No users match this search yet.</div>}
+        <div className="settings-table-footer"><span className="dub-mono">Rows {rows.length ? 1 : 0}-{rows.length} of {rows.length}</span></div>
+      </section>
+      {drawerOpen ? (
+        <aside className="drawer settings-drawer">
+          <div className="dub-card-head">
+            <div>
+              <p className="dub-card-label">Users</p>
+              <h2 className="dub-heading-sm">Create internal Cart Titan access</h2>
             </div>
+            <button className="icon-btn" type="button" onClick={() => setDrawerOpen(false)} aria-label="Close user form">x</button>
           </div>
-          <label className="settings-checkbox-row"><input type="checkbox" checked={userForm.send_welcome_email} onChange={(event) => onUserFormChange({ ...userForm, send_welcome_email: event.target.checked })} /> Send invite email</label>
-          <label className="settings-checkbox-row"><input type="checkbox" checked={userForm.is_active} onChange={(event) => onUserFormChange({ ...userForm, is_active: event.target.checked })} /> Active</label>
-        </div>
-        {passwordDraft ? (
-          <div className="settings-provider-field">
-            <span className="settings-provider-label">Generated password</span>
-            <strong>{passwordDraft.temporary_password}</strong>
-          </div>
-        ) : null}
-        <div className="settings-form-actions">
-          <button className="dub-button dub-button-outline" type="button" disabled={saving || !canGenerate} onClick={onGeneratePassword}>Generate password</button>
-          <button className="dub-button dub-button-primary" type="submit" disabled={saving || !passwordDraft}>Create user and send invite</button>
-        </div>
-      </form>
-      <DataTable
-        rows={rows}
-        columns={[
-          { key: "user", header: "User", render: (row) => <div><strong>{String(row.name || `${row.first_name || ""} ${row.last_name || ""}`.trim() || row.email)}</strong><p className="row-subtitle">{String(row.email || "")}</p></div> },
-          { key: "roles", header: "Roles", render: (row) => Array.isArray(row.role_codes) ? row.role_codes.map(String).join(" · ") : "-" },
-          { key: "status", header: "Status", render: (row) => <span className="status-chip">{titleCase(row.status || (row.is_active ? "active" : "inactive"))}</span> },
-        ]}
-        emptyTitle="No users"
-      />
+          <form className="settings-form settings-drawer-form" onSubmit={(event) => {
+            event.preventDefault();
+            onCreateUser();
+          }}>
+            <div className="settings-form-grid">
+              <label>First name<input value={userForm.first_name} onChange={(event) => onUserFormChange({ ...userForm, first_name: event.target.value })} required /></label>
+              <label>Last name<input value={userForm.last_name} onChange={(event) => onUserFormChange({ ...userForm, last_name: event.target.value })} required /></label>
+              <label className="settings-form-span">Email<input type="email" value={userForm.email} onChange={(event) => onUserFormChange({ ...userForm, email: event.target.value })} required /></label>
+              <div className="settings-form-span settings-check-group-shell">
+                <span className="settings-provider-label">Roles</span>
+                <div className="settings-check-group">
+                  {roleOptions.map((option) => (
+                    <label className="settings-check-option" key={option.value}>
+                      <input type="checkbox" checked={userForm.role_codes.includes(option.value)} onChange={(event) => updateRoles(option.value, event.target.checked)} />
+                      <span>{option.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <label className="settings-checkbox-row"><input type="checkbox" checked={userForm.send_welcome_email} onChange={(event) => onUserFormChange({ ...userForm, send_welcome_email: event.target.checked })} /> Send invite email</label>
+              <label className="settings-checkbox-row"><input type="checkbox" checked={userForm.is_active} onChange={(event) => onUserFormChange({ ...userForm, is_active: event.target.checked })} /> Active</label>
+            </div>
+            {passwordDraft ? (
+              <div className="settings-provider-field">
+                <span className="settings-provider-label">Generated password</span>
+                <strong>{passwordDraft.temporary_password}</strong>
+              </div>
+            ) : null}
+            <div className="settings-form-actions">
+              <button className="dub-button dub-button-outline" type="button" onClick={() => setDrawerOpen(false)}>Cancel</button>
+              <button className="dub-button dub-button-outline" type="button" disabled={saving || !canGenerate} onClick={onGeneratePassword}>Generate password</button>
+              <button className="dub-button dub-button-primary" type="submit" disabled={saving || !passwordDraft}>Create user and send invite</button>
+            </div>
+          </form>
+        </aside>
+      ) : null}
     </div>
   );
 };

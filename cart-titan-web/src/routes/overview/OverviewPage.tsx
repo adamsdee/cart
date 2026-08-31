@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { hasPermission } from "../../app/access";
 import { api } from "../../shared/api/client";
@@ -17,6 +18,7 @@ const bucketHref = (base: string, bucket: string) => `${base}?bucket=${bucket}`;
 export const OverviewPage = () => {
   const { user } = useAuth();
   const canReadProductivity = hasPermission(user, "productivity.read");
+  const [activityPage, setActivityPage] = useState(0);
   const overviewQuery = useQuery({
     queryKey: ["overview"],
     queryFn: () => api<OverviewResponse>("/overview"),
@@ -44,7 +46,11 @@ export const OverviewPage = () => {
   const overdueTotal = overview?.overdue_summary?.total || 0;
   const latestActivity = [...(orderPreviewQuery.data?.items || []), ...(deliveryPreviewQuery.data?.items || [])]
     .sort((left, right) => new Date(right.latest_operational_event_at).getTime() - new Date(left.latest_operational_event_at).getTime())
-    .slice(0, 5);
+    .slice(0, 12);
+  const activityPageSize = 4;
+  const activityPageCount = Math.max(1, Math.ceil(latestActivity.length / activityPageSize));
+  const safeActivityPage = Math.min(activityPage, activityPageCount - 1);
+
   const systemState = overviewQuery.isError || orderPreviewQuery.isError || deliveryPreviewQuery.isError ? "Needs review" : overdueTotal > 0 ? "Watchlist" : "Running well";
   const systemNote = overdueTotal > 0 ? `${metricValue(overdueTotal)} overdue item${overdueTotal === 1 ? "" : "s"} active` : "No active overdue issue";
 
@@ -93,39 +99,54 @@ export const OverviewPage = () => {
         </article>
       </section>
 
-      <section className="overview-focus-grid">
-        <Scorecard query={productivityQuery} canRead={canReadProductivity} />
-        <LiveActivity items={latestActivity} loading={orderPreviewQuery.isLoading || deliveryPreviewQuery.isLoading} />
-      </section>
-
-      <section className="overview-breakdown-grid">
-        <BreakdownCard
-          title="Order processing"
-          tone="blue"
-          rows={[
-            ["Needs printing", needsPrinting, bucketHref("/orders", "needs_printing")],
-            ["Ready to pack", overview?.ready_to_pack || 0, bucketHref("/orders", "ready_to_pack")],
-            ["Picked", overview?.picked || 0, bucketHref("/orders", "picked")],
-          ]}
-        />
-        <BreakdownCard
-          title="Logistics"
-          tone="purple"
-          rows={[
-            ["Ready", overview?.ready || 0, bucketHref("/logistics", "ready")],
-            ["In progress", overview?.in_progress || 0, bucketHref("/logistics", "in_progress")],
-            ["Needs attention", overview?.needs_attention || 0, bucketHref("/logistics", "needs_attention")],
-          ]}
-        />
-        <BreakdownCard
-          title="Customer care"
-          tone="orange"
-          rows={[
-            ["Open follow-ups", overview?.needs_attention || 0, bucketHref("/orders", "needs_resolution")],
-            ["Overdue", overdueTotal, "/"],
-            ["Comms trace", "Open", "/customer-comms"],
-          ]}
-        />
+      <section className="overview-main-grid">
+        <div className="overview-left-stack">
+          <LiveActivity
+            items={latestActivity}
+            loading={orderPreviewQuery.isLoading || deliveryPreviewQuery.isLoading}
+            page={safeActivityPage}
+            pageSize={activityPageSize}
+            onPageChange={setActivityPage}
+          />
+          <Scorecard query={productivityQuery} canRead={canReadProductivity} />
+        </div>
+        <section className="dub-card overview-work-card">
+          <div className="dub-card-head">
+            <div>
+              <p className="dub-card-label">Work queues</p>
+              <h2 className="dub-heading-sm">Today by lane</h2>
+            </div>
+          </div>
+          <div className="overview-breakdown-stack">
+            <BreakdownCard
+              title="Order processing"
+              tone="blue"
+              rows={[
+                ["Needs printing", needsPrinting, bucketHref("/orders", "needs_printing")],
+                ["Ready to pack", overview?.ready_to_pack || 0, bucketHref("/orders", "ready_to_pack")],
+                ["Picked", overview?.picked || 0, bucketHref("/orders", "picked")],
+              ]}
+            />
+            <BreakdownCard
+              title="Logistics"
+              tone="purple"
+              rows={[
+                ["Ready", overview?.ready || 0, bucketHref("/logistics", "ready")],
+                ["In progress", overview?.in_progress || 0, bucketHref("/logistics", "in_progress")],
+                ["Needs attention", overview?.needs_attention || 0, bucketHref("/logistics", "needs_attention")],
+              ]}
+            />
+            <BreakdownCard
+              title="Customer care"
+              tone="orange"
+              rows={[
+                ["Open follow-ups", overview?.needs_attention || 0, bucketHref("/orders", "needs_resolution")],
+                ["Overdue", overdueTotal, "/"],
+                ["Comms trace", "Open", "/customer-comms"],
+              ]}
+            />
+          </div>
+        </section>
       </section>
     </div>
   );
@@ -144,7 +165,7 @@ const Scorecard = ({ query, canRead }: { query: ReturnType<typeof useQuery<Produ
           <p className="dub-card-label">Operational scorecard</p>
           <h2 className="dub-heading-sm">Today by team member</h2>
         </div>
-        {canRead ? <Link className="dub-button dub-button-outline" to="/productivity">View full performance</Link> : null}
+        {canRead ? <Link className="dub-button dub-button-outline overview-scorecard-link" to="/productivity">Full scorecard</Link> : null}
       </div>
       {!canRead ? <p className="muted">Productivity access is not enabled for this user.</p> : null}
       {canRead && query.isLoading ? <p className="muted">Loading scorecard</p> : null}
@@ -177,35 +198,69 @@ const Scorecard = ({ query, canRead }: { query: ReturnType<typeof useQuery<Produ
           </table>
         </div>
       ) : canRead && !query.isLoading && !query.isError ? (
-        <p className="muted">No team activity recorded today.</p>
+        <div className="overview-empty-state">
+          <strong>No activity yet</strong>
+          <span>Team scorecard rows will appear after printing, picking, QC, or handover actions are recorded today.</span>
+        </div>
       ) : null}
     </section>
   );
 };
 
-const LiveActivity = ({ items, loading }: { items: OrderQueueItem[]; loading: boolean }) => (
-  <section className="dub-card overview-activity-card">
-    <div className="dub-card-head">
-      <div>
-        <p className="dub-card-label">Live activity</p>
-        <h2 className="dub-heading-sm">Latest queue updates</h2>
+const LiveActivity = ({
+  items,
+  loading,
+  page,
+  pageSize,
+  onPageChange,
+}: {
+  items: OrderQueueItem[];
+  loading: boolean;
+  page: number;
+  pageSize: number;
+  onPageChange: (page: number) => void;
+}) => {
+  const pageCount = Math.max(1, Math.ceil(items.length / pageSize));
+  const visibleItems = items.slice(page * pageSize, page * pageSize + pageSize);
+
+  return (
+    <section className="dub-card overview-activity-card">
+      <div className="dub-card-head">
+        <div>
+          <p className="dub-card-label">Live activity</p>
+          <h2 className="dub-heading-sm">Latest queue updates</h2>
+        </div>
       </div>
-    </div>
-    {loading ? <p className="muted">Loading latest movement</p> : null}
-    <div className="dub-timeline">
-      {items.map((item) => (
-        <Link className="dub-timeline-item overview-activity-row" key={`${item.id}-${item.bucket}`} to={`/${item.bucket === "ready" ? "logistics" : "orders"}/${item.id}`}>
-          <span className={`dub-timeline-dot ${activityTone(item.current_status)}`} />
-          <span>
-            <span className="dub-timeline-title"><strong>{item.external_order_ref}</strong> · {item.customer_name}</span>
-            <span className="dub-timeline-meta">{titleCase(item.current_status)} · {dateTime(item.latest_operational_event_at)} · {money(item.order_total_amount)}</span>
-          </span>
-        </Link>
-      ))}
-      {!loading && items.length === 0 ? <p className="muted">No latest queue movement yet.</p> : null}
-    </div>
-  </section>
-);
+      {loading ? <p className="muted">Loading latest movement</p> : null}
+      <div className="dub-timeline">
+        {visibleItems.map((item) => (
+          <Link className="dub-timeline-item overview-activity-row" key={`${item.id}-${item.bucket}`} to={`/${item.bucket === "ready" ? "logistics" : "orders"}/${item.id}`}>
+            <span className={`dub-timeline-dot ${activityTone(item.current_status)}`} />
+            <span>
+              <span className="dub-timeline-title"><strong>{item.external_order_ref}</strong> · {item.customer_name}</span>
+              <span className="dub-timeline-meta">{titleCase(item.current_status)} · {dateTime(item.latest_operational_event_at)} · {money(item.order_total_amount)}</span>
+            </span>
+          </Link>
+        ))}
+        {!loading && items.length === 0 ? (
+          <div className="overview-empty-state">
+            <strong>No queue movement yet</strong>
+            <span>Recent order and logistics updates will appear here as work moves through the queues.</span>
+          </div>
+        ) : null}
+      </div>
+      {items.length > pageSize ? (
+        <div className="overview-card-pagination">
+          <span className="dub-mono">Page {page + 1} of {pageCount}</span>
+          <div className="table-pagination-actions">
+            <button className="icon-btn table-page-btn" type="button" aria-label="Previous activity page" disabled={page <= 0} onClick={() => onPageChange(Math.max(0, page - 1))}>‹</button>
+            <button className="icon-btn table-page-btn" type="button" aria-label="Next activity page" disabled={page + 1 >= pageCount} onClick={() => onPageChange(Math.min(pageCount - 1, page + 1))}>›</button>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+};
 
 const BreakdownCard = ({ title, tone, rows }: { title: string; tone: "blue" | "purple" | "orange"; rows: Array<[string, number | string, string]> }) => (
   <section className="dub-card overview-breakdown-card">
