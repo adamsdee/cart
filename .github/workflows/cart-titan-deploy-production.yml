@@ -153,6 +153,8 @@ jobs:
           ssh -i ~/.ssh/ymir_internal -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" "
             export CART_TITAN_API_IMAGE='ghcr.io/adminbuybetter/cart-titan-api:${IMAGE_TAG}'
             export CART_TITAN_WEB_IMAGE='ghcr.io/adminbuybetter/cart-titan-web:${IMAGE_TAG}'
+            export CART_TITAN_BUILD_GIT_SHA='${IMAGE_TAG}'
+            export CART_TITAN_BUILD_TIMESTAMP_UTC='$(date -u +%Y-%m-%dT%H:%M:%SZ)'
             bash /srv/cart-titan/deploy/hetzner/scripts/remote_deploy.sh /srv/cart-titan/deploy/hetzner
           "
 
