@@ -5,7 +5,7 @@ from uuid import UUID
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -14,6 +14,7 @@ from app.models.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
 class ResolutionCase(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "resolution_case"
+    __table_args__ = (Index("ix_resolution_case_order_status", "order_operation_id", "current_status"),)
 
     order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), nullable=False)
     resolution_type: Mapped[str] = mapped_column(String(80), nullable=False)
@@ -80,6 +81,7 @@ class ResolutionExecutionEffect(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class PaymentTransactionSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "payment_transaction_snapshot"
+    __table_args__ = (Index("ix_payment_transaction_snapshot_order_operation_id", "order_operation_id"),)
 
     order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), nullable=False)
     payment_provider_code: Mapped[str] = mapped_column(String(80), nullable=False)

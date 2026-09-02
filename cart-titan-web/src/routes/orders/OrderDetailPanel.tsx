@@ -1,4 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  Activity,
+  ArrowLeft,
+  Copy,
+  CreditCard,
+  FileText,
+  History,
+  Mail,
+  MapPin,
+  MessageSquare,
+  MoreHorizontal,
+  Package,
+  Printer,
+  Route,
+  ShieldCheck,
+  Truck,
+  Wrench,
+  X,
+} from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, postJson } from "../../shared/api/client";
@@ -52,6 +71,14 @@ type ReplayResult = {
   reason?: string;
   event_type?: string;
 };
+
+type DetailIconTone = "green" | "blue" | "purple" | "amber" | "orange";
+
+const DetailIcon = ({ icon: Icon, tone }: { icon: typeof Activity; tone: DetailIconTone }) => (
+  <span className={`order-detail-icon order-detail-icon-${tone}`} aria-hidden="true">
+    <Icon size={15} strokeWidth={1.8} />
+  </span>
+);
 
 const workflowStatusDescriptions: Record<string, string> = {
   needs_printing: "Slip not printed yet.",
@@ -378,7 +405,10 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const renderActionMenu = () =>
     actionMenuVisible ? (
       <CloseableDetails className="order-detail-menu" dataset={{ "data-order-action-menu": "" }}>
-        <summary className="icon-btn" aria-label="More actions">⋯</summary>
+        <summary className="dub-button dub-button-outline compact-btn order-detail-actions-trigger" aria-label="Order actions">
+          <MoreHorizontal size={16} />
+          Actions
+        </summary>
         <div className="order-detail-menu-panel">
           {workflowActions.length ? (
             <div className="order-detail-menu-group">
@@ -462,7 +492,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     const flag = workflowFlag(detail);
     return (
       <section className="order-detail-card">
-        <div className="order-detail-card-head"><div className="order-detail-title-row"><span className="order-detail-icon order-detail-icon-amber">◉</span><h3>Workflow state</h3></div></div>
+        <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Activity} tone="amber" /><h3>Workflow state</h3></div></div>
         <div className="order-detail-copy-stack"><strong>{titleCase(detail.current_status)}</strong><span>{workflowStatusDescriptions[detail.current_status] || "Operational status currently active on this order."}</span></div>
         <div className="ct-rail" aria-label="Order workflow progress">
           {stages.map((stage, index) => {
@@ -477,7 +507,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
 
   const renderItemsCard = () => (
     <section className="order-detail-card">
-      <div className="order-detail-card-head"><div className="order-detail-title-row"><span className="order-detail-icon order-detail-icon-purple">□</span><h3>Items</h3></div><span className="card-title-count">{detail.lines.length} item{detail.lines.length === 1 ? "" : "s"}</span></div>
+      <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Package} tone="purple" /><h3>Items</h3></div><span className="card-title-count">{detail.lines.length} item{detail.lines.length === 1 ? "" : "s"}</span></div>
       <div className="ct-item-list">
         {detail.lines.map((line) => (
           <div key={line.id} className="ct-item-row">
@@ -496,7 +526,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
 
   const renderPaymentEvidenceCard = () => (
     <section className="order-detail-card">
-      <div className="order-detail-card-head"><div className="order-detail-title-row"><span className="order-detail-icon order-detail-icon-amber">▣</span><h3>Payment evidence</h3></div></div>
+      <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={CreditCard} tone="amber" /><h3>Payment evidence</h3></div></div>
       {latestPayment ? (
         <div className="ct-evidence-grid">
           {renderEvidenceTile("Provider", titleCase(latestPayment.payment_provider_code || "manual review"))}
@@ -516,7 +546,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
       const canMarkCollected = detail.current_status === "ready" && can("pickup.collection.record");
       return (
         <section className="order-detail-card">
-          <div className="order-detail-card-head"><div className="order-detail-title-row"><span className="order-detail-icon order-detail-icon-green">↗</span><h3>Pickup collection</h3></div></div>
+          <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={MapPin} tone="green" /><h3>Pickup collection</h3></div></div>
           <div className="ct-detail-rows"><div className="ct-detail-row"><span>Pickup point</span><strong>{detail.pickup_location_label || detail.route_name || "Store pickup"}</strong></div><div className="ct-detail-row"><span>Collection state</span><strong>{detail.current_status === "ready" ? "Ready for customer collection" : "Pickup route active"}</strong></div></div>
           {canSendPickupEmail ? (
             <form className="detail-form-grid" onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget); postAction(`/deliveries/${detail.id}/pickup-notification`, { note: String(form.get("note") || "") || `Pickup ready for collection at ${detail.pickup_location_label || detail.route_name || "store"}` }); }}>
@@ -538,7 +568,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
 
     return (
       <section className="order-detail-card">
-        <div className="order-detail-card-head"><div className="order-detail-title-row"><span className="order-detail-icon order-detail-icon-green">↗</span><h3>Logistics dispatch</h3></div></div>
+        <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Truck} tone="green" /><h3>Logistics dispatch</h3></div></div>
         {latestAssignment ? <div className="ct-detail-rows"><div className="ct-detail-row"><span>Provider</span><strong>{latestAssignment.provider_name || titleCase(latestAssignment.provider_code)}</strong></div><div className="ct-detail-row"><span>Mode</span><strong>{providerModeLabel(selectedProvider)}</strong></div><div className="ct-detail-row"><span>Estimated cost</span><strong>{latestAssignment.estimated_delivery_cost_amount ? money(latestAssignment.estimated_delivery_cost_amount) : "No estimate yet"}</strong></div><div className="ct-detail-row"><span>Final cost</span><strong>{latestAssignment.actual_delivery_cost_amount ? money(latestAssignment.actual_delivery_cost_amount) : "Not recorded yet"}</strong></div></div> : null}
         {canAssignProvider && !latestAssignment ? (
           <form className="detail-form-grid" onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget); const providerCode = String(form.get("provider_code") || ""); const selected = assignmentOptions.find((option) => option.provider_code === providerCode); if (!selected) return; postAction(`/deliveries/${detail.id}/assign-provider`, { provider_code: selected.provider_code, provider_mode: selected.provider_mode, estimated_delivery_cost_amount: String(form.get("estimated_delivery_cost_amount") || "") || null, note: String(form.get("note") || "") || null }); }}>
@@ -575,7 +605,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const renderMappingRepair = () =>
     needsDeliveryMapping(detail) && can("order.reconciliation.retry") ? (
       <section className="order-detail-card">
-        <div className="order-detail-card-head"><div className="order-detail-title-row"><span className="order-detail-icon order-detail-icon-orange">◌</span><h3>Delivery mapping repair</h3></div></div>
+        <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Wrench} tone="orange" /><h3>Delivery mapping repair</h3></div></div>
         <p className="muted">Repair the missing area/coverage mapping before the order moves further through dispatch.</p>
         <form className="detail-form-grid" onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget); const selected = mappingOptions.find((option) => `${option.delivery_area_code}|${option.coverage_code}` === String(form.get("mapping_key") || "")); if (!selected) return; postAction(`/orders/${detail.id}/delivery-mapping`, { delivery_area_code: selected.delivery_area_code, coverage_code: selected.coverage_code, note: String(form.get("note") || "") || null }); }}>
           <label className="settings-form-span">Mapping<select name="mapping_key" required><option value="">Select coverage mapping</option>{mappingOptions.map((option) => <option key={`${option.delivery_area_code}|${option.coverage_code}`} value={`${option.delivery_area_code}|${option.coverage_code}`}>{option.delivery_area_label || option.delivery_area_code} · {option.coverage_label || option.coverage_code}</option>)}</select></label>
@@ -587,7 +617,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
 
   const renderCustomerCommsSection = () => {
     if (!comms) {
-      return <section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><span className="order-detail-icon order-detail-icon-blue">◌</span><h3>Customer comms</h3></div></div><div className="ct-detail-note"><strong>Loading customer comms</strong><span>Checking Ymir for live customer-facing email history on this order.</span></div></section>;
+      return <section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Mail} tone="blue" /><h3>Customer comms</h3></div></div><div className="ct-detail-note"><strong>Loading customer comms</strong><span>Checking Ymir for live customer-facing email history on this order.</span></div></section>;
     }
     const isAvailable = comms.status === "available" || comms.status === "ok";
     const summary = isAvailable ? comms.summary || commsFallback(detail).summary : null;
@@ -595,7 +625,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     const stats = isAvailable ? { sent: summary?.sent ?? 0, retryable: summary?.retryable || summary?.failed || 0, inFlight: (summary?.pending || 0) + (summary?.processing || 0), latestStatus: latestItem ? titleCase(latestItem.status) : "No activity" } : { sent: "Unavailable", retryable: "Unavailable", inFlight: "Unavailable", latestStatus: "Bridge unavailable" };
     return (
       <section className="order-detail-card">
-        <div className="order-detail-card-head"><div className="order-detail-title-row"><span className="order-detail-icon order-detail-icon-blue">◌</span><h3>Customer comms</h3></div><button className="dub-button dub-button-outline compact-btn" type="button" onClick={() => navigate(`/customer-comms?order=${detail.id}`)}>Open message page</button></div>
+        <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Mail} tone="blue" /><h3>Customer comms</h3></div><button className="dub-button dub-button-outline compact-btn" type="button" onClick={() => navigate(`/customer-comms?order=${detail.id}`)}>Open message page</button></div>
         <div className="ct-comms-stats"><div className="ct-comms-stat"><b>{stats.sent}</b>Delivered</div><div className="ct-comms-stat"><b>{stats.retryable}</b>Needs retry</div><div className="ct-comms-stat"><b>{stats.inFlight}</b>In flight</div><div className="ct-comms-stat"><b>{stats.latestStatus}</b>Latest status</div></div>
         {comms.source_ref ? <p className="muted order-detail-footnote"><span className="ct-mono">Ymir source ref: {comms.source_ref}</span></p> : null}
         {!isAvailable ? <div className="ct-detail-note"><strong>Unavailable right now</strong><span>{comms.unavailable_reason || "Customer comms are temporarily unavailable from Ymir."}</span></div> : !comms.items?.length ? <div className="ct-detail-note"><strong>No emails recorded yet</strong><span>Ymir has no persisted email notifications for this order at the moment.</span></div> : latestItem ? (
@@ -617,12 +647,12 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     const response = feedback.response || null;
     const media = feedback.media || [];
     if (!request) {
-      return <section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><span className="order-detail-icon order-detail-icon-blue">◌</span><h3>Order feedback</h3></div><button className="dub-button dub-button-outline compact-btn" type="button" disabled={feedbackMutation.isPending} onClick={() => feedbackMutation.mutate()}>Create link</button></div><div className="ct-detail-note"><strong>No order feedback link yet</strong><span>Create one manually, or let Cart Titan request it automatically after delivery or pickup completion.</span></div></section>;
+      return <section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={MessageSquare} tone="blue" /><h3>Order feedback</h3></div><button className="dub-button dub-button-outline compact-btn" type="button" disabled={feedbackMutation.isPending} onClick={() => feedbackMutation.mutate()}>Create link</button></div><div className="ct-detail-note"><strong>No order feedback link yet</strong><span>Create one manually, or let Cart Titan request it automatically after delivery or pickup completion.</span></div></section>;
     }
     const statusTone = request.status === "submitted" ? "teal" : request.status === "expired" || request.status === "send_failed" ? "coral" : "";
     return (
       <section className="order-detail-card">
-        <div className="order-detail-card-head"><div className="order-detail-title-row"><span className="order-detail-icon order-detail-icon-blue">◌</span><h3>Order feedback</h3></div><span className={`order-feedback-status ${statusTone}`}>{titleCase(request.status)}</span></div>
+        <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={MessageSquare} tone="blue" /><h3>Order feedback</h3></div><span className={`order-feedback-status ${statusTone}`}>{titleCase(request.status)}</span></div>
         <div className="ct-comms-stats"><div className="ct-comms-stat"><b>{dateTime(getFeedbackValue(request, "sent_at"))}</b>Sent</div><div className="ct-comms-stat"><b>{dateTime(getFeedbackValue(request, "opened_at"))}</b>Opened</div><div className="ct-comms-stat"><b>{dateTime(getFeedbackValue(request, "submitted_at"))}</b>Submitted</div><div className="ct-comms-stat"><b>{dateTime(getFeedbackValue(request, "expires_at"))}</b>Expires</div></div>
         {response ? <><div className="order-feedback-rating-row"><span>Overall</span><strong>{feedbackStars(getFeedbackValue(response, "overall_rating") || response.rating)}</strong></div><div className="order-feedback-mini-grid"><span>Delivery {feedbackStars(getFeedbackValue(response, "delivery_rating"))}</span><span>Quality {feedbackStars(getFeedbackValue(response, "order_quality_rating"))}</span><span>Packaging {feedbackStars(getFeedbackValue(response, "packaging_rating"))}</span><span>Accuracy {feedbackStars(getFeedbackValue(response, "item_accuracy_rating"))}</span></div>{getFeedbackValue(response, "issue_category") ? <div className="ct-detail-note coral"><strong>Issue</strong><span>{String(getFeedbackValue(response, "issue_category"))}</span></div> : null}{response.comments ? <div className="order-feedback-comment">{response.comments}</div> : null}{media.length ? <div className="order-feedback-media-list"><div className="order-feedback-media-head">{media.length} attachment{media.length === 1 ? "" : "s"}</div>{media.map((item) => { const url = item.url || String(getFeedbackValue(item, "storage_url") || ""); const mediaKind = String(getFeedbackValue(item, "media_kind") || item.label || "media"); return <a key={item.id || url} href={url} target="_blank" rel="noreferrer"><span>{item.file_name || titleCase(mediaKind)}</span><strong>{titleCase(mediaKind)}</strong></a>; })}</div> : null}</> : <div className="ct-detail-note"><strong>Waiting for submission</strong><span>The feedback link has been generated but the customer has not submitted it yet.</span></div>}
         <div className="detail-form-actions">{request.public_url ? <button className="dub-button dub-button-outline" type="button" onClick={() => navigator.clipboard?.writeText(request.public_url || "")}>Copy link</button> : null}<button className="dub-button dub-button-outline" type="button" disabled={feedbackMutation.isPending} onClick={() => feedbackMutation.mutate()}>Create new link</button></div>
@@ -634,18 +664,18 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     if (!canUseFinanceLane) return null;
     const laneState = detail.current_status === "finance_review" ? "Finance is actively holding this order." : "No active finance hold is open on this order.";
     const actionHint = caseId ? "Use the top-right action menu for payment review, refund effect, and finance notes on the open case." : "Finance actions stay in the top-right action menu when a payment exception, settlement issue, or refund case exists.";
-    return <section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><span className="order-detail-icon order-detail-icon-orange">◔</span><h3>Finance review</h3></div></div><div className="order-detail-copy-stack"><strong>{laneState}</strong><span>{financeRefundReadinessCopy(detail)}</span></div><p className="ct-finance-note">{actionHint}</p>{caseId ? <div className="ct-detail-note"><strong>Open finance case</strong><span>This order already has a finance-relevant case open and is visible only to finance and admin roles.</span></div> : null}</section>;
+    return <section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={ShieldCheck} tone="orange" /><h3>Finance review</h3></div></div><div className="order-detail-copy-stack"><strong>{laneState}</strong><span>{financeRefundReadinessCopy(detail)}</span></div><p className="ct-finance-note">{actionHint}</p>{caseId ? <div className="ct-detail-note"><strong>Open finance case</strong><span>This order already has a finance-relevant case open and is visible only to finance and admin roles.</span></div> : null}</section>;
   };
 
   const renderSlipWorkspace = () => {
     if (!can("print_batch.create")) return null;
     const latestPrintEvent = latestSlipPrintEvent(timeline);
-    return <section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><span className="order-detail-icon order-detail-icon-blue">◫</span><h3>Packing slip</h3></div></div><div className="ct-detail-rows"><div className={`ct-detail-row ct-detail-row-print-${printReadiness.state}`}><span>Slip status</span><strong>{printReadiness.state === "printed" ? `Printed ${printCount} time${printCount === 1 ? "" : "s"}` : printReadiness.label}</strong></div><div className="ct-detail-row"><span>Last print</span><strong>{latestPrintEvent ? dateTime(timelineOccurredAt(latestPrintEvent)) : printReadiness.state === "blocked" ? "Printing is blocked until the issue below is resolved." : "Use the top-right actions menu to print the first slip."}</strong></div></div>{printReadiness.reason ? <div className="ct-detail-note ct-detail-note-print-blocked"><strong>Printing blocked</strong><span>{printReadiness.reason}</span></div> : null}</section>;
+    return <section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={FileText} tone="blue" /><h3>Packing slip</h3></div></div><div className="ct-detail-rows"><div className={`ct-detail-row ct-detail-row-print-${printReadiness.state}`}><span>Slip status</span><strong>{printReadiness.state === "printed" ? `Printed ${printCount} time${printCount === 1 ? "" : "s"}` : printReadiness.label}</strong></div><div className="ct-detail-row"><span>Last print</span><strong>{latestPrintEvent ? dateTime(timelineOccurredAt(latestPrintEvent)) : printReadiness.state === "blocked" ? "Printing is blocked until the issue below is resolved." : "Use the top-right actions menu to print the first slip."}</strong></div></div>{printReadiness.reason ? <div className="ct-detail-note ct-detail-note-print-blocked"><strong>Printing blocked</strong><span>{printReadiness.reason}</span></div> : null}</section>;
   };
 
   const renderFulfillmentCard = () => (
     <section className="order-detail-card">
-      <div className="order-detail-card-head"><div className="order-detail-title-row"><span className="order-detail-icon order-detail-icon-green">◎</span><h3>Fulfillment</h3></div></div>
+      <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Route} tone="green" /><h3>Fulfillment</h3></div></div>
       <div className="ct-detail-rows">
         <div className="ct-detail-row"><span>Fulfillment path</span><strong>{fulfillmentLabel(detail)}</strong></div>
         <div className="ct-detail-row"><span>{isDeliveryOrder ? "Delivery option" : "Collection option"}</span><strong>{fulfillmentOptionLabel(detail)}</strong></div>
@@ -663,20 +693,20 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
 
   return (
     <Wrapper className={variant === "page" ? "ct-order-detail-page" : "drawer drawer-enter ct-order-drawer"} data-route-detail={routeKind}>
-      {variant === "page" ? <div className="ct-order-detail-topbar"><button className="ct-back-link" type="button" onClick={onClose}><span aria-hidden="true">‹</span>Back to {routeKind === "logistics" ? "logistics" : routeKind === "finance" ? "finance review" : "orders"}</button><div className="ct-detail-crumb">Orders / <b>{detail.external_order_ref}</b></div></div> : null}
+      {variant === "page" ? <div className="ct-order-detail-topbar"><button className="ct-back-link" type="button" onClick={onClose}><ArrowLeft size={15} />Back to {routeKind === "logistics" ? "logistics" : routeKind === "finance" ? "finance review" : "orders"}</button><div className="ct-detail-crumb">Order / <b>{detail.external_order_ref}</b></div></div> : null}
       <div className="ct-id-band">
         <div className="ct-id-top">
           <div className="ct-chip-strip"><span className="ct-chip ct-chip-muted">{detail.external_order_ref}</span><span className="ct-chip ct-chip-status">{titleCase(detail.current_status)}</span><span className={`ct-chip ct-chip-${fulfillmentKind}`}>{fulfillmentLabel(detail)}</span></div>
           <div className="ct-id-actions">
-            {can("print_batch.create") ? <button className={`dub-button dub-button-outline compact-btn ct-id-print-btn ${printReadiness.state === "blocked" ? "ct-id-print-btn-blocked" : ""}`} disabled={printMutation.isPending || printReadiness.state === "blocked"} title={printReadiness.reason || undefined} onClick={() => printMutation.mutate(detail)}>{printReadiness.state === "blocked" ? "Printing blocked" : printCount ? "Reprint slip" : "Print slip"}</button> : null}
+            {can("print_batch.create") ? <button className={`dub-button dub-button-outline compact-btn ct-id-print-btn ${printReadiness.state === "blocked" ? "ct-id-print-btn-blocked" : ""}`} disabled={printMutation.isPending || printReadiness.state === "blocked"} title={printReadiness.reason || undefined} onClick={() => printMutation.mutate(detail)}><Printer size={14} />{printReadiness.state === "blocked" ? "Printing blocked" : printCount ? "Reprint slip" : "Print slip"}</button> : null}
             {renderActionMenu()}
-            <button className="icon-btn" type="button" onClick={onClose} aria-label="Close order detail">×</button>
+            <button className="icon-btn" type="button" onClick={onClose} aria-label="Close order detail"><X size={15} /></button>
           </div>
         </div>
         <div className="ct-id-customer">{detail.customer_name_snapshot}</div>
-        <div className="ct-id-meta"><span><b>Total</b> {money(detail.order_total_amount)}</span><span><b>Placed</b> {dateTime(placedAt)}</span><span><b>Channel</b> {titleCase(detail.channel_code)}</span>{destination ? <span><b>{fulfillmentKind === "delivery" ? "Destination" : "Pickup point"}</b> {destination}</span> : null}{detail.odoo_sale_order_ref ? <span><b>Odoo sale</b> {detail.odoo_sale_order_ref}</span> : null}<span><b>Cart Titan ID</b> <span className="ct-mono">{detail.id}</span></span><button className="icon-btn order-detail-copy-btn" type="button" onClick={() => navigator.clipboard?.writeText(detail.id)} aria-label="Copy Cart Titan ID">⧉</button></div>
+        <div className="ct-id-meta"><span><b>Total</b> {money(detail.order_total_amount)}</span><span><b>Placed</b> {dateTime(placedAt)}</span><span><b>Channel</b> {titleCase(detail.channel_code)}</span>{destination ? <span><b>{fulfillmentKind === "delivery" ? "Destination" : "Pickup point"}</b> {destination}</span> : null}{detail.odoo_sale_order_ref ? <span><b>Odoo sale</b> {detail.odoo_sale_order_ref}</span> : null}<span><b>Cart Titan ID</b> <span className="ct-mono">{detail.id}</span></span><button className="icon-btn order-detail-copy-btn" type="button" onClick={() => navigator.clipboard?.writeText(detail.id)} aria-label="Copy Cart Titan ID"><Copy size={13} /></button></div>
       </div>
-      {variant === "page" ? <nav className="ct-order-detail-tabs" aria-label="Order detail sections"><a href="#sec-workflow">Workflow</a><a href="#sec-items">Items</a><a href="#sec-payment">Payment</a><a href="#sec-comms">Customer comms</a><a href="#sec-finance">Finance review</a><a href="#sec-resolution">Resolution cases</a><a href="#sec-feedback">Feedback</a><a href="#sec-slip">Packing slip</a><a href="#sec-audit">Audit history</a></nav> : null}
+      {variant === "page" ? <nav className="ct-order-detail-tabs" aria-label="Order detail sections"><a href="#sec-workflow">Workflow</a><a href="#sec-items">Items</a><a href="#sec-payment">Payment</a><a href="#sec-comms">Customer comms</a><a href="#sec-finance">Finance review</a><a href="#sec-feedback">Feedback</a><a href="#sec-slip">Packing slip</a><a href="#sec-audit">Audit history</a></nav> : null}
       <div className={variant === "page" ? "ct-order-detail-page-body" : "ct-order-drawer-scroll"}>
         <main className="ct-order-detail-main">
           {actionMutation.isError ? <p className="form-error">{actionMutation.error.message}</p> : null}
@@ -695,7 +725,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
         <aside className="ct-order-detail-side">
           <div id="sec-slip">{renderSlipWorkspace()}</div>
           {renderFulfillmentCard()}
-          <div id="sec-audit"><section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><span className="order-detail-icon order-detail-icon-blue">◌</span><h3>Audit history</h3></div></div>{renderAuditTimeline()}</section></div>
+          <div id="sec-audit"><section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={History} tone="blue" /><h3>Audit history</h3></div></div>{renderAuditTimeline()}</section></div>
         </aside>
       </div>
     </Wrapper>

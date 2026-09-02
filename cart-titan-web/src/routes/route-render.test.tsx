@@ -304,7 +304,7 @@ describe("route-owned Cart Titan frontend", () => {
     ["/productivity", "Productivity"],
     ["/finance-review", "Finance review"],
     ["/exports", "Operational packets"],
-    ["/customer-comms", "Order notification trace"],
+    ["/customer-comms", "Notification trace"],
     ["/settings", "Operational settings and routing control."],
     ["/diagnostics", "Quote and integration audits"],
   ])("renders %s through the React shell", async (path, title) => {

@@ -110,7 +110,7 @@ export const AppShell = () => {
   const [sidebarState, setSidebarState] = useState<SidebarState>(() => (window.localStorage.getItem("ct.sidebar") === "icon" ? "icon" : "expanded"));
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const overviewQuery = useQuery({
-    queryKey: ["overview", "sidebar"],
+    queryKey: ["overview"],
     queryFn: () => api<OverviewResponse>("/overview"),
     enabled: Boolean(user),
   });

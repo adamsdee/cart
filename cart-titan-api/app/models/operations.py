@@ -380,6 +380,10 @@ class OrderOperation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "order_operation"
     __table_args__ = (
         UniqueConstraint("active_attempt_key", name="uq_order_operation_active_attempt_key"),
+        Index("ix_order_operation_status_latest", "current_status", "latest_operational_event_at", "created_at"),
+        Index("ix_order_operation_placed_at", "placed_at"),
+        Index("ix_order_operation_route_code", "route_code"),
+        Index("ix_order_operation_service_level_code", "service_level_code"),
     )
 
     external_order_ref: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -433,6 +437,7 @@ class OrderOperation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class OrderOperationLine(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "order_operation_line"
+    __table_args__ = (Index("ix_order_operation_line_order_operation_id", "order_operation_id"),)
 
     order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), nullable=False)
     external_line_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -448,6 +453,7 @@ class OrderOperationLine(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class FulfillmentEvent(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "fulfillment_event"
+    __table_args__ = (Index("ix_fulfillment_event_order_operation_id", "order_operation_id"),)
 
     order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), nullable=False)
     event_type: Mapped[str] = mapped_column(String(80), nullable=False)
@@ -461,6 +467,7 @@ class FulfillmentEvent(UUIDPrimaryKeyMixin, Base):
 
 class QualityCheck(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "quality_check"
+    __table_args__ = (Index("ix_quality_check_order_operation_id", "order_operation_id"),)
 
     order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), nullable=False)
     qc_result: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -473,6 +480,7 @@ class QualityCheck(UUIDPrimaryKeyMixin, Base):
 
 class ProviderAssignment(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "provider_assignment"
+    __table_args__ = (Index("ix_provider_assignment_order_operation_id", "order_operation_id"),)
 
     order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), nullable=False)
     provider_code: Mapped[str] = mapped_column(ForeignKey("provider.provider_code"), nullable=False)
@@ -489,6 +497,7 @@ class ProviderAssignment(UUIDPrimaryKeyMixin, Base):
 
 class ProviderStatusUpdate(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "provider_status_update"
+    __table_args__ = (Index("ix_provider_status_update_order_operation_id", "order_operation_id"),)
 
     order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), nullable=False)
     provider_assignment_id: Mapped[UUID] = mapped_column(
@@ -531,6 +540,7 @@ class ProviderOrderSubmission(UUIDPrimaryKeyMixin, Base):
 
 class HandoverRecord(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "handover_record"
+    __table_args__ = (Index("ix_handover_record_order_operation_id", "order_operation_id"),)
 
     order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), nullable=False)
     handover_mode: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -637,6 +647,7 @@ class PrintBatch(UUIDPrimaryKeyMixin, Base):
 
 class PrintBatchItem(Base):
     __tablename__ = "print_batch_item"
+    __table_args__ = (Index("ix_print_batch_item_order_operation_id", "order_operation_id"),)
 
     print_batch_id: Mapped[UUID] = mapped_column(ForeignKey("print_batch.id", ondelete="CASCADE"), primary_key=True)
     order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), primary_key=True)
