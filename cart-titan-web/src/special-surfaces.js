@@ -95,6 +95,16 @@ const parseAmount = (raw) => {
 
 const normalizeStatusClass = (status) => status.replaceAll("_", "-");
 
+const buildPickupCollectionNote = ({ pickupName, releasedBy, note }) =>
+  [
+    `Picked up by ${pickupName.trim()}`,
+    `Released by ${releasedBy.trim()}`,
+    "Pickup confirmation accepted by recipient",
+    note?.trim() || "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
 const createAuthShell = ({ title, subtitle, error = "", surface }) => `
   <div class="surface-shell ${surface}-surface">
     <div class="surface-card surface-auth-card">
@@ -258,10 +268,16 @@ const renderPickupSurface = (state) => {
               <div class="surface-row-title">${state.lookup.external_order_ref} · ${state.lookup.customer_name}</div>
               <div class="surface-row-subtitle">${state.lookup.pickup_location_label}</div>
               <label class="surface-field-label">Released by</label>
-              <input class="surface-input" value="${state.user.name}" disabled />
+              <input class="surface-input" value="${escapeHtml(state.user.name)}" disabled />
+              <label class="surface-field-label">Person picking up *</label>
+              <input class="surface-input" data-pickup-name value="${escapeHtml(state.pickupName)}" placeholder="Full name of person collecting" />
+              <label class="pickup-legal-check">
+                <input type="checkbox" data-pickup-legal ${state.legalAccepted ? "checked" : ""} />
+                <span>I confirm I am the customer or authorised to collect this order, and I accept responsibility for the items collected.</span>
+              </label>
               <label class="surface-field-label">Note (optional)</label>
-              <textarea class="surface-textarea surface-textarea-lg" data-pickup-note placeholder="Only needed if something is unusual">${state.note}</textarea>
-              <button type="button" class="surface-primary-btn pickup-confirm-btn" data-pickup-confirm="${state.lookup.id}">Confirm pickup</button>
+              <textarea class="surface-textarea surface-textarea-lg" data-pickup-note placeholder="Only needed if something is unusual">${escapeHtml(state.note)}</textarea>
+              <button type="button" class="surface-primary-btn pickup-confirm-btn" data-pickup-confirm="${state.lookup.id}" ${state.pickupName.trim() && state.legalAccepted ? "" : "disabled"}>Confirm pickup</button>
               ${state.toast ? `<div class="pickup-success-panel">${state.toast}</div>` : ""}
             </section>
           `
@@ -404,6 +420,8 @@ const mountPickupSurface = ({ app, api }) => {
     user: null,
     search: "",
     lookup: null,
+    pickupName: "",
+    legalAccepted: false,
     note: "",
     error: "",
     toast: "",
@@ -411,6 +429,13 @@ const mountPickupSurface = ({ app, api }) => {
 
   const render = () => {
     app.innerHTML = renderPickupSurface(state);
+  };
+
+  const updateConfirmButtonState = () => {
+    const button = app.querySelector("[data-pickup-confirm]");
+    if (button) {
+      button.disabled = !(state.pickupName.trim() && state.legalAccepted);
+    }
   };
 
   const loadSession = async () => {
@@ -461,6 +486,9 @@ const mountPickupSurface = ({ app, api }) => {
       }
       try {
         state.lookup = await api.get(`/pickup-workspace/orders/lookup?order_reference=${encodeURIComponent(state.search)}`);
+        state.pickupName = "";
+        state.legalAccepted = false;
+        state.note = "";
         state.error = "";
         state.toast = "";
         render();
@@ -480,6 +508,8 @@ const mountPickupSurface = ({ app, api }) => {
       state.user = null;
       state.lookup = null;
       state.search = "";
+      state.pickupName = "";
+      state.legalAccepted = false;
       state.note = "";
       state.error = "";
       state.toast = "";
@@ -488,9 +518,23 @@ const mountPickupSurface = ({ app, api }) => {
     }
     const confirmButton = event.target.closest("[data-pickup-confirm]");
     if (confirmButton && state.lookup) {
+      if (!state.pickupName.trim()) {
+        state.error = "Enter the name of the person picking up.";
+        render();
+        return;
+      }
+      if (!state.legalAccepted) {
+        state.error = "Confirm the pickup authority before completing collection.";
+        render();
+        return;
+      }
       try {
         await api.post(`/pickup-workspace/orders/${state.lookup.id}/collect`, {
-          note: [state.note.trim(), `Released by ${state.user.name}`].filter(Boolean).join(" · "),
+          note: buildPickupCollectionNote({
+            pickupName: state.pickupName,
+            releasedBy: state.user.name,
+            note: state.note,
+          }),
         });
         state.toast = "Marked as collected";
         state.error = "";
@@ -503,9 +547,23 @@ const mountPickupSurface = ({ app, api }) => {
   });
 
   app.addEventListener("input", (event) => {
+    const nameInput = event.target.closest("[data-pickup-name]");
+    if (nameInput) {
+      state.pickupName = nameInput.value;
+      updateConfirmButtonState();
+      return;
+    }
     const noteInput = event.target.closest("[data-pickup-note]");
     if (noteInput) {
       state.note = noteInput.value;
+    }
+  });
+
+  app.addEventListener("change", (event) => {
+    const legalInput = event.target.closest("[data-pickup-legal]");
+    if (legalInput) {
+      state.legalAccepted = legalInput.checked;
+      updateConfirmButtonState();
     }
   });
 
@@ -524,4 +582,4 @@ const mountSpecialSurface = ({ app, surface }) => {
   mountPickupSurface({ app, api });
 };
 
-export { detectWorkspaceSurface, mountSpecialSurface };
+export { buildPickupCollectionNote, detectWorkspaceSurface, mountSpecialSurface };
