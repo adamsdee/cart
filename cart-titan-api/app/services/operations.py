@@ -767,8 +767,15 @@ def lookup_pickup_workspace_order(db: Session, *, order_reference: str) -> Picku
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="pickup order not found")
     context = _require_operation_context(db, operation.id)
     route = db.get(FulfillmentRoute, context.operation.route_code)
-    _require_pickup_available(context.operation, route, db)
-    availability_state = _pickup_availability_state(context.operation, route, list_fulfillment_events(db, context.operation.id))
+    _require_pickup_order(context.operation, route)
+    events = list_fulfillment_events(db, context.operation.id)
+    pickup_completed_event = next(
+        (event for event in events if event.event_type in {"pickup_completed", "pickup_collected"}),
+        None,
+    )
+    if context.operation.current_status != "pickup_completed":
+        _require_pickup_available(context.operation, route, db)
+    availability_state = "collected" if context.operation.current_status == "pickup_completed" else _pickup_availability_state(context.operation, route, events)
     return PickupWorkspaceLookupResponse(
         id=context.operation.id,
         external_order_ref=context.operation.external_order_ref,
@@ -779,6 +786,9 @@ def lookup_pickup_workspace_order(db: Session, *, order_reference: str) -> Picku
         pickup_availability_state=availability_state,
         item_count=sum(line.quantity_ordered for line in context.lines),
         current_status=context.operation.current_status,
+        pickup_completed_at=pickup_completed_event.occurred_at if pickup_completed_event else None,
+        pickup_completed_by=pickup_completed_event.actor_ref if pickup_completed_event else None,
+        pickup_completion_note=pickup_completed_event.note if pickup_completed_event else None,
     )
 
 

@@ -616,6 +616,9 @@ class PickupWorkspaceLookupResponse(BaseModel):
     pickup_availability_state: str | None = None
     item_count: int
     current_status: str
+    pickup_completed_at: datetime | None = None
+    pickup_completed_by: str | None = None
+    pickup_completion_note: str | None = None
 
 
 class YmirOrderLinePayload(BaseModel):

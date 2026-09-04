@@ -105,6 +105,36 @@ const buildPickupCollectionNote = ({ pickupName, releasedBy, note }) =>
     .filter(Boolean)
     .join(" · ");
 
+const parsePickupCollectionNote = (note) => {
+  const parts = String(note || "")
+    .split(/\s+·\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const pickedUpBy = parts.find((part) => part.toLowerCase().startsWith("picked up by "))?.replace(/^picked up by\s+/i, "") || "";
+  const releasedBy = parts.find((part) => part.toLowerCase().startsWith("released by "))?.replace(/^released by\s+/i, "") || "";
+  const accepted = parts.some((part) => part.toLowerCase() === "pickup confirmation accepted by recipient");
+  const noteParts = parts.filter(
+    (part) =>
+      !/^picked up by\s+/i.test(part) &&
+      !/^released by\s+/i.test(part) &&
+      part.toLowerCase() !== "pickup confirmation accepted by recipient",
+  );
+  return { pickedUpBy, releasedBy, accepted, note: noteParts.join(" · ") };
+};
+
+const formatDateTime = (value) => {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return new Intl.DateTimeFormat("en-NG", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Africa/Lagos",
+  }).format(date);
+};
+
+const isPickupCompleted = (lookup) => lookup?.current_status === "pickup_completed";
+
 const createAuthShell = ({ title, subtitle, error = "", surface }) => `
   <div class="surface-shell ${surface}-surface">
     <div class="surface-card surface-auth-card">
@@ -237,6 +267,9 @@ const renderPickupSurface = (state) => {
       surface: "pickup",
     });
   }
+  const pickupCompleted = isPickupCompleted(state.lookup);
+  const pickupProof = pickupCompleted ? parsePickupCollectionNote(state.lookup.pickup_completion_note) : null;
+  const pickupCompletedAt = pickupCompleted ? formatDateTime(state.lookup.pickup_completed_at) : "";
 
   return `
     <div class="surface-shell pickup-surface">
@@ -261,24 +294,50 @@ const renderPickupSurface = (state) => {
                   <div class="surface-row-title">${state.lookup.external_order_ref} · ${state.lookup.customer_name}</div>
                   <div class="surface-row-subtitle">${state.lookup.item_count} items · ${state.lookup.pickup_location_label}</div>
                 </div>
-                <span class="pickup-ready-pill">Ready</span>
+                <span class="pickup-ready-pill ${pickupCompleted ? "completed" : ""}">${pickupCompleted ? "Collected" : "Ready"}</span>
               </article>
             </div>
             <section class="surface-card pickup-confirm-card">
               <div class="surface-row-title">${state.lookup.external_order_ref} · ${state.lookup.customer_name}</div>
               <div class="surface-row-subtitle">${state.lookup.pickup_location_label}</div>
-              <label class="surface-field-label">Released by</label>
-              <input class="surface-input" value="${escapeHtml(state.user.name)}" disabled />
-              <label class="surface-field-label">Person picking up *</label>
-              <input class="surface-input" data-pickup-name value="${escapeHtml(state.pickupName)}" placeholder="Full name of person collecting" />
-              <label class="pickup-legal-check">
-                <input type="checkbox" data-pickup-legal ${state.legalAccepted ? "checked" : ""} />
-                <span>I confirm I am the customer or authorised to collect this order, and I accept responsibility for the items collected.</span>
-              </label>
-              <label class="surface-field-label">Note (optional)</label>
-              <textarea class="surface-textarea surface-textarea-lg" data-pickup-note placeholder="Only needed if something is unusual">${escapeHtml(state.note)}</textarea>
-              <button type="button" class="surface-primary-btn pickup-confirm-btn" data-pickup-confirm="${state.lookup.id}" ${state.pickupName.trim() && state.legalAccepted ? "" : "disabled"}>Confirm pickup</button>
-              ${state.toast ? `<div class="pickup-success-panel">${state.toast}</div>` : ""}
+              ${
+                pickupCompleted
+                  ? `
+                    <div class="pickup-already-panel">
+                      <div>
+                        <span>Already picked up</span>
+                        <strong>${escapeHtml(pickupProof?.pickedUpBy || "Recipient not captured")}</strong>
+                      </div>
+                      <div>
+                        <span>Picked up at</span>
+                        <strong>${escapeHtml(pickupCompletedAt || "Time not captured")}</strong>
+                      </div>
+                      <div>
+                        <span>Released by</span>
+                        <strong>${escapeHtml(pickupProof?.releasedBy || state.lookup.pickup_completed_by || "Staff not captured")}</strong>
+                      </div>
+                      <div>
+                        <span>Legal confirmation</span>
+                        <strong>${pickupProof?.accepted ? "Accepted by recipient" : "Not captured"}</strong>
+                      </div>
+                    </div>
+                    ${pickupProof?.note ? `<div class="pickup-success-panel">${escapeHtml(pickupProof.note)}</div>` : ""}
+                  `
+                  : `
+                    <label class="surface-field-label">Released by</label>
+                    <input class="surface-input" value="${escapeHtml(state.user.name)}" disabled />
+                    <label class="surface-field-label">Person picking up *</label>
+                    <input class="surface-input" data-pickup-name value="${escapeHtml(state.pickupName)}" placeholder="Full name of person collecting" />
+                    <label class="pickup-legal-check">
+                      <input type="checkbox" data-pickup-legal ${state.legalAccepted ? "checked" : ""} />
+                      <span>I confirm I am the customer or authorised to collect this order, and I accept responsibility for the items collected.</span>
+                    </label>
+                    <label class="surface-field-label">Note (optional)</label>
+                    <textarea class="surface-textarea surface-textarea-lg" data-pickup-note placeholder="Only needed if something is unusual">${escapeHtml(state.note)}</textarea>
+                    <button type="button" class="surface-primary-btn pickup-confirm-btn" data-pickup-confirm="${state.lookup.id}" ${state.pickupName.trim() && state.legalAccepted ? "" : "disabled"}>Confirm pickup</button>
+                    ${state.toast ? `<div class="pickup-success-panel">${state.toast}</div>` : ""}
+                  `
+              }
             </section>
           `
           : ""
@@ -518,6 +577,11 @@ const mountPickupSurface = ({ app, api }) => {
     }
     const confirmButton = event.target.closest("[data-pickup-confirm]");
     if (confirmButton && state.lookup) {
+      if (isPickupCompleted(state.lookup)) {
+        state.error = "";
+        render();
+        return;
+      }
       if (!state.pickupName.trim()) {
         state.error = "Enter the name of the person picking up.";
         render();
@@ -536,6 +600,10 @@ const mountPickupSurface = ({ app, api }) => {
             note: state.note,
           }),
         });
+        state.lookup = await api.get(`/pickup-workspace/orders/lookup?order_reference=${encodeURIComponent(state.search)}`);
+        state.pickupName = "";
+        state.legalAccepted = false;
+        state.note = "";
         state.toast = "Marked as collected";
         state.error = "";
         render();
@@ -582,4 +650,4 @@ const mountSpecialSurface = ({ app, surface }) => {
   mountPickupSurface({ app, api });
 };
 
-export { buildPickupCollectionNote, detectWorkspaceSurface, mountSpecialSurface };
+export { buildPickupCollectionNote, detectWorkspaceSurface, mountSpecialSurface, parsePickupCollectionNote, renderPickupSurface };

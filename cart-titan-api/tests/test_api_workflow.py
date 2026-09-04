@@ -1996,13 +1996,32 @@ def test_store_pickup_ready_flow_is_permission_gated_and_completes_without_provi
 
         collected = dispatch.post(
             f"/deliveries/{operation.id}/collect",
-            json={"note": "Collected by customer."},
+            json={
+                "note": "Picked up by Ada Buyer · Released by Dispatch · Pickup confirmation accepted by recipient · ID checked"
+            },
         )
         assert collected.status_code == 200
 
         completed = dispatch.get("/deliveries?bucket=completed")
         assert completed.status_code == 200
         assert completed.json()["items"][0]["current_status"] == "pickup_completed"
+
+        completed_lookup = dispatch.get("/pickup-workspace/orders/lookup?order_reference=WOO-PICKUP-1")
+        assert completed_lookup.status_code == 200
+        completed_lookup_body = completed_lookup.json()
+        assert completed_lookup_body["current_status"] == "pickup_completed"
+        assert completed_lookup_body["pickup_availability_state"] == "collected"
+        assert completed_lookup_body["pickup_completed_at"] is not None
+        assert completed_lookup_body["pickup_completed_by"] == "dispatch@buybetter.ng"
+        assert completed_lookup_body["pickup_completion_note"] == (
+            "Picked up by Ada Buyer · Released by Dispatch · Pickup confirmation accepted by recipient · ID checked"
+        )
+
+        duplicate_collect = dispatch.post(
+            f"/deliveries/{operation.id}/collect",
+            json={"note": "Second pickup attempt"},
+        )
+        assert duplicate_collect.status_code == 409
 
         timeline = dispatch.get(f"/orders/{operation.id}/timeline")
         assert timeline.status_code == 200
