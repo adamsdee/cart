@@ -14,7 +14,7 @@ import { OrdersPage } from "./orders/OrdersPage";
 import { OverviewPage } from "./overview/OverviewPage";
 import { ProductivityPage } from "./productivity/ProductivityPage";
 import { SettingsPage } from "./settings/SettingsPage";
-import type { AuthUser, QueueResponse } from "../shared/api/types";
+import type { AuthUser, QueueResponse, TimelineEntry } from "../shared/api/types";
 
 const fullAccessUser: AuthUser = {
   id: "user-1",
@@ -157,7 +157,7 @@ const deferred = <T,>() => {
   return { promise, resolve };
 };
 
-const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueResponse = emptyQueue, detail: typeof orderDetail = orderDetail) => {
+const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueResponse = emptyQueue, detail: typeof orderDetail = orderDetail, timeline: TimelineEntry[] = []) => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -166,7 +166,7 @@ const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueRe
       if (url.pathname === "/overview") return response({ ready_to_pack: 0, picked: 0, ready: 0, in_progress: 0, needs_attention: 0, overdue_summary: { total: 0, items: [] } });
       if (url.pathname === "/orders" || url.pathname === "/deliveries") return response(queue);
       if (url.pathname === `/orders/${orderId}`) return response(detail);
-      if (url.pathname === `/orders/${orderId}/timeline`) return response([]);
+      if (url.pathname === `/orders/${orderId}/timeline`) return response(timeline);
       if (url.pathname === `/orders/${orderId}/customer-comms`) return response({ status: "ok", summary: { total_notifications: 0, sent: 0, pending: 0, processing: 0, failed: 0, suppressed: 0, retryable: 0 }, items: [] });
       if (url.pathname === `/deliveries/${orderId}/assignment-options`) return response(assignmentOptions);
       if (url.pathname === `/orders/${orderId}/delivery-mapping-options`) return response({ items: [{ delivery_area_code: "ikeja", delivery_area_label: "Ikeja", coverage_code: "lagos_mainland", coverage_label: "Lagos Mainland", state_code: "LA" }] });
@@ -572,6 +572,36 @@ describe("route-owned Cart Titan frontend", () => {
     expect(screen.getAllByText("Packing slip").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("Fulfillment")).toBeInTheDocument();
     expect(container.querySelector(".ct-order-drawer")).not.toBeInTheDocument();
+  });
+
+  it("shows pickup proof on collected pickup order detail pages", async () => {
+    const pickupDetail = {
+      ...orderDetail,
+      current_status: "pickup_completed",
+      fulfillment_method_code: "store_pickup",
+      route_name: "Lekki store pickup",
+      pickup_location_label: "Lekki store",
+    };
+    installFetchMock(fullAccessUser, queueWithItem, pickupDetail, [
+      {
+        source: "workflow",
+        event_type: "pickup_completed",
+        occurred_at: "2026-09-04T08:14:22Z",
+        actor: "ops@example.com",
+        from_status: "ready",
+        to_status: "pickup_completed",
+        note: "Picked up by Abby Olanike · Released by BuyBetter Cart Titan Staging Admin · Pickup confirmation accepted by recipient · ID checked",
+      },
+    ]);
+
+    renderRoute(`/orders/${orderId}`);
+
+    expect(await screen.findByText("Pickup proof")).toBeInTheDocument();
+    expect(screen.getByText("Picked up at")).toBeInTheDocument();
+    expect(screen.getByText("Abby Olanike")).toBeInTheDocument();
+    expect(screen.getByText("BuyBetter Cart Titan Staging Admin")).toBeInTheDocument();
+    expect(screen.getByText("Accepted by recipient")).toBeInTheDocument();
+    expect(screen.getByText("ID checked")).toBeInTheDocument();
   });
 
   it("renders routed pages inside the desktop app shell", async () => {

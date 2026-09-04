@@ -178,6 +178,26 @@ const timelineOccurredAt = (event?: TimelineEntry | null) => event?.occurred_at 
 const timelineActor = (event?: TimelineEntry | null) => event?.actor || event?.source || "System";
 const orderCreatedAt = (detail: OrderDetail, timeline: TimelineEntry[]) => [...timeline.map(timelineOccurredAt).filter(Boolean)].sort()[0] || detail.created_at || "";
 const latestSlipPrintEvent = (timeline: TimelineEntry[]) => timeline.find((event) => event.event_type === "slip_printed") || null;
+const latestPickupCollectionEvent = (timeline: TimelineEntry[]) =>
+  timeline.find((event) => event.event_type === "pickup_completed" || event.event_type === "pickup_collected") || null;
+
+type PickupCollectionProof = {
+  pickedUpBy: string;
+  releasedBy: string;
+  accepted: boolean;
+  note: string;
+};
+
+const pickupProofFromNote = (note?: string | null): PickupCollectionProof => {
+  const fallback: PickupCollectionProof = { pickedUpBy: "", releasedBy: "", accepted: false, note: "" };
+  if (!note) return fallback;
+  const parts = note.split(/\s+·\s+/).map((part) => part.trim()).filter(Boolean);
+  const pickedUpBy = parts.find((part) => part.toLowerCase().startsWith("picked up by "))?.replace(/^picked up by\s+/i, "") || "";
+  const releasedBy = parts.find((part) => part.toLowerCase().startsWith("released by "))?.replace(/^released by\s+/i, "") || "";
+  const accepted = parts.some((part) => part.toLowerCase() === "pickup confirmation accepted by recipient");
+  const noteParts = parts.filter((part) => !/^picked up by\s+/i.test(part) && !/^released by\s+/i.test(part) && part.toLowerCase() !== "pickup confirmation accepted by recipient");
+  return { pickedUpBy, releasedBy, accepted, note: noteParts.join(" · ") };
+};
 
 const workflowStages = (detail: OrderDetail) => {
   const pickupLike = isStorePickup(detail);
@@ -686,6 +706,25 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     </section>
   );
 
+  const renderPickupProofCard = () => {
+    if (!isPickupOrder) return null;
+    const collectionEvent = latestPickupCollectionEvent(timeline);
+    if (!collectionEvent && detail.current_status !== "pickup_completed") return null;
+    const proof = pickupProofFromNote(collectionEvent?.note);
+    return (
+      <section className="order-detail-card">
+        <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={ShieldCheck} tone="green" /><h3>Pickup proof</h3></div></div>
+        <div className="ct-detail-rows">
+          <div className="ct-detail-row"><span>Picked up at</span><strong>{collectionEvent ? dateTime(timelineOccurredAt(collectionEvent)) : "Pickup completed"}</strong></div>
+          <div className="ct-detail-row"><span>Picked up by</span><strong>{proof.pickedUpBy || "Not captured"}</strong></div>
+          <div className="ct-detail-row"><span>Released by</span><strong>{proof.releasedBy || timelineActor(collectionEvent) || "System"}</strong></div>
+          <div className="ct-detail-row"><span>Acceptance</span><strong>{proof.accepted ? "Accepted by recipient" : "Not captured"}</strong></div>
+        </div>
+        {proof.note ? <div className="ct-detail-note"><strong>Pickup note</strong><span>{proof.note}</span></div> : null}
+      </section>
+    );
+  };
+
   const renderAuditTimeline = () => {
     if (!timeline.length) return <p className="muted">No audit history yet.</p>;
     return <div className="ct-audit-list">{timeline.map((event, index) => <article className="ct-audit-item" key={`${event.event_type}-${event.occurred_at}-${index}`}><span className="ct-audit-dot" /><div><div className="ct-audit-label">{timelineEventLabels[event.event_type] || titleCase(event.event_type)}</div><div className="ct-audit-meta">{timelineActor(event)} · {dateTime(timelineOccurredAt(event))}{event.from_status && event.to_status ? <> · <span className="audit-transition">{titleCase(event.from_status)} → {titleCase(event.to_status)}</span></> : null}</div>{event.note ? <p className="audit-note">{event.note}</p> : null}</div></article>)}</div>;
@@ -725,6 +764,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
         <aside className="ct-order-detail-side">
           <div id="sec-slip">{renderSlipWorkspace()}</div>
           {renderFulfillmentCard()}
+          {renderPickupProofCard()}
           <div id="sec-audit"><section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={History} tone="blue" /><h3>Audit history</h3></div></div>{renderAuditTimeline()}</section></div>
         </aside>
       </div>
