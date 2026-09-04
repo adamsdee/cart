@@ -13,7 +13,7 @@ if (!app) {
   throw new Error("Cart Titan app root was not found");
 }
 
-const specialSurface = detectWorkspaceSurface(window.location.hostname);
+const specialSurface = detectWorkspaceSurface(window.location.hostname, window.location.pathname);
 
 if (specialSurface) {
   mountSpecialSurface({ app, surface: specialSurface });
