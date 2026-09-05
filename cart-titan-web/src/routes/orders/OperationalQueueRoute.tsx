@@ -170,6 +170,41 @@ const DateFilterDropdown = ({
   );
 };
 
+const BatchMoreActionsDropdown = ({
+  canPrint,
+  isPrinting,
+  rows,
+  onPrint,
+  onClear,
+}: {
+  canPrint: boolean;
+  isPrinting: boolean;
+  rows: OrderQueueItem[];
+  onPrint: (rows: OrderQueueItem[], target: HTMLElement) => void;
+  onClear: () => void;
+}) => {
+  if (!rows.length || !canPrint) return null;
+
+  return (
+    <CloseableDetails className="filter-dropdown">
+      <summary>
+        <span>More actions</span>
+        <strong>{rows.length.toLocaleString("en-NG")}</strong>
+      </summary>
+      <div className="filter-dropdown-menu">
+        <p className="filter-dropdown-empty">{rows.length.toLocaleString("en-NG")} selected</p>
+        <button className="filter-dropdown-option" type="button" disabled={isPrinting} onClick={(event) => onPrint(rows, event.currentTarget)}>
+          <span>Print selected</span>
+          <strong>{rows.length.toLocaleString("en-NG")}</strong>
+        </button>
+        <button className="filter-dropdown-option" type="button" onClick={(event) => { onClear(); closeContainingDetails(event.currentTarget); }}>
+          <span>Clear selection</span>
+        </button>
+      </div>
+    </CloseableDetails>
+  );
+};
+
 export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const { user } = useAuth();
   const config = routeConfig[kind];
@@ -292,16 +327,21 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                 Quick pick scan
               </button>
             ) : null}
-            {kind === "orders" && hasPermission(user, "print_batch.create") ? (
-              <button className="dub-button dub-button-primary" type="button" disabled={!selected.size || printMutation.isPending} onClick={() => printMutation.mutate([...selected])}>
-                Print selected{selected.size ? ` (${selected.size})` : ""}
-              </button>
-            ) : null}
             {kind === "orders" || kind === "finance" || kind === "logistics" ? (
               <button className="dub-button dub-button-outline" type="button" disabled={!selectedRows.length} onClick={() => downloadCsv(selectedRows, kind === "finance" ? "cart-titan-finance-review.csv" : kind === "logistics" ? "cart-titan-logistics.csv" : "cart-titan-orders.csv")}>
                 Export selected{selectedRows.length ? ` (${selectedRows.length})` : ""}
               </button>
             ) : null}
+            <BatchMoreActionsDropdown
+              canPrint={kind === "orders" && hasPermission(user, "print_batch.create")}
+              isPrinting={printMutation.isPending}
+              rows={selectedRows}
+              onPrint={(rows, target) => {
+                closeContainingDetails(target);
+                printMutation.mutate(rows.map((row) => row.id));
+              }}
+              onClear={() => setSelected(new Set())}
+            />
           </div>
         }
       />

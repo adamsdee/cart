@@ -467,6 +467,11 @@ describe("route-owned Cart Titan frontend", () => {
     expect(screen.getByLabelText("From")).toBeInTheDocument();
     expect(screen.getByLabelText("To")).toBeInTheDocument();
 
+    fireEvent.click(screen.getByLabelText("Select all visible rows"));
+    fireEvent.click(screen.getByText("More actions"));
+    expect(screen.getByRole("button", { name: /Print selected/i })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
+
     fireEvent.click(screen.getByRole("button", { name: /Quick pick scan/i }));
     fireEvent.change(screen.getByPlaceholderText("Paste or scan Cart Titan order UUID"), { target: { value: orderId } });
     fireEvent.click(screen.getByRole("button", { name: "Mark picked" }));
