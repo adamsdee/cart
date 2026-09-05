@@ -105,6 +105,24 @@ const timelineEventLabels: Record<string, string> = {
   status_overridden: "Status override",
   sent_to_finance_review: "Sent to finance review",
   finance_note_added: "Finance note added",
+  source_reconciliation_required: "Source reconciliation required",
+  source_reconciliation_attempted: "Source reconciliation attempted",
+  source_reconciliation_failed: "Source reconciliation failed",
+  source_reconciliation_resolved: "Source reconciliation resolved",
+};
+
+const sourceReconciliationReasonLabels: Record<string, string> = {
+  missing_line_items: "No order line items were received from Woo.",
+  missing_positive_quantity_line_items: "No item on the order has a quantity greater than zero.",
+  missing_positive_line_total: "No item on the order has a positive line total.",
+  zero_order_total: "The order total received from Woo is zero.",
+};
+
+const timelineNote = (event: TimelineEntry) => {
+  if (event.event_type !== "source_reconciliation_required" || !event.note) return event.note || "";
+  const parts = event.note.split(",").map((part) => part.trim()).filter(Boolean);
+  if (!parts.length || parts.some((part) => !(part in sourceReconciliationReasonLabels))) return event.note;
+  return parts.map((part) => sourceReconciliationReasonLabels[part]).join("; ");
 };
 
 const financePaymentStatusOptions = [
@@ -727,7 +745,10 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
 
   const renderAuditTimeline = () => {
     if (!timeline.length) return <p className="muted">No audit history yet.</p>;
-    return <div className="ct-audit-list">{timeline.map((event, index) => <article className="ct-audit-item" key={`${event.event_type}-${event.occurred_at}-${index}`}><span className="ct-audit-dot" /><div><div className="ct-audit-label">{timelineEventLabels[event.event_type] || titleCase(event.event_type)}</div><div className="ct-audit-meta">{timelineActor(event)} · {dateTime(timelineOccurredAt(event))}{event.from_status && event.to_status ? <> · <span className="audit-transition">{titleCase(event.from_status)} → {titleCase(event.to_status)}</span></> : null}</div>{event.note ? <p className="audit-note">{event.note}</p> : null}</div></article>)}</div>;
+    return <div className="ct-audit-list">{timeline.map((event, index) => {
+      const note = timelineNote(event);
+      return <article className="ct-audit-item" key={`${event.event_type}-${event.occurred_at}-${index}`}><span className="ct-audit-dot" /><div><div className="ct-audit-label">{timelineEventLabels[event.event_type] || titleCase(event.event_type)}</div><div className="ct-audit-meta">{timelineActor(event)} · {dateTime(timelineOccurredAt(event))}{event.from_status && event.to_status ? <> · <span className="audit-transition">{titleCase(event.from_status)} → {titleCase(event.to_status)}</span></> : null}</div>{note ? <p className="audit-note">{note}</p> : null}</div></article>;
+    })}</div>;
   };
 
   return (

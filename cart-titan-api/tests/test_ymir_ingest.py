@@ -832,6 +832,11 @@ def test_ymir_normalized_order_ingest_holds_zero_quantity_placeholder_shell() ->
         "source_reconciliation_attempted",
         "source_reconciliation_failed",
     ]
+    assert events[0].note == (
+        "No item on the order has a quantity greater than zero.; "
+        "No item on the order has a positive line total.; "
+        "The order total received from Woo is zero."
+    )
 
     app.dependency_overrides.clear()
 

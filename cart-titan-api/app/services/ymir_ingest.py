@@ -146,7 +146,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
                 event_type="source_reconciliation_required",
                 actor_type="system",
                 actor_ref="ymir_ingest",
-                note=", ".join(reconciliation_block_reasons),
+                note=_source_reconciliation_reason_note(reconciliation_block_reasons),
                 occurred_at=occurred_at or datetime.now(UTC),
             )
         )
@@ -847,6 +847,19 @@ def _commercial_reconciliation_block_reasons(
     return reasons
 
 
+SOURCE_RECONCILIATION_REASON_LABELS = {
+    "missing_line_items": "No order line items were received from Woo.",
+    "missing_positive_quantity_line_items": "No item on the order has a quantity greater than zero.",
+    "missing_positive_line_total": "No item on the order has a positive line total.",
+    "zero_order_total": "The order total received from Woo is zero.",
+}
+
+
+def _source_reconciliation_reason_note(reasons: list[str]) -> str:
+    labels = [SOURCE_RECONCILIATION_REASON_LABELS.get(reason, reason.replace("_", " ")) for reason in reasons]
+    return "; ".join(labels)
+
+
 def _hold_for_source_reconciliation(
     db: Session,
     *,
@@ -861,7 +874,7 @@ def _hold_for_source_reconciliation(
                 event_type="source_reconciliation_required",
                 actor_type="system",
                 actor_ref="ymir_ingest",
-                note=", ".join(reasons),
+                note=_source_reconciliation_reason_note(reasons),
                 occurred_at=occurred_at or datetime.now(UTC),
             )
         )
