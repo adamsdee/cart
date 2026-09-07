@@ -1,0 +1,322 @@
+name: Cart Titan Resolve Woo Cutoff
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Target environment
+        required: true
+        type: choice
+        options:
+          - production
+          - staging
+        default: production
+      cutoff_local:
+        description: Africa/Lagos cutoff, e.g. 2026-09-07 16:00:00
+        required: true
+        default: "2026-09-07 16:00:00"
+      apply:
+        description: Apply changes after audit
+        required: true
+        type: choice
+        options:
+          - "false"
+          - "true"
+        default: "false"
+      max_orders:
+        description: Safety cap for scanned active orders
+        required: true
+        default: "10000"
+
+jobs:
+  reconcile:
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
+    timeout-minutes: 60
+    environment: ${{ inputs.target == 'production' && 'cart-titan-production' || 'cart-titan-staging' }}
+    steps:
+      - name: Configure target
+        id: target
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ inputs.target }}" in
+            production)
+              echo "host=10.20.0.3" >> "$GITHUB_OUTPUT"
+              echo "user=root" >> "$GITHUB_OUTPUT"
+              echo "deploy_root=/srv/cart-titan/deploy/hetzner" >> "$GITHUB_OUTPUT"
+              ;;
+            staging)
+              echo "host=${{ secrets.CART_TITAN_STAGING_HOST || '10.20.0.2' }}" >> "$GITHUB_OUTPUT"
+              echo "user=${{ secrets.CART_TITAN_STAGING_USER || 'root' }}" >> "$GITHUB_OUTPUT"
+              echo "deploy_root=/srv/cart-titan-staging/deploy/hetzner" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "unsupported target" >&2
+              exit 2
+              ;;
+          esac
+
+      - name: Configure SSH
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          STAGING_SSH_KEY: ${{ secrets.CART_TITAN_STAGING_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          chmod 700 ~/.ssh
+          if [ "${TARGET}" = "staging" ] && [ -n "${STAGING_SSH_KEY}" ]; then
+            install -m 600 /dev/null "${RUNNER_TEMP}/cart_titan_staging_key"
+            printf '%s\n' "${STAGING_SSH_KEY}" > "${RUNNER_TEMP}/cart_titan_staging_key"
+            echo "SSH_IDENTITY=${RUNNER_TEMP}/cart_titan_staging_key" >> "$GITHUB_ENV"
+          else
+            test -f ~/.ssh/ymir_internal
+            chmod 600 ~/.ssh/ymir_internal
+            echo "SSH_IDENTITY=$HOME/.ssh/ymir_internal" >> "$GITHUB_ENV"
+          fi
+
+      - name: Reconcile Woo-backed active orders before cutoff
+        shell: bash
+        env:
+          TARGET_HOST: ${{ steps.target.outputs.host }}
+          TARGET_USER: ${{ steps.target.outputs.user }}
+          DEPLOY_ROOT: ${{ steps.target.outputs.deploy_root }}
+          CUTOFF_LOCAL: ${{ inputs.cutoff_local }}
+          APPLY_CHANGES: ${{ inputs.apply }}
+          MAX_ORDERS: ${{ inputs.max_orders }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          HOST_AUDIT_PATH="/tmp/cart_titan_woo_cutoff_${RUN_ID}.csv"
+          ssh -i "${SSH_IDENTITY}" -o StrictHostKeyChecking=accept-new "${TARGET_USER}@${TARGET_HOST}" \
+            "env DEPLOY_ROOT='${DEPLOY_ROOT}' CUTOFF_LOCAL='${CUTOFF_LOCAL}' APPLY_CHANGES='${APPLY_CHANGES}' MAX_ORDERS='${MAX_ORDERS}' HOST_AUDIT_PATH='${HOST_AUDIT_PATH}' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "${DEPLOY_ROOT}"
+          docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T \
+            -e CUTOFF_LOCAL \
+            -e APPLY_CHANGES \
+            -e MAX_ORDERS \
+            -e HOST_AUDIT_PATH \
+            cart-titan-api python - <<'PY'
+          from __future__ import annotations
+
+          import csv
+          import json
+          import os
+          from uuid import UUID
+          from collections import Counter
+          from concurrent.futures import ThreadPoolExecutor, as_completed
+          from datetime import UTC, datetime
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+
+          import httpx
+          from sqlalchemy import func, select
+
+          from app.config import get_settings
+          from app.db.session import SessionLocal
+          from app.domain.workflow import TERMINAL_ORDER_STATUSES
+          from app.models.operations import FulfillmentEvent, OrderOperation
+
+          ACTOR = "github-actions@buybetter.ng"
+          EVENT_TYPE = "woo_cutoff_pre_go_live_reconciled"
+          LAGOS = ZoneInfo("Africa/Lagos")
+          WOO_TARGET_STATUS = {
+              "completed": "closed",
+              "processing": "closed",
+              "cancelled": "cancelled_complete",
+              "failed": "cancelled_complete",
+              "pending": "cancelled_complete",
+              "on-hold": "cancelled_complete",
+              "refunded": "refunded_complete",
+              "trash": "cancelled_complete",
+          }
+
+          def parse_cutoff(value: str) -> datetime:
+              value = value.strip()
+              try:
+                  parsed = datetime.fromisoformat(value)
+              except ValueError as exc:
+                  raise SystemExit(f"Invalid CUTOFF_LOCAL: {value}") from exc
+              if parsed.tzinfo is None:
+                  parsed = parsed.replace(tzinfo=LAGOS)
+              return parsed.astimezone(UTC)
+
+          def grouped_counts(db) -> dict[str, int]:
+              rows = db.execute(
+                  select(OrderOperation.current_status, func.count())
+                  .group_by(OrderOperation.current_status)
+                  .order_by(OrderOperation.current_status)
+              ).all()
+              return {str(status): int(count) for status, count in rows}
+
+          def fetch_woo_status(settings, external_order_ref: str) -> tuple[str | None, str | None]:
+              if not settings.ymir_admin_base_url or not settings.ymir_api_token:
+                  return None, "ymir_bridge_not_configured"
+              source_ref = f"woo_order:{external_order_ref}"
+              url = f"{settings.ymir_admin_base_url.rstrip('/')}/internal/orders/{source_ref}/source-reconciliation"
+              try:
+                  response = httpx.post(
+                      url,
+                      headers={"Authorization": f"Bearer {settings.ymir_api_token}"},
+                      timeout=settings.ymir_request_timeout_seconds,
+                  )
+              except httpx.RequestError as exc:
+                  return None, f"ymir_request_failed:{exc.__class__.__name__}"
+              if response.status_code == 404:
+                  return None, "woo_order_not_found"
+              if response.status_code >= 400:
+                  detail = None
+                  try:
+                      payload = response.json()
+                      detail = payload.get("detail") if isinstance(payload, dict) else None
+                  except ValueError:
+                      detail = response.text[:120]
+                  return None, f"ymir_http_{response.status_code}:{detail or 'no_detail'}"
+              try:
+                  payload = response.json()
+              except ValueError:
+                  return None, "ymir_invalid_json"
+              woo_status = str(payload.get("woo_status") or "").strip().lower()
+              return woo_status or None, None
+
+          cutoff_utc = parse_cutoff(os.environ["CUTOFF_LOCAL"])
+          apply_changes = os.environ["APPLY_CHANGES"].strip().lower() == "true"
+          max_orders = int(os.environ["MAX_ORDERS"])
+          audit_path = Path(os.environ["HOST_AUDIT_PATH"])
+          now = datetime.now(UTC)
+          settings = get_settings()
+
+          with SessionLocal() as db:
+              before_counts = grouped_counts(db)
+              candidates = db.execute(
+                  select(
+                      OrderOperation.id,
+                      OrderOperation.external_order_ref,
+                      OrderOperation.storefront_code,
+                      OrderOperation.channel_code,
+                      OrderOperation.current_status,
+                      OrderOperation.payment_state,
+                      OrderOperation.customer_name_snapshot,
+                      OrderOperation.order_total_amount,
+                      OrderOperation.placed_at,
+                  )
+                  .where(OrderOperation.current_status.notin_(tuple(TERMINAL_ORDER_STATUSES)))
+                  .where(OrderOperation.placed_at.is_not(None))
+                  .where(OrderOperation.placed_at < cutoff_utc)
+                  .order_by(OrderOperation.placed_at.asc())
+                  .limit(max_orders + 1)
+              ).all()
+              if len(candidates) > max_orders:
+                  raise SystemExit(f"Safety cap exceeded: more than {max_orders} active orders match cutoff")
+
+          lookups = {}
+          with ThreadPoolExecutor(max_workers=8) as executor:
+              future_map = {
+                  executor.submit(fetch_woo_status, settings, str(row.external_order_ref)): row
+                  for row in candidates
+              }
+              for future in as_completed(future_map):
+                  row = future_map[future]
+                  woo_status, error = future.result()
+                  lookups[row.id] = (woo_status, error)
+
+          audit_rows = []
+          decision_counts = Counter()
+          for row in candidates:
+              woo_status, error = lookups[row.id]
+              target_status = WOO_TARGET_STATUS.get(woo_status or "")
+              action = "skip"
+              reason = error or "unsupported_woo_status"
+              if target_status is not None:
+                  action = "apply" if apply_changes else "would_apply"
+                  reason = f"woo_status:{woo_status}"
+              decision_counts[f"{action}:{target_status or 'none'}"] += 1
+              audit_rows.append({
+                  "order_operation_id": str(row.id),
+                  "external_order_ref": str(row.external_order_ref),
+                  "customer_name": row.customer_name_snapshot,
+                  "storefront_code": row.storefront_code,
+                  "channel_code": row.channel_code,
+                  "placed_at_utc": row.placed_at.isoformat() if row.placed_at else "",
+                  "previous_status": row.current_status,
+                  "payment_state": row.payment_state,
+                  "order_total_amount": str(row.order_total_amount),
+                  "woo_status": woo_status or "",
+                  "target_status": target_status or "",
+                  "action": action,
+                  "reason": reason,
+              })
+
+          if apply_changes:
+              with SessionLocal() as db:
+                  by_id = {row["order_operation_id"]: row for row in audit_rows if row["action"] == "apply"}
+                  operations = db.execute(
+                      select(OrderOperation).where(OrderOperation.id.in_([UUID(value) for value in by_id]))
+                  ).scalars().all()
+                  for operation in operations:
+                      decision = by_id[str(operation.id)]
+                      previous_status = operation.current_status
+                      target_status = decision["target_status"]
+                      operation.current_status = target_status
+                      operation.is_actionable = False
+                      operation.latest_operational_event_at = now
+                      db.add(
+                          FulfillmentEvent(
+                              order_operation_id=operation.id,
+                              event_type=EVENT_TYPE,
+                              from_status=previous_status,
+                              to_status=target_status,
+                              actor_type="system",
+                              actor_ref=ACTOR,
+                              note=(
+                                  "Pre-go-live cutoff reconciliation. "
+                                  f"Woo status at cutoff audit was {decision['woo_status']}; "
+                                  f"cutoff was {os.environ['CUTOFF_LOCAL']} Africa/Lagos. "
+                                  "Order was handled outside Cart Titan before operational handover."
+                              ),
+                              occurred_at=now,
+                          )
+                      )
+                  db.commit()
+
+          with audit_path.open("w", newline="") as handle:
+              writer = csv.DictWriter(handle, fieldnames=list(audit_rows[0].keys()) if audit_rows else [
+                  "order_operation_id",
+                  "external_order_ref",
+                  "customer_name",
+                  "storefront_code",
+                  "channel_code",
+                  "placed_at_utc",
+                  "previous_status",
+                  "payment_state",
+                  "order_total_amount",
+                  "woo_status",
+                  "target_status",
+                  "action",
+                  "reason",
+              ])
+              writer.writeheader()
+              writer.writerows(audit_rows)
+
+          with SessionLocal() as db:
+              after_counts = grouped_counts(db)
+
+          print(json.dumps({
+              "apply": apply_changes,
+              "cutoff_utc": cutoff_utc.isoformat(),
+              "candidate_count": len(candidates),
+              "decision_counts": dict(sorted(decision_counts.items())),
+              "before_counts": before_counts,
+              "after_counts": after_counts,
+              "audit_path": str(audit_path),
+          }, sort_keys=True))
+          PY
+          docker cp cart-titan-api:"${HOST_AUDIT_PATH}" "${HOST_AUDIT_PATH}"
+          REMOTE
+          scp -i "${SSH_IDENTITY}" -o StrictHostKeyChecking=accept-new "${TARGET_USER}@${TARGET_HOST}:${HOST_AUDIT_PATH}" "${RUNNER_TEMP}/cart_titan_woo_cutoff_audit.csv"
+
+      - name: Upload audit CSV
+        uses: actions/upload-artifact@v4
+        with:
+          name: cart-titan-woo-cutoff-audit-${{ inputs.target }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/cart_titan_woo_cutoff_audit.csv
