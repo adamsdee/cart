@@ -72,7 +72,8 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         line_total=line_total,
         order_total=order_total,
     )
-    current_status = "needs_reconciliation" if reconciliation_block_reasons else "needs_printing"
+    source_terminal_status = _source_terminal_order_status(payload=payload, envelope=envelope)
+    current_status = source_terminal_status or ("needs_reconciliation" if reconciliation_block_reasons else "needs_printing")
     occurred_at = _parse_datetime(payload.get("occurred_at") or envelope.get("occurred_at"))
     payment_state = _normalize_payment_state(payload.get("payment_state")) or "cleared"
     area = _resolve_delivery_area(db, store_code=store_code, delivery_area_code=delivery_area_code)
@@ -95,7 +96,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         current_status=current_status,
         payment_state=payment_state,
         is_actionable=False
-        if reconciliation_block_reasons
+        if source_terminal_status or reconciliation_block_reasons
         else _derive_is_actionable(payload.get("is_actionable"), payment_state=payment_state),
         customer_ref=customer.get("email") or customer.get("phone"),
         customer_email=_text_or_none(customer.get("email")),
@@ -119,6 +120,15 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     )
     db.add(operation)
     db.flush()
+    if source_terminal_status:
+        _record_source_terminal_event(
+            db,
+            operation=operation,
+            from_status=None,
+            to_status=source_terminal_status,
+            source_status=str(payload.get("source_order_status") or payload.get("order_status") or "").strip().lower(),
+            occurred_at=occurred_at,
+        )
     _upsert_payment_snapshot_from_ymir(
         db,
         operation=operation,
@@ -354,6 +364,7 @@ def _update_existing_operation_from_ymir(
             operation.is_actionable = operation.payment_state == "cleared"
         updated = True
 
+    updated = _apply_source_terminal_status(db, operation=operation, payload=payload, envelope=envelope, occurred_at=occurred_at) or updated
     _maybe_auto_submit_fez_from_woo_completed(db, operation=operation, payload=payload, envelope=envelope)
     if updated and commit:
         db.commit()
@@ -380,6 +391,71 @@ def _is_woo_completed_ingest(*, payload: dict, envelope: dict) -> bool:
     source_status = str(payload.get("source_order_status") or payload.get("order_status") or "").strip().lower()
     source_context = str(payload.get("source_ingest_context") or "").strip().lower()
     return source_status == "completed" or source_context == "order_ingest_completed"
+
+
+def _source_terminal_order_status(*, payload: dict, envelope: dict) -> str | None:
+    if str(envelope.get("source_system") or "").strip().lower() != "woocommerce":
+        return None
+    source_status = str(payload.get("source_order_status") or payload.get("order_status") or "").strip().lower()
+    if source_status in {"cancelled", "failed"}:
+        return "cancelled_complete"
+    if source_status == "refunded":
+        return "refunded_complete"
+    return None
+
+
+def _apply_source_terminal_status(
+    db: Session,
+    *,
+    operation: OrderOperation,
+    payload: dict,
+    envelope: dict,
+    occurred_at: datetime | None,
+) -> bool:
+    target_status = _source_terminal_order_status(payload=payload, envelope=envelope)
+    if target_status is None:
+        return False
+    if operation.current_status == target_status and not operation.is_actionable:
+        return False
+
+    previous_status = operation.current_status
+    operation.current_status = target_status
+    operation.is_actionable = False
+    _record_source_terminal_event(
+        db,
+        operation=operation,
+        from_status=previous_status,
+        to_status=target_status,
+        source_status=str(payload.get("source_order_status") or payload.get("order_status") or "").strip().lower(),
+        occurred_at=occurred_at,
+    )
+    return True
+
+
+def _record_source_terminal_event(
+    db: Session,
+    *,
+    operation: OrderOperation,
+    from_status: str | None,
+    to_status: str,
+    source_status: str,
+    occurred_at: datetime | None,
+) -> None:
+    progress_note = ""
+    if from_status in {"ready_to_pack", "picked", "ready", "in_progress"}:
+        progress_note = f" Previous Cart Titan status was {from_status}, so operations should review any stock or handover work already done."
+    db.add(
+        FulfillmentEvent(
+            order_operation_id=operation.id,
+            event_type="source_terminal_status_applied",
+            actor_type="system",
+            actor_ref="ymir_ingest",
+            from_status=from_status,
+            to_status=to_status,
+            note=f"Woo source status is {source_status}; Cart Titan marked the order as {to_status}.{progress_note}",
+            occurred_at=occurred_at or datetime.now(UTC),
+        )
+    )
 
 
 def retry_ymir_source_reconciliation(

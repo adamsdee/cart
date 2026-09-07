@@ -566,6 +566,80 @@ def test_ymir_ingest_clears_existing_payment_hold_from_gateway_capture() -> None
     app.dependency_overrides.clear()
 
 
+def test_ymir_ingest_applies_later_woo_cancelled_status_before_payment_gate() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    initial_payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "523794",
+        "canonical_ref": "woo_order:523794",
+        "occurred_at": "2026-09-07T15:18:40",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "523794",
+            "occurred_at": "2026-09-07T15:18:40",
+            "source_order_status": "pending",
+            "source_modified_at": "2026-09-07T15:18:40",
+            "payment_state": "pending",
+            "is_actionable": False,
+            "service_level_code": "standard",
+            "customer": {"name": "Paulina Amuyungesin", "email": "customer@example.com"},
+            "checkout_delivery_charge_amount": 3500,
+            "line_items": [
+                {
+                    "id": "2001",
+                    "sku": "SKU000375",
+                    "quantity": 1,
+                    "unit_price": 17500,
+                    "name": "Beauty of Joseon Glow Serum Propolis + Niacinamide 60ml",
+                }
+            ],
+        },
+    }
+    cancelled_payload = {
+        **initial_payload,
+        "occurred_at": "2026-09-07T16:21:12",
+        "payload": {
+            **initial_payload["payload"],
+            "occurred_at": "2026-09-07T16:21:12",
+            "source_order_status": "cancelled",
+            "source_modified_at": "2026-09-07T16:21:12",
+        },
+    }
+
+    first = client.post("/ingest/ymir/orders", json=initial_payload)
+    second = client.post("/ingest/ymir/orders", json=cancelled_payload)
+    third = client.post("/ingest/ymir/orders", json=cancelled_payload)
+
+    assert first.status_code == 202
+    assert second.status_code == 202
+    assert third.status_code == 202
+    operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "523794").one()
+    assert operation.current_status == "cancelled_complete"
+    assert operation.payment_state == "pending"
+    assert operation.is_actionable is False
+    terminal_events = (
+        session.query(FulfillmentEvent)
+        .filter(
+            FulfillmentEvent.order_operation_id == operation.id,
+            FulfillmentEvent.event_type == "source_terminal_status_applied",
+        )
+        .all()
+    )
+    assert len(terminal_events) == 1
+    assert terminal_events[0].from_status == "needs_printing"
+    assert terminal_events[0].to_status == "cancelled_complete"
+
+    app.dependency_overrides.clear()
+
+
 def test_ymir_ingest_replaces_placeholder_lines_on_existing_order_update() -> None:
     engine = build_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
