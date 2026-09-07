@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi.testclient import TestClient
 
 from app.api.dependencies import get_db
@@ -605,10 +607,10 @@ def test_ymir_ingest_applies_later_woo_cancelled_status_before_payment_gate() ->
     }
     cancelled_payload = {
         **initial_payload,
-        "occurred_at": "2026-09-07T16:21:12",
+        "occurred_at": "2026-09-07T15:18:40",
         "payload": {
             **initial_payload["payload"],
-            "occurred_at": "2026-09-07T16:21:12",
+            "occurred_at": "2026-09-07T15:18:40",
             "source_order_status": "cancelled",
             "source_modified_at": "2026-09-07T16:21:12",
         },
@@ -636,6 +638,7 @@ def test_ymir_ingest_applies_later_woo_cancelled_status_before_payment_gate() ->
     assert len(terminal_events) == 1
     assert terminal_events[0].from_status == "needs_printing"
     assert terminal_events[0].to_status == "cancelled_complete"
+    assert terminal_events[0].occurred_at == datetime(2026, 9, 7, 16, 21, 12)
 
     app.dependency_overrides.clear()
 

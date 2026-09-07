@@ -127,7 +127,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
             from_status=None,
             to_status=source_terminal_status,
             source_status=str(payload.get("source_order_status") or payload.get("order_status") or "").strip().lower(),
-            occurred_at=occurred_at,
+            occurred_at=_source_status_modified_at(payload) or occurred_at,
         )
     _upsert_payment_snapshot_from_ymir(
         db,
@@ -427,7 +427,7 @@ def _apply_source_terminal_status(
         from_status=previous_status,
         to_status=target_status,
         source_status=str(payload.get("source_order_status") or payload.get("order_status") or "").strip().lower(),
-        occurred_at=occurred_at,
+        occurred_at=_source_status_modified_at(payload) or occurred_at,
     )
     return True
 
@@ -456,6 +456,10 @@ def _record_source_terminal_event(
             occurred_at=occurred_at or datetime.now(UTC),
         )
     )
+
+
+def _source_status_modified_at(payload: dict) -> datetime | None:
+    return _parse_datetime_or_none(payload.get("source_modified_at"))
 
 
 def retry_ymir_source_reconciliation(
@@ -1025,6 +1029,13 @@ def _parse_datetime(value: object) -> datetime | None:
         return value
     parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _parse_datetime_or_none(value: object) -> datetime | None:
+    try:
+        return _parse_datetime(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _text_or_none(value: object) -> str | None:
