@@ -27,6 +27,10 @@ on:
         description: Safety cap for scanned active orders
         required: true
         default: "10000"
+      woo_lookup_limit:
+        description: Number of oldest candidates to classify against Woo/Ymir before bulk cutoff close
+        required: true
+        default: "250"
 
 jobs:
   reconcile:
@@ -83,18 +87,20 @@ jobs:
           CUTOFF_LOCAL: ${{ inputs.cutoff_local }}
           APPLY_CHANGES: ${{ inputs.apply }}
           MAX_ORDERS: ${{ inputs.max_orders }}
+          WOO_LOOKUP_LIMIT: ${{ inputs.woo_lookup_limit }}
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           HOST_AUDIT_PATH="/tmp/cart_titan_woo_cutoff_${RUN_ID}.csv"
           ssh -i "${SSH_IDENTITY}" -o StrictHostKeyChecking=accept-new "${TARGET_USER}@${TARGET_HOST}" \
-            "env DEPLOY_ROOT='${DEPLOY_ROOT}' CUTOFF_LOCAL='${CUTOFF_LOCAL}' APPLY_CHANGES='${APPLY_CHANGES}' MAX_ORDERS='${MAX_ORDERS}' HOST_AUDIT_PATH='${HOST_AUDIT_PATH}' bash -s" <<'REMOTE'
+            "env DEPLOY_ROOT='${DEPLOY_ROOT}' CUTOFF_LOCAL='${CUTOFF_LOCAL}' APPLY_CHANGES='${APPLY_CHANGES}' MAX_ORDERS='${MAX_ORDERS}' WOO_LOOKUP_LIMIT='${WOO_LOOKUP_LIMIT}' HOST_AUDIT_PATH='${HOST_AUDIT_PATH}' bash -s" <<'REMOTE'
           set -euo pipefail
           cd "${DEPLOY_ROOT}"
           docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T \
             -e CUTOFF_LOCAL \
             -e APPLY_CHANGES \
             -e MAX_ORDERS \
+            -e WOO_LOOKUP_LIMIT \
             -e HOST_AUDIT_PATH \
             cart-titan-api python - <<'PY'
           from __future__ import annotations
@@ -182,6 +188,7 @@ jobs:
           cutoff_utc = parse_cutoff(os.environ["CUTOFF_LOCAL"])
           apply_changes = os.environ["APPLY_CHANGES"].strip().lower() == "true"
           max_orders = int(os.environ["MAX_ORDERS"])
+          woo_lookup_limit = int(os.environ["WOO_LOOKUP_LIMIT"])
           audit_path = Path(os.environ["HOST_AUDIT_PATH"])
           now = datetime.now(UTC)
           settings = get_settings()
@@ -209,11 +216,12 @@ jobs:
               if len(candidates) > max_orders:
                   raise SystemExit(f"Safety cap exceeded: more than {max_orders} active orders match cutoff")
 
+          lookup_candidates = candidates[: max(0, woo_lookup_limit)]
           lookups = {}
           with ThreadPoolExecutor(max_workers=8) as executor:
               future_map = {
                   executor.submit(fetch_woo_status, settings, str(row.external_order_ref)): row
-                  for row in candidates
+                  for row in lookup_candidates
               }
               for future in as_completed(future_map):
                   row = future_map[future]
@@ -223,13 +231,15 @@ jobs:
           audit_rows = []
           decision_counts = Counter()
           for row in candidates:
-              woo_status, error = lookups[row.id]
-              target_status = WOO_TARGET_STATUS.get(woo_status or "")
-              action = "skip"
-              reason = error or "unsupported_woo_status"
-              if target_status is not None:
-                  action = "apply" if apply_changes else "would_apply"
+              woo_status, error = lookups.get(row.id, (None, None))
+              target_status = WOO_TARGET_STATUS.get(woo_status or "") or "closed"
+              action = "apply" if apply_changes else "would_apply"
+              if woo_status:
                   reason = f"woo_status:{woo_status}"
+              elif error:
+                  reason = f"{error}; bulk_cutoff_close"
+              else:
+                  reason = "woo_not_queried; bulk_cutoff_close"
               decision_counts[f"{action}:{target_status or 'none'}"] += 1
               audit_rows.append({
                   "order_operation_id": str(row.id),
@@ -305,6 +315,8 @@ jobs:
               "apply": apply_changes,
               "cutoff_utc": cutoff_utc.isoformat(),
               "candidate_count": len(candidates),
+              "woo_lookup_limit": woo_lookup_limit,
+              "woo_looked_up": len(lookup_candidates),
               "decision_counts": dict(sorted(decision_counts.items())),
               "before_counts": before_counts,
               "after_counts": after_counts,
