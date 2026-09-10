@@ -14,6 +14,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 const metricValue = (value: unknown) => Number(value || 0).toLocaleString("en-NG");
 
 const bucketHref = (base: string, bucket: string) => `${base}?bucket=${bucket}`;
+const pathHref = (key: string) => `/orders?route_filter=${encodeURIComponent(key)}`;
 
 export const OverviewPage = () => {
   const { user } = useAuth();
@@ -22,20 +23,28 @@ export const OverviewPage = () => {
   const overviewQuery = useQuery({
     queryKey: ["overview"],
     queryFn: () => api<OverviewResponse>("/overview"),
+    placeholderData: (previousData) => previousData,
+    staleTime: 15_000,
   });
   const orderPreviewQuery = useQuery({
     queryKey: ["orders", "preview"],
     queryFn: () => api<QueueResponse>("/orders?bucket=needs_printing&limit=6"),
+    placeholderData: (previousData) => previousData,
+    staleTime: 15_000,
   });
   const deliveryPreviewQuery = useQuery({
     queryKey: ["deliveries", "preview"],
     queryFn: () => api<QueueResponse>("/deliveries?bucket=ready&limit=6"),
+    placeholderData: (previousData) => previousData,
+    staleTime: 15_000,
   });
   const productivityDate = today();
   const productivityQuery = useQuery({
     queryKey: ["productivity", "overview-summary", productivityDate],
     queryFn: () => api<ProductivitySummary>(`/productivity/summary?${new URLSearchParams({ start_date: productivityDate, end_date: productivityDate }).toString()}`),
     enabled: canReadProductivity,
+    placeholderData: (previousData) => previousData,
+    staleTime: 15_000,
   });
 
   if (overviewQuery.isLoading) return <LoadingState label="Loading overview" />;
@@ -44,6 +53,7 @@ export const OverviewPage = () => {
   const overview = overviewQuery.data;
   const needsPrinting = orderPreviewQuery.data?.total || 0;
   const overdueTotal = overview?.overdue_summary?.total || 0;
+  const routeBreakdown = overview?.route_breakdown?.items || [];
   const latestActivity = [...(orderPreviewQuery.data?.items || []), ...(deliveryPreviewQuery.data?.items || [])]
     .sort((left, right) => new Date(right.latest_operational_event_at).getTime() - new Date(left.latest_operational_event_at).getTime())
     .slice(0, 12);
@@ -53,6 +63,11 @@ export const OverviewPage = () => {
 
   const systemState = overviewQuery.isError || orderPreviewQuery.isError || deliveryPreviewQuery.isError ? "Needs review" : overdueTotal > 0 ? "Watchlist" : "Running well";
   const systemNote = overdueTotal > 0 ? `${metricValue(overdueTotal)} overdue item${overdueTotal === 1 ? "" : "s"} active` : "No active overdue issue";
+  const isRefreshing =
+    (overviewQuery.isFetching && !overviewQuery.isLoading) ||
+    (orderPreviewQuery.isFetching && !orderPreviewQuery.isLoading) ||
+    (deliveryPreviewQuery.isFetching && !deliveryPreviewQuery.isLoading) ||
+    (productivityQuery.isFetching && !productivityQuery.isLoading);
 
   const topMetrics = [
     { label: "Ready to pack", value: overview?.ready_to_pack || 0, note: "Orders waiting for packing", href: bucketHref("/orders", "ready_to_pack") },
@@ -67,20 +82,23 @@ export const OverviewPage = () => {
         title="Operations overview"
         copy="See what needs attention now, how the team is moving orders, and what changed recently."
         actions={
-          <button
-            className="dub-button dub-button-outline"
-            type="button"
-            onClick={() =>
-              void Promise.all([
-                overviewQuery.refetch(),
-                orderPreviewQuery.refetch(),
-                deliveryPreviewQuery.refetch(),
-                ...(canReadProductivity ? [productivityQuery.refetch()] : []),
-              ])
-            }
-          >
-            Refresh
-          </button>
+          <div className="hero-actions">
+            {isRefreshing ? <span className="muted overview-refreshing">Refreshing...</span> : null}
+            <button
+              className="dub-button dub-button-outline"
+              type="button"
+              onClick={() =>
+                void Promise.all([
+                  overviewQuery.refetch(),
+                  orderPreviewQuery.refetch(),
+                  deliveryPreviewQuery.refetch(),
+                  ...(canReadProductivity ? [productivityQuery.refetch()] : []),
+                ])
+              }
+            >
+              Refresh
+            </button>
+          </div>
         }
       />
 
@@ -134,6 +152,15 @@ export const OverviewPage = () => {
                 ["Ready", overview?.ready || 0, bucketHref("/logistics", "ready")],
                 ["In progress", overview?.in_progress || 0, bucketHref("/logistics", "in_progress")],
                 ["Needs attention", overview?.needs_attention || 0, bucketHref("/logistics", "needs_attention")],
+              ]}
+            />
+            <BreakdownCard
+              title="Delivery coverage"
+              tone="blue"
+              rows={[
+                ["Mainland", breakdownValue(routeBreakdown, "lagos_mainland"), pathHref("lagos_mainland")],
+                ["Island", breakdownValue(routeBreakdown, "lagos_island"), pathHref("lagos_island")],
+                ["Interstate", breakdownValue(routeBreakdown, "interstate"), pathHref("interstate")],
               ]}
             />
             <BreakdownCard
@@ -278,6 +305,9 @@ const BreakdownCard = ({ title, tone, rows }: { title: string; tone: "blue" | "p
     </div>
   </section>
 );
+
+const breakdownValue = (items: NonNullable<OverviewResponse["route_breakdown"]>["items"], key: string) =>
+  items?.find((item) => item.key === key)?.count || 0;
 
 const metricCount = (metrics: ProductivitySummary["teams"][number]["actors"][number]["metrics"], metricCode: string) =>
   metricValue(metrics.find((metric) => metric.metric_code === metricCode)?.actual_value || 0);

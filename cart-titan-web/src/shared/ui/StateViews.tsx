@@ -2,8 +2,8 @@ import type { ReactNode } from "react";
 
 export const LoadingState = ({ label = "Loading workspace" }: { label?: string }) => (
   <section className="dub-card empty-state" aria-live="polite">
-    <p className="dub-card-label">{label}</p>
-    <h2 className="dub-heading-sm">Fetching current operational truth</h2>
+    <p className="dub-card-label">Loading</p>
+    <h2 className="dub-heading-sm">{label}</h2>
   </section>
 );
 

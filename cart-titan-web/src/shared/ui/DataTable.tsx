@@ -62,7 +62,7 @@ export const DataTable = <T extends { id?: string | number }>({
                 }}
               >
                 {columns.map((column) => (
-                  <td key={column.key} className={column.className}>
+                  <td key={column.key} className={column.className} data-label={typeof column.header === "string" ? column.header : undefined}>
                     {column.render(row)}
                   </td>
                 ))}

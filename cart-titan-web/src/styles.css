@@ -2484,8 +2484,10 @@ textarea:focus {
 }
 
 .ct-app .queue-controls {
-  grid-template-columns: minmax(220px, 1fr) minmax(144px, 158px) minmax(136px, 150px) 124px;
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+  align-items: center;
   padding: 7px;
   border-color: var(--ct-border);
   border-radius: var(--ct-r-lg);
@@ -2495,6 +2497,12 @@ textarea:focus {
 
 .ct-app .search-card {
   gap: 6px;
+}
+
+.ct-app .queue-search-card,
+.queue-search-card {
+  flex: 1 1 260px;
+  max-width: 380px;
 }
 
 .ct-app .search-card input,
@@ -2514,6 +2522,9 @@ textarea:focus {
 }
 
 .ct-app .filter-dropdown summary {
+  width: max-content;
+  min-width: 118px;
+  max-width: 184px;
   min-height: 32px;
   padding: 0 10px;
   border-color: var(--ct-border);
@@ -2521,6 +2532,11 @@ textarea:focus {
   background: var(--ct-surface);
   color: var(--ct-text-muted);
   font-size: 12.5px;
+}
+
+.ct-app .date-dropdown summary {
+  min-width: 112px;
+  max-width: 132px;
 }
 
 .ct-app .filter-dropdown[open] summary,
@@ -3502,11 +3518,12 @@ textarea:focus {
 .order-queue-main {
   gap: 12px;
   align-content: start;
+  min-width: 0;
 }
 
 .queue-controls {
-  display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(154px, 166px) minmax(146px, 156px) 144px;
+  display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   align-items: center;
   padding: 10px;
@@ -3657,6 +3674,10 @@ textarea:focus {
   min-width: 0;
 }
 
+.queue-search-card input {
+  width: 100%;
+}
+
 .queue-controls .dub-button {
   padding: 9px 12px;
   white-space: nowrap;
@@ -3664,6 +3685,7 @@ textarea:focus {
 
 .filter-dropdown {
   position: relative;
+  flex: 0 0 auto;
   min-width: 0;
 }
 
@@ -3683,6 +3705,14 @@ textarea:focus {
   cursor: pointer;
   list-style: none;
   white-space: nowrap;
+  width: max-content;
+  min-width: 128px;
+  max-width: 190px;
+}
+
+.date-dropdown summary {
+  min-width: 116px;
+  max-width: 136px;
 }
 
 .filter-dropdown summary::-webkit-details-marker {
@@ -3736,8 +3766,8 @@ textarea:focus {
 }
 
 .date-dropdown-menu {
-  left: auto;
-  right: 0;
+  left: 0;
+  right: auto;
   width: 292px;
   grid-template-columns: 1fr 1fr;
 }
@@ -3869,12 +3899,13 @@ button.filter-dropdown-option {
   flex: 1 1 auto;
   align-self: stretch;
   width: 100%;
+  max-width: 100%;
   min-height: 0;
   overflow: auto;
 }
 
 .queue-layout .table-card .dub-table {
-  min-width: 0;
+  min-width: 720px;
   table-layout: fixed;
 }
 
@@ -6888,6 +6919,14 @@ button.filter-dropdown-option {
     content: "Total";
   }
 
+  .queue-layout .table-card .dub-table td[data-label]::before {
+    content: attr(data-label);
+  }
+
+  .queue-layout .table-card .dub-table td:not([data-label])::before {
+    display: none;
+  }
+
   .queue-layout .table-card .dub-table td::before {
     display: block;
     margin-bottom: 4px;
@@ -7011,6 +7050,12 @@ button.filter-dropdown-option {
   .line-row,
   .audit-card-top {
     flex-direction: column;
+  }
+
+  .ct-app .queue-search-card,
+  .queue-search-card {
+    max-width: none;
+    width: 100%;
   }
 
   .queue-controls {
