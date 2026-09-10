@@ -245,7 +245,8 @@ Important rule:
 - a QC failure should route the order back into rework with notes, not live forever as a primary permanent queue
 - cancelled, refunded, returned, and otherwise terminal orders should leave the live operational queues
 - unresolved cancellations, refunds, exchanges, and returns belong in `Needs Resolution`
-- completed outcomes belong in `Closed`
+- completed outcomes belong in terminal audit views, not the default work queue
+- cancelled, returned, refunded, completed, and administratively closed outcomes should stay distinguishable in detail, filters, and audit reporting
 
 **Queue rail behavior**
 
@@ -268,7 +269,8 @@ Important rule:
 - `Needs Resolution`
   - cancellation, refund, exchange, return, or delivery-problem cases where work is still open
 - `Closed`
-  - delivered, cancelled-complete, refunded-complete, returned-complete, and otherwise finished records
+  - non-actionable history and administrative closures
+  - should be filterable by terminal outcome: completed, cancelled, returned, refunded, closed
 
 **Placement rule**
 
@@ -325,6 +327,26 @@ Locked Phase 1 tabs:
 - `In Progress`
 - `Exceptions`
 - `Completed`
+- `Cancelled`
+- `Returned`
+- `Closed`
+
+Tab mapping:
+
+- `Ready`
+  - orders ready for pickup release, locker handoff, or provider assignment
+- `In Progress`
+  - handed-over deliveries or pickup/locker work still awaiting final outcome
+- `Exceptions`
+  - delivery, pickup, return, or handover problems that still need action
+- `Completed`
+  - `delivered` and `pickup_completed`
+- `Cancelled`
+  - `cancelled_complete`; visible for source reason, no-handover proof, and CS/Finance audit
+- `Returned`
+  - `returned_complete`; visible for return, refund, exchange, and provider accountability review
+- `Closed`
+  - administrative closures that are no longer actionable and do not cleanly belong to completed, cancelled, or returned
 
 The row click opens:
 
@@ -368,6 +390,7 @@ Important rule:
 - logistics does not choose whether the order is pickup or delivery
 - the customer / channel choice defines that upstream
 - logistics begins acting once the order is already `Ready`
+- terminal tabs are audit/reporting tabs; they should not show primary action buttons unless a privileged role is explicitly reopening or resolving an exception
 
 ### 4. Order Detail
 
@@ -613,27 +636,28 @@ Should see:
 
 - `Overview`
 - `Orders`
-- `Deliveries`
+- `Logistics`
 - `Print Batches`
 
 Expected working emphasis:
 
 - `Orders` -> `Waiting for QC`
 - `Orders` -> `Ready`
-- `Deliveries` -> `Ready`
+- `Logistics` -> `Ready`
 
 ### `logistics_tracker`
 
 Should see:
 
 - `Overview`
-- `Deliveries`
+- `Logistics`
 - `Orders` for detail lookup only
 
 Expected working emphasis:
 
-- `Deliveries` -> `In Progress`
-- `Deliveries` -> `Exceptions`
+- `Logistics` -> `In Progress`
+- `Logistics` -> `Exceptions`
+- `Logistics` -> terminal tabs for audit only
 
 ### `logistics_lead`
 
@@ -698,12 +722,12 @@ Actions:
 Main pages:
 
 - `Orders`
-- `Deliveries`
+- `Logistics`
 
 Primary queues:
 
 - `Orders` -> `Ready`
-- `Deliveries` -> `Ready`
+- `Logistics` -> `Ready`
 
 Actions:
 
@@ -716,7 +740,7 @@ Actions:
 
 Main page:
 
-- `Deliveries`
+- `Logistics`
 
 Primary tab:
 
@@ -735,12 +759,12 @@ Actions:
 Main pages:
 
 - `Orders`
-- `Deliveries`
+- `Logistics`
 
 Primary queues:
 
 - `Orders` -> `Finance Review`
-- `Deliveries` -> `Exceptions`
+- `Logistics` -> `Exceptions`
 
 Actions:
 
@@ -756,7 +780,7 @@ Before any live integration, the expected first visible pages should be:
 1. app shell
 2. `Orders`
 3. `Order Detail`
-4. `Deliveries`
+4. `Logistics`
 5. `Print Batches`
 6. `Reports`
 7. `Settings`
@@ -764,7 +788,7 @@ Before any live integration, the expected first visible pages should be:
 Important note:
 
 - there is no need to ship `QC`, `Handover`, or `In Flight` as separate first-class pages before localhost review
-- the important thing is that their queue states exist correctly inside `Orders` and `Deliveries`
+- the important thing is that their queue states exist correctly inside `Orders` and `Logistics`
 - `Orders` should prove the queue-rail model early so the page never becomes a dumping-ground table
 
 Related implementation tickets:

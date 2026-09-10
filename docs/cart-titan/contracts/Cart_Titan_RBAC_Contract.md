@@ -166,6 +166,30 @@ Recommended permission keys:
 | `finance_lead` | everything finance_officer sees, plus privileged money-changing cases and settlement exceptions | initiate or approve refund, resolve payment-reference mismatch, resolve settlement exception, mark manual finance review complete | change logistics workflow unless separately granted |
 | `head_ops` | all operational queues and records, exception dashboards, provider performance views, finance-sensitive resolution context | full operational override, final cross-team escalation authority, sensitive close/reopen actions | direct platform/admin configuration unless separately granted |
 
+## Queue Ownership
+
+These queue owners define who can progress work by default. Other roles may still view records when their role matrix allows audit or escalation visibility.
+
+| Queue / State | Primary Owners | Default Actions |
+| --- | --- | --- |
+| `Needs Printing` | OP, order processing lead | print slip, mark picked / ready to pack, open issue case |
+| `Ready to Pack` | OP, order processing lead | pack order, send to QC, add packing note |
+| `Waiting for QC` | QC, OP lead | mark ready, return for rework, record QC note |
+| `Ready` | Logistics coordinator, logistics lead | assign provider, record pickup handover, record provider handover |
+| `In Progress` | Logistics tracker, logistics lead | record provider update, record delivery cost, mark delivered / exception |
+| `Exceptions` / `Needs Resolution` | OP lead, logistics lead, CS, finance where money is involved | resolve, reopen, escalate, request refund review |
+| `Completed` | OP, Logistics, CS | view audit, customer follow-up; no default stock-moving action |
+| `Cancelled` | CS, logistics lead, finance, OP lead | view source reason, refund review, confirm no handover |
+| `Returned` | Logistics, CS, finance | review return, create refund/exchange case, close return audit |
+| `Refunded` | Finance, head ops | verify refund evidence, close money case |
+| `Closed` | OP lead, logistics lead, finance, head ops | view resolution audit, controlled reopen only if explicitly permitted |
+
+Important rule:
+
+- terminal queue actions should be mostly read/review actions
+- reopening a terminal record is an exception action, not normal queue progression
+- payment-pending cancelled records can remain searchable, but they must not appear in payment-cleared print, pack, QC, or handover queues
+
 ## Default Queue Visibility
 
 ### `order_processor`

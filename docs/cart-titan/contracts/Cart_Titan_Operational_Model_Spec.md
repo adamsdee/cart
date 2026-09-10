@@ -352,6 +352,11 @@ They are not the only stored records in the model.
 - `delivery_exception`
 - `returned`
 - `cancelled`
+- `pickup_completed`
+- `cancelled_complete`
+- `refunded_complete`
+- `returned_complete`
+- `closed`
 
 Important rule:
 
@@ -359,6 +364,7 @@ Important rule:
 - it represents the order being picked, packed, and handed to QC
 - `qc_failed` may exist as an event or audit reason, but should not be a dominant steady-state queue in the default UI
 - `ready` is the single clean user-facing state that means QC-approved and ready for handover / dispatch
+- terminal statuses must be split by meaning; do not collapse cancelled, returned, refunded, delivered, and administratively closed records into one ambiguous bucket
 
 ## Payment-Cleared Actionability Rule
 
@@ -471,6 +477,10 @@ This distinction should stay hard-locked:
 - `delivered` = final delivery outcome confirmed
 - `pickup_completed` = final pickup outcome confirmed
 - `completed` = derived business-close state after the fulfillment outcome is genuinely final
+- `cancelled_complete` = the source/customer stop is final and no live fulfillment work remains
+- `refunded_complete` = the money reversal is final and no live fulfillment work remains
+- `returned_complete` = the post-handover return is final and no live fulfillment work remains
+- `closed` = an administrative resolution record kept for audit when the order is no longer actionable
 
 So:
 
@@ -478,6 +488,35 @@ So:
 - QC passed is not completed
 - handed over is not completed
 - WooCommerce `completed` should not be treated as delivery truth by default
+- WooCommerce cancelled/payment-failed records may be kept as audit records, but they should not re-enter active print, pack, QC, or handover queues
+
+## Terminal Queue Buckets
+
+Terminal queues are not active work queues. They exist so Operations, Logistics, CS, and Finance can answer what happened without reopening the order.
+
+Recommended terminal buckets:
+
+- `Completed`
+  - contains `delivered` and `pickup_completed`
+  - owned by OP, Logistics, and CS for audit and customer follow-up
+- `Cancelled`
+  - contains `cancelled_complete`
+  - owned by CS, Logistics Lead, Finance, and OP Lead for source-reason and no-handover checks
+- `Returned`
+  - contains `returned_complete`
+  - owned by Logistics, CS, and Finance for return, refund, or exchange review
+- `Refunded`
+  - contains `refunded_complete`
+  - owned by Finance and Head Ops
+- `Closed`
+  - contains administratively closed records that do not fit another terminal outcome cleanly
+  - owned by OP Lead, Logistics Lead, Finance, and Head Ops
+
+Important rule:
+
+- terminal buckets may be searchable and reportable
+- they must not count as default actionable work
+- they must not create new Odoo stock-moving work unless explicitly reopened by a permitted role
 
 ## Delivery cost model
 

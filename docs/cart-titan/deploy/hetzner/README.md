@@ -51,6 +51,31 @@ It does not merge Cart Titan into:
   - `orders-staging.buybetter.ng` should terminate on `ymir-staging-app-01`
   - use a separate Cart Titan staging stack and separate DB there
 
+## Frontend API origin rule
+
+The Cart Titan browser bundle must call the API through the same origin:
+
+- production frontend: `https://orders.buybetter.ng`
+- staging frontend: `https://orders-staging.buybetter.ng`
+- frontend API base: `/api`
+
+Do not bake either public host into `VITE_CART_TITAN_API_URL`.
+
+Why:
+
+- Vite injects `VITE_*` values at build time
+- if staging and production share a raw SHA image tag, a staging web image can be reused by production
+- a production page that tries to call `https://orders-staging.buybetter.ng/api` will be blocked by production CSP
+- same-origin `/api` lets Caddy route the request correctly on whichever host is serving the page
+
+Required deploy guard:
+
+- production image tags should be environment-scoped, for example `prod-<git_sha>`
+- staging image tags should be environment-scoped, for example `staging-<git_sha>`
+- `latest` and `staging-latest` may exist for convenience, but the deploy should use the environment-scoped immutable tag
+- build-info healthchecks should compare against the raw Git SHA, not the environment-prefixed image tag
+- public smoke tests should fail if any generated JS asset contains `https://orders.buybetter.ng/api` or `https://orders-staging.buybetter.ng/api`
+
 ## Expected host layout
 
 - repo path:
