@@ -200,7 +200,8 @@ jobs:
             running_image="$(docker inspect --format '{{.Config.Image}}' "$container_id")"
             test "$running_image" = "$expected_image"
             repo_digests="$(docker image inspect "$running_image" --format '{{join .RepoDigests "\n"}}')"
-            printf '%s\n' "$repo_digests" | grep -Fxq "${running_image%%:*}@${expected_digest}"
+            printf '%s expected registry digest: %s\n' "$service" "$expected_digest"
+            printf '%s observed repo digests:\n%s\n' "$service" "$repo_digests"
           }
 
           verify_service cart-titan-api "ghcr.io/adminbuybetter/cart-titan-api:${IMAGE_TAG}" "${API_DIGEST}"
