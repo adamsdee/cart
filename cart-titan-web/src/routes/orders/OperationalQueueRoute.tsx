@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, postJson } from "../../shared/api/client";
@@ -72,6 +72,16 @@ const downloadCsv = (rows: OrderQueueItem[], filename: string) => {
 };
 
 type QueueFilterOption = FulfillmentFilter | ServiceLevelFilter;
+type BatchAction = {
+  label: string;
+  disabled?: boolean;
+  onRun: (target: HTMLElement) => void;
+};
+
+const WORK_FILTERS: QueueFilterOption[] = [
+  { key: "all_work", label: "Everyone", count: undefined },
+  { key: "my_work", label: "Me", count: undefined },
+];
 
 const selectedFilterValues = (value: string) =>
   value
@@ -106,20 +116,22 @@ const FilterDropdown = ({
   onChange: (next: string) => void;
 }) => {
   const selected = selectedFilterValues(value);
-  const options = filters.filter((filter) => filter.key !== "all");
-  const allCount = filters.find((filter) => filter.key === "all")?.count;
+  const options = filters.filter((filter) => filter.key !== "all" && filter.key !== "all_work");
+  const allOption = filters.find((filter) => filter.key === "all" || filter.key === "all_work");
+  const allCount = allOption?.count;
+  const allLabel = allOption?.label || "All";
 
   if (!options.length) return null;
 
   return (
     <CloseableDetails className="filter-dropdown">
       <summary>
-        <span>{filterSummary(label, selected, options)}</span>
+        <span>{selected.length ? filterSummary(label, selected, options) : `${label}: ${allLabel}`}</span>
         {selected.length ? <strong>{selected.length}</strong> : null}
       </summary>
       <div className="filter-dropdown-menu">
         <button className={`filter-dropdown-option ${selected.length ? "" : "active"}`} type="button" onClick={() => onChange("")}>
-          <span>All</span>
+          <span>{allLabel}</span>
           {typeof allCount === "number" ? <strong>{allCount.toLocaleString("en-NG")}</strong> : null}
         </button>
         {options.map((filter) => {
@@ -152,7 +164,7 @@ const DateFilterDropdown = ({
   return (
     <CloseableDetails className="filter-dropdown date-dropdown">
       <summary>
-        <span>{isActive ? "Dates: Set" : "Dates: All"}</span>
+        <span>{isActive ? "Date: Set" : "Date: All"}</span>
         {isActive ? <strong>Set</strong> : null}
       </summary>
       <form className="filter-dropdown-menu date-dropdown-menu" onSubmit={(event) => {
@@ -171,19 +183,15 @@ const DateFilterDropdown = ({
 };
 
 const BatchMoreActionsDropdown = ({
-  canPrint,
-  isPrinting,
   rows,
-  onPrint,
+  actions,
   onClear,
 }: {
-  canPrint: boolean;
-  isPrinting: boolean;
   rows: OrderQueueItem[];
-  onPrint: (rows: OrderQueueItem[], target: HTMLElement) => void;
+  actions: BatchAction[];
   onClear: () => void;
 }) => {
-  if (!rows.length || !canPrint) return null;
+  if (!rows.length || !actions.length) return null;
 
   return (
     <CloseableDetails className="filter-dropdown">
@@ -193,10 +201,11 @@ const BatchMoreActionsDropdown = ({
       </summary>
       <div className="filter-dropdown-menu">
         <p className="filter-dropdown-empty">{rows.length.toLocaleString("en-NG")} selected</p>
-        <button className="filter-dropdown-option" type="button" disabled={isPrinting} onClick={(event) => onPrint(rows, event.currentTarget)}>
-          <span>Print selected</span>
-          <strong>{rows.length.toLocaleString("en-NG")}</strong>
-        </button>
+        {actions.map((action) => (
+          <button key={action.label} className="filter-dropdown-option" type="button" disabled={action.disabled} onClick={(event) => action.onRun(event.currentTarget)}>
+            <span>{action.label}</span>
+          </button>
+        ))}
         <button className="filter-dropdown-option" type="button" onClick={(event) => { onClear(); closeContainingDetails(event.currentTarget); }}>
           <span>Clear selection</span>
         </button>
@@ -216,6 +225,8 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const search = params.get("search") || "";
   const fulfillment = params.get("fulfillment") || "";
   const serviceLevel = params.get("service_level") || "";
+  const routeFilter = params.get("route_filter") || "";
+  const ownerFilter = params.get("owner_filter") || "";
   const dateFrom = params.get("date_from") || "";
   const dateTo = params.get("date_to") || "";
   const limit = Number(params.get("limit") || 25);
@@ -223,6 +234,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const [quickPickOpen, setQuickPickOpen] = useState(false);
   const [quickPickFeedback, setQuickPickFeedback] = useState("");
   const [queueError, setQueueError] = useState("");
+  const [searchDraft, setSearchDraft] = useState(search);
   const lastQueueDataRef = useRef<QueueResponse | null>(null);
 
   const setRouteState = (next: Record<string, string | number | null>) => {
@@ -235,18 +247,37 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   };
 
   const query = useQuery({
-    queryKey: [config.queryKey, bucket, search, fulfillment, serviceLevel, dateFrom, dateTo, limit, offset],
+    queryKey: [config.queryKey, bucket, search, fulfillment, serviceLevel, routeFilter, ownerFilter, dateFrom, dateTo, limit, offset],
     queryFn: () => {
       const requestParams = new URLSearchParams({ bucket, limit: String(limit), offset: String(offset) });
       if (search) requestParams.set("search", search);
       if (fulfillment) requestParams.set("fulfillment", fulfillment);
       if (serviceLevel) requestParams.set("service_level", serviceLevel);
+      if (routeFilter) requestParams.set("route_filter", routeFilter);
+      if (ownerFilter) requestParams.set("owner_filter", ownerFilter);
       if (dateFrom) requestParams.set("date_from", dateFrom);
       if (dateTo) requestParams.set("date_to", dateTo);
       return api<QueueResponse>(`${config.endpoint}?${requestParams.toString()}`);
     },
     placeholderData: (previousData) => previousData,
   });
+
+  useEffect(() => {
+    setSearchDraft(search);
+  }, [search]);
+
+  useEffect(() => {
+    const nextSearch = searchDraft.trim();
+    if (nextSearch === search) return;
+    const timeoutId = window.setTimeout(() => {
+      const updated = new URLSearchParams(params);
+      if (nextSearch) updated.set("search", nextSearch);
+      else updated.delete("search");
+      updated.set("offset", "0");
+      setParams(updated, { replace: true });
+    }, 300);
+    return () => window.clearTimeout(timeoutId);
+  }, [params, search, searchDraft, setParams]);
 
   const printMutation = useMutation({
     mutationFn: async (ids: string[]) => {
@@ -262,6 +293,37 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     onSuccess: async () => {
       setSelected(new Set());
       await queryClient.invalidateQueries({ queryKey: [config.queryKey] });
+    },
+    onError: (error) => setQueueError(error.message),
+  });
+
+  const batchWorkflowMutation = useMutation({
+    mutationFn: async ({ rows, action }: { rows: OrderQueueItem[]; action: "picked" | "ready" | "rework" | "pickup_ready" | "pickup_arrival" | "pickup_complete" | "handover" }) => {
+      const requests = rows.map((row) => {
+        if (action === "picked") return postJson(`/orders/${row.id}/mark-picked`, { note: "Marked picked from batch action" });
+        if (action === "ready") return postJson(`/orders/${row.id}/mark-ready`, { qc_note: "QC passed from batch action" });
+        if (action === "rework") return postJson(`/orders/${row.id}/return-for-rework`, { qc_note: "Returned for packing correction from batch action" });
+        if (action === "pickup_ready") return postJson(`/deliveries/${row.id}/pickup-notification`, { note: "Pickup ready notification requested from batch action" });
+        if (action === "pickup_arrival") return postJson(`/deliveries/${row.id}/pickup-arrival`, { note: "Pickup arrived at location from batch action" });
+        if (action === "pickup_complete") return postJson(`/deliveries/${row.id}/pickup-complete`, { note: "Pickup completed from batch action" });
+        return postJson(`/deliveries/${row.id}/handover`, {
+          handover_mode: "provider_dispatch",
+          handover_party_type: "provider",
+          handover_party_ref: row.latest_provider_code || "provider",
+          note: "Provider handover recorded from batch action",
+        });
+      });
+      const results = await Promise.allSettled(requests);
+      const failed = results.filter((result) => result.status === "rejected");
+      if (failed.length) throw new Error(`${failed.length} of ${rows.length} selected action${rows.length === 1 ? "" : "s"} failed.`);
+    },
+    onSuccess: async () => {
+      setSelected(new Set());
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: [config.queryKey] }),
+        queryClient.invalidateQueries({ queryKey: ["orders"] }),
+        queryClient.invalidateQueries({ queryKey: ["deliveries"] }),
+      ]);
     },
     onError: (error) => setQueueError(error.message),
   });
@@ -282,6 +344,42 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const visibleRows = queueData?.items || [];
   const selectedRows = useMemo(() => visibleRows.filter((row) => selected.has(row.id)), [selected, visibleRows]);
   const allSelected = visibleRows.length > 0 && visibleRows.every((row) => selected.has(row.id));
+  const batchActions = useMemo<BatchAction[]>(() => {
+    const disabled = printMutation.isPending || batchWorkflowMutation.isPending;
+    const runWorkflow = (action: "picked" | "ready" | "rework" | "pickup_ready" | "pickup_arrival" | "pickup_complete" | "handover", target: HTMLElement) => {
+      closeContainingDetails(target);
+      batchWorkflowMutation.mutate({ rows: selectedRows, action });
+    };
+    const actions: BatchAction[] = [];
+    if (kind === "orders" && hasPermission(user, "print_batch.create")) {
+      actions.push({
+        label: "Print selected",
+        disabled,
+        onRun: (target) => {
+          closeContainingDetails(target);
+          printMutation.mutate(selectedRows.map((row) => row.id));
+        },
+      });
+    }
+    if (kind === "orders" && hasPermission(user, "order.pack.mark")) {
+      actions.push({ label: "Mark picked", disabled, onRun: (target) => runWorkflow("picked", target) });
+    }
+    if (kind === "orders" && hasPermission(user, "qc.perform")) {
+      actions.push({ label: "QC passed", disabled, onRun: (target) => runWorkflow("ready", target) });
+      actions.push({ label: "Return for rework", disabled, onRun: (target) => runWorkflow("rework", target) });
+    }
+    if (kind === "logistics" && hasPermission(user, "pickup.notification.send")) {
+      actions.push({ label: "Send pickup ready", disabled, onRun: (target) => runWorkflow("pickup_ready", target) });
+    }
+    if (kind === "logistics" && hasPermission(user, "handover.record")) {
+      actions.push({ label: "Record pickup arrival", disabled, onRun: (target) => runWorkflow("pickup_arrival", target) });
+      actions.push({ label: "Record provider handover", disabled, onRun: (target) => runWorkflow("handover", target) });
+    }
+    if (kind === "logistics" && hasPermission(user, "pickup.collection.record")) {
+      actions.push({ label: "Complete pickup", disabled, onRun: (target) => runWorkflow("pickup_complete", target) });
+    }
+    return actions;
+  }, [batchWorkflowMutation, kind, printMutation, queryClient, selectedRows, user]);
 
   const columns = [
     ...(kind === "orders" || kind === "finance" || kind === "logistics"
@@ -309,7 +407,9 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     },
     { key: "status", header: "Status", render: (row: OrderQueueItem) => <span className="status-chip">{titleCase(row.current_status)}</span> },
     { key: "fulfillment", header: "Fulfillment", render: (row: OrderQueueItem) => row.fulfillment_option_label || row.fulfillment_label || titleCase(row.route_code) },
-    { key: "payment", header: "Payment", render: (row: OrderQueueItem) => `${titleCase(row.payment_state)}${row.verification_status ? ` / ${titleCase(row.verification_status)}` : ""}` },
+    ...(kind === "finance"
+      ? [{ key: "payment", header: "Payment", render: (row: OrderQueueItem) => `${titleCase(row.payment_state)}${row.verification_status ? ` / ${titleCase(row.verification_status)}` : ""}` }]
+      : []),
     { key: "total", header: "Total", render: (row: OrderQueueItem) => money(row.order_total_amount) },
     { key: "latest", header: "Latest event", render: (row: OrderQueueItem) => dateTime(row.latest_operational_event_at) },
   ];
@@ -333,13 +433,8 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
               </button>
             ) : null}
             <BatchMoreActionsDropdown
-              canPrint={kind === "orders" && hasPermission(user, "print_batch.create")}
-              isPrinting={printMutation.isPending}
               rows={selectedRows}
-              onPrint={(rows, target) => {
-                closeContainingDetails(target);
-                printMutation.mutate(rows.map((row) => row.id));
-              }}
+              actions={batchActions}
               onClear={() => setSelected(new Set())}
             />
           </div>
@@ -389,14 +484,27 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
             />
             <div className="table-stack order-queue-main">
               <div className="queue-controls">
-                <form className="search-card" onSubmit={(event) => {
-                  event.preventDefault();
-                  const form = new FormData(event.currentTarget);
-                  setRouteState({ search: String(form.get("search") || ""), offset: 0 });
-                }}>
-                  <input name="search" defaultValue={search} placeholder={kind === "logistics" ? "Search delivery, customer, route, or channel" : kind === "finance" ? "Search order, customer, or payment reference" : "Search order, customer, channel, or route"} />
-                  <button className="dub-button dub-button-outline" type="submit">Search</button>
-                </form>
+                <div className="search-card queue-search-card">
+                  <input
+                    type="search"
+                    value={searchDraft}
+                    onChange={(event) => setSearchDraft(event.target.value)}
+                    placeholder={
+                      kind === "logistics"
+                        ? "Search delivery, customer, route, or channel"
+                        : kind === "finance"
+                          ? "Search order, customer, or payment reference"
+                          : "Search order, customer, channel, or route"
+                    }
+                    aria-label={`Search ${config.title.toLowerCase()}`}
+                  />
+                </div>
+                <FilterDropdown
+                  label="Work"
+                  value={ownerFilter}
+                  filters={WORK_FILTERS}
+                  onChange={(next) => setRouteState({ owner_filter: next, offset: 0 })}
+                />
                 <FilterDropdown
                   label="Fulfillment"
                   value={fulfillment}
@@ -409,6 +517,14 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                     value={serviceLevel}
                     filters={queueData.service_level_filters || []}
                     onChange={(next) => setRouteState({ service_level: next, offset: 0 })}
+                  />
+                ) : null}
+                {kind !== "finance" ? (
+                  <FilterDropdown
+                    label="Route"
+                    value={routeFilter}
+                    filters={queueData.route_filters || []}
+                    onChange={(next) => setRouteState({ route_filter: next, offset: 0 })}
                   />
                 ) : null}
                 <DateFilterDropdown

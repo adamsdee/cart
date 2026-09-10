@@ -7,6 +7,7 @@ from app.api.dependencies import get_db, require_permission
 from app.services.operations import (
     get_overview_queue_counts,
     get_overdue_summary,
+    get_route_breakdown,
 )
 from app.services.token_auth import AuthContext
 
@@ -22,4 +23,5 @@ def overview(
     return {
         **queue_counts,
         "overdue_summary": get_overdue_summary(db, auth=auth),
+        "route_breakdown": get_route_breakdown(db, auth=auth),
     }

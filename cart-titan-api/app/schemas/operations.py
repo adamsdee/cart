@@ -61,6 +61,7 @@ class OrderQueueResponse(BaseModel):
     active_bucket: str
     fulfillment_filters: list[FulfillmentFilterSummary]
     service_level_filters: list[FulfillmentFilterSummary] = []
+    route_filters: list[FulfillmentFilterSummary] = []
     items: list[OrderQueueItem]
     total: int
     limit: int

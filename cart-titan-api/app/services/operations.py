@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import HTTPException, status
-from sqlalchemy import and_, func, not_, or_, select
+from sqlalchemy import and_, case, func, not_, or_, select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -21,6 +21,7 @@ from app.models.operations import (
     HandoverRecord,
     OrderOperation,
     PrintBatch,
+    PrintBatchItem,
     Provider,
     ProviderAssignment,
     ProviderStatusUpdate,
@@ -177,6 +178,15 @@ SERVICE_LEVEL_FILTER_DEFINITIONS = (
     ("same_day", "Same-day"),
 )
 
+ROUTE_FILTER_DEFINITIONS = (
+    ("all", "All routes"),
+    ("lekki_pickup", "Lekki pickup"),
+    ("surulere_pickup", "Surulere pickup"),
+    ("lagos_mainland", "Mainland"),
+    ("lagos_island", "Island"),
+    ("interstate", "Interstate"),
+)
+
 FULFILLMENT_GROUP_LABELS = {
     "delivery": "Delivery",
     "pickup": "Pickup",
@@ -185,6 +195,7 @@ FULFILLMENT_GROUP_LABELS = {
 
 PICKUP_READINESS_POLICIES = frozenset({"immediate", "arrival_required", "deposit_required"})
 PICKUP_AVAILABILITY_EVENT_TYPES = frozenset({"pickup_available", "pickup_arrived_at_location", "locker_deposited"})
+OVERDUE_CANDIDATE_STATUSES = frozenset({"needs_printing", "ready_to_pack", "picked", "ready", "in_progress"})
 
 
 @dataclass(frozen=True)
@@ -214,17 +225,11 @@ class FulfillmentDisplayContext:
 def get_overview_queue_counts(db: Session, *, auth: AuthContext) -> dict[str, int]:
     order_counts: dict[str, int] = {}
     if can_access_orders_workspace(auth):
-        order_counts = {
-            key: _count_operations(db, [_order_bucket_clause(key)])
-            for key in _visible_order_buckets(auth)
-        }
+        order_counts = _count_bucket_clauses(db, {key: _order_bucket_clause(key) for key in _visible_order_buckets(auth)})
 
     delivery_counts: dict[str, int] = {}
     if can_access_logistics_workspace(auth):
-        delivery_counts = {
-            key: _count_operations(db, [_delivery_bucket_clause(key)])
-            for key in DELIVERY_QUEUE_BUCKETS
-        }
+        delivery_counts = _count_bucket_clauses(db, {key: _delivery_bucket_clause(key) for key in DELIVERY_QUEUE_BUCKETS})
 
     return {
         "ready_to_pack": order_counts.get("ready_to_pack", 0),
@@ -232,6 +237,17 @@ def get_overview_queue_counts(db: Session, *, auth: AuthContext) -> dict[str, in
         "ready": order_counts.get("ready", 0),
         "in_progress": delivery_counts.get("in_progress", 0),
         "needs_attention": delivery_counts.get("needs_attention", 0) + order_counts.get("needs_resolution", 0),
+    }
+
+
+def get_route_breakdown(db: Session, *, auth: AuthContext) -> dict:
+    if not (can_access_orders_workspace(auth) or can_access_logistics_workspace(auth)):
+        return {"total": 0, "items": []}
+    keys = ("lagos_mainland", "lagos_island", "interstate")
+    counts = _count_route_filters(db, [], keys=keys)
+    return {
+        "total": sum(counts.get(key, 0) for key in keys),
+        "items": [FulfillmentFilterSummary(key=key, label=label, count=counts.get(key, 0)) for key, label in ROUTE_FILTER_DEFINITIONS if key in keys],
     }
 
 
@@ -391,6 +407,88 @@ def _operation_service_level_clauses(requested: tuple[str, ...]) -> list:
     return [or_(*clauses)] if clauses else []
 
 
+def _operation_route_filter_clauses(requested: tuple[str, ...]) -> list:
+    if "all" in requested:
+        return []
+    clauses = [_route_filter_clause_for_key(key) for key in requested]
+    clauses = [clause for clause in clauses if clause is not None]
+    return [or_(*clauses)] if clauses else []
+
+
+def _operation_owner_filter_clauses(auth: AuthContext, owner_filter: str) -> list:
+    if owner_filter == "all_work":
+        return []
+    actor = auth.email.casefold()
+    return [
+        or_(
+            select(PrintBatch.id)
+            .join(PrintBatchItem, PrintBatchItem.print_batch_id == PrintBatch.id)
+            .where(PrintBatchItem.order_operation_id == OrderOperation.id, func.lower(PrintBatch.printed_by) == actor)
+            .exists(),
+            select(FulfillmentEvent.id)
+            .where(FulfillmentEvent.order_operation_id == OrderOperation.id, func.lower(FulfillmentEvent.actor_ref) == actor)
+            .exists(),
+            select(QualityCheck.id)
+            .where(QualityCheck.order_operation_id == OrderOperation.id, func.lower(QualityCheck.checked_by) == actor)
+            .exists(),
+            select(HandoverRecord.id)
+            .where(HandoverRecord.order_operation_id == OrderOperation.id, func.lower(HandoverRecord.handed_over_by) == actor)
+            .exists(),
+        )
+    ]
+
+
+def _normalize_owner_filter(value: str | None) -> str:
+    normalized = str(value or "all_work").strip().lower()
+    if normalized not in {"all_work", "my_work"}:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="unknown owner filter")
+    return normalized
+
+
+def _pickup_location_clause(token: str):
+    return and_(
+        _route_text_clause(token),
+        and_(
+            or_(
+                OrderOperation.service_level_code.in_(("pickup", "locker")),
+                FulfillmentRoute.provider_fulfillment_method_code.in_(("store_pickup", "provider_pickup", "locker_pickup")),
+                FulfillmentRoute.handover_mode.in_(("pickup", "provider_pickup")),
+            )
+        ),
+    )
+
+
+def _route_text_clause(token: str):
+    pattern = f"%{token.strip().lower()}%"
+    return or_(
+        func.lower(func.coalesce(OrderOperation.route_code, "")).like(pattern),
+        func.lower(func.coalesce(OrderOperation.coverage_code, "")).like(pattern),
+        func.lower(func.coalesce(OrderOperation.delivery_area_code, "")).like(pattern),
+        func.lower(func.coalesce(OrderOperation.pickup_location_code, "")).like(pattern),
+        func.lower(func.coalesce(OrderOperation.pickup_location_label, "")).like(pattern),
+    )
+
+
+def _route_filter_clause_for_key(key: str):
+    if key == "lekki_pickup":
+        return _pickup_location_clause("lekki")
+    if key == "surulere_pickup":
+        return _pickup_location_clause("surulere")
+    if key == "lagos_mainland":
+        return _route_text_clause("mainland")
+    if key == "lagos_island":
+        return _route_text_clause("island")
+    if key == "interstate":
+        return or_(
+            _route_text_clause("interstate"),
+            and_(
+                OrderOperation.state_code.is_not(None),
+                func.lower(OrderOperation.state_code).notin_(("la", "lagos", "ng-la")),
+            ),
+        )
+    return None
+
+
 def _count_operations(db: Session, clauses: list, *, join_fulfillment_route: bool = False) -> int:
     stmt = select(func.count()).select_from(OrderOperation)
     if join_fulfillment_route:
@@ -398,6 +496,17 @@ def _count_operations(db: Session, clauses: list, *, join_fulfillment_route: boo
     if clauses:
         stmt = stmt.where(*clauses)
     return int(db.scalar(stmt) or 0)
+
+
+def _count_bucket_clauses(db: Session, bucket_clauses: dict[str, object]) -> dict[str, int]:
+    if not bucket_clauses:
+        return {}
+    expressions = [
+        func.coalesce(func.sum(case((clause, 1), else_=0)), 0).label(key)
+        for key, clause in bucket_clauses.items()
+    ]
+    row = db.execute(select(*expressions).select_from(OrderOperation)).mappings().one()
+    return {key: int(row[key] or 0) for key in bucket_clauses}
 
 
 def _list_operations_page(
@@ -429,6 +538,10 @@ def _empty_service_level_counts() -> dict[str, int]:
     return {key: 0 for key, _ in SERVICE_LEVEL_FILTER_DEFINITIONS}
 
 
+def _empty_route_counts() -> dict[str, int]:
+    return {key: 0 for key, _ in ROUTE_FILTER_DEFINITIONS}
+
+
 def _count_fulfillment_filters(db: Session, clauses: list) -> dict[str, int]:
     counts = _empty_fulfillment_counts()
     rows = db.execute(
@@ -456,6 +569,28 @@ def _count_service_level_filters(db: Session, clauses: list) -> dict[str, int]:
     return counts
 
 
+def _count_route_filters(db: Session, clauses: list, *, keys: tuple[str, ...] | None = None) -> dict[str, int]:
+    counts = _empty_route_counts()
+    selected_keys = keys or tuple(key for key, _ in ROUTE_FILTER_DEFINITIONS if key != "all")
+    expressions = [func.count(OrderOperation.id).label("all")]
+    expressions.extend(
+        func.coalesce(func.sum(case((_route_filter_clause_for_key(key), 1), else_=0)), 0).label(key)
+        for key in selected_keys
+    )
+    stmt = (
+        select(*expressions)
+        .select_from(OrderOperation)
+        .outerjoin(FulfillmentRoute, OrderOperation.route_code == FulfillmentRoute.route_code)
+    )
+    if clauses:
+        stmt = stmt.where(*clauses)
+    row = db.execute(stmt).mappings().one()
+    counts["all"] = int(row["all"] or 0)
+    for key in selected_keys:
+        counts[key] = int(row[key] or 0)
+    return counts
+
+
 def list_orders_queue(
     db: Session,
     *,
@@ -464,11 +599,20 @@ def list_orders_queue(
     search: str | None = None,
     fulfillment: str | None = None,
     service_level: str | None = None,
+    route_filter: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    owner_filter: str = "all_work",
     limit: int = 100,
     offset: int = 0,
-) -> tuple[list[QueueBucketSummary], list[OrderQueueItem], int, list[FulfillmentFilterSummary], list[FulfillmentFilterSummary]]:
+) -> tuple[
+    list[QueueBucketSummary],
+    list[OrderQueueItem],
+    int,
+    list[FulfillmentFilterSummary],
+    list[FulfillmentFilterSummary],
+    list[FulfillmentFilterSummary],
+]:
     if bucket in FINANCE_QUEUE_BUCKETS:
         return list_finance_orders_queue(
             db,
@@ -477,8 +621,10 @@ def list_orders_queue(
             search=search,
             fulfillment=fulfillment,
             service_level=service_level,
+            route_filter=route_filter,
             date_from=date_from,
             date_to=date_to,
+            owner_filter=owner_filter,
             limit=limit,
             offset=offset,
         )
@@ -488,8 +634,13 @@ def list_orders_queue(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     normalized_fulfillment = _normalize_fulfillment_filter(fulfillment)
     normalized_service_level = _normalize_service_level_filter(service_level)
+    normalized_route_filter = _normalize_route_filter(route_filter)
+    normalized_owner_filter = _normalize_owner_filter(owner_filter)
     visible_buckets = _visible_order_buckets(auth)
-    base_clauses = _operation_base_clauses(search=search, date_from=date_from, date_to=date_to)
+    base_clauses = [
+        *_operation_base_clauses(search=search, date_from=date_from, date_to=date_to),
+        *_operation_owner_filter_clauses(auth, normalized_owner_filter),
+    ]
     counts = {
         key: _count_operations(db, [*base_clauses, _order_bucket_clause(key)])
         for key in visible_buckets
@@ -498,15 +649,19 @@ def list_orders_queue(
     bucket_clauses = [*base_clauses, _order_bucket_clause(bucket)]
     fulfillment_counts = _count_fulfillment_filters(db, bucket_clauses) if bucket in visible_buckets else _empty_fulfillment_counts()
     service_level_counts = _count_service_level_filters(db, bucket_clauses) if bucket in visible_buckets else _empty_service_level_counts()
+    route_counts = _count_route_filters(db, bucket_clauses) if bucket in visible_buckets else _empty_route_counts()
     fulfillment_clauses = _operation_fulfillment_clauses(normalized_fulfillment)
+    route_clauses = _operation_route_filter_clauses(normalized_route_filter)
     filtered_clauses = [
         *bucket_clauses,
         *fulfillment_clauses,
         *_operation_service_level_clauses(normalized_service_level),
+        *route_clauses,
     ]
-    total = _count_operations(db, filtered_clauses, join_fulfillment_route=bool(fulfillment_clauses)) if bucket in visible_buckets else 0
+    join_fulfillment_route = bool(fulfillment_clauses or route_clauses)
+    total = _count_operations(db, filtered_clauses, join_fulfillment_route=join_fulfillment_route) if bucket in visible_buckets else 0
     operations = (
-        _list_operations_page(db, filtered_clauses, limit=limit, offset=offset, join_fulfillment_route=bool(fulfillment_clauses))
+        _list_operations_page(db, filtered_clauses, limit=limit, offset=offset, join_fulfillment_route=join_fulfillment_route)
         if bucket in visible_buckets
         else []
     )
@@ -535,6 +690,7 @@ def list_orders_queue(
         total,
         _build_fulfillment_filter_summaries(fulfillment_counts),
         _build_service_level_filter_summaries(service_level_counts),
+        _build_route_filter_summaries(route_counts),
     )
 
 
@@ -546,26 +702,42 @@ def list_finance_orders_queue(
     search: str | None = None,
     fulfillment: str | None = None,
     service_level: str | None = None,
+    route_filter: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    owner_filter: str = "all_work",
     limit: int = 100,
     offset: int = 0,
-) -> tuple[list[QueueBucketSummary], list[OrderQueueItem], int, list[FulfillmentFilterSummary], list[FulfillmentFilterSummary]]:
+) -> tuple[
+    list[QueueBucketSummary],
+    list[OrderQueueItem],
+    int,
+    list[FulfillmentFilterSummary],
+    list[FulfillmentFilterSummary],
+    list[FulfillmentFilterSummary],
+]:
     if bucket not in FINANCE_QUEUE_BUCKETS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown queue bucket")
     if not _can_view_finance_lane(auth):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
 
-    operations = _filter_operations_by_placed_date(list_order_operations(db, search=search), date_from=date_from, date_to=date_to)
+    normalized_owner_filter = _normalize_owner_filter(owner_filter)
+    owner_clauses = _operation_owner_filter_clauses(auth, normalized_owner_filter)
+    if owner_clauses:
+        operations = list(db.scalars(select(OrderOperation).where(*_operation_base_clauses(search=search, date_from=date_from, date_to=date_to), *owner_clauses)))
+    else:
+        operations = _filter_operations_by_placed_date(list_order_operations(db, search=search), date_from=date_from, date_to=date_to)
     contexts = list_contexts_for_operations(db, operations)
     normalized_fulfillment = _normalize_fulfillment_filter(fulfillment)
     normalized_service_level = _normalize_service_level_filter(service_level)
+    normalized_route_filter = _normalize_route_filter(route_filter)
 
     counts = {"finance_all": 0, "finance_review": 0}
     for key in FINANCE_QUEUE_BUCKETS[2:]:
         counts[key] = 0
     fulfillment_counts = {key: 0 for key, _ in FULFILLMENT_FILTER_DEFINITIONS}
     service_level_counts = {key: 0 for key, _ in SERVICE_LEVEL_FILTER_DEFINITIONS}
+    route_counts = {key: 0 for key, _ in ROUTE_FILTER_DEFINITIONS}
     items: list[OrderQueueItem] = []
     total = 0
     route_cache: dict[str, FulfillmentRoute | None] = {}
@@ -597,6 +769,12 @@ def list_finance_orders_queue(
             service_level_counts[service_level_key] = service_level_counts.get(service_level_key, 0) + 1
         if not _matches_service_level_filter(operation.service_level_code, normalized_service_level):
             continue
+        route_keys = _route_filter_keys(operation)
+        route_counts["all"] += 1
+        for route_key in route_keys:
+            route_counts[route_key] = route_counts.get(route_key, 0) + 1
+        if not _matches_route_filter(route_keys, normalized_route_filter):
+            continue
         total += 1
         if total <= offset or len(items) >= limit:
             continue
@@ -612,6 +790,7 @@ def list_finance_orders_queue(
         total,
         _build_fulfillment_filter_summaries(fulfillment_counts),
         _build_service_level_filter_summaries(service_level_counts),
+        _build_route_filter_summaries(route_counts),
     )
 
 
@@ -623,18 +802,32 @@ def list_deliveries_queue(
     search: str | None = None,
     fulfillment: str | None = None,
     service_level: str | None = None,
+    route_filter: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    owner_filter: str = "all_work",
     limit: int = 100,
     offset: int = 0,
-) -> tuple[list[QueueBucketSummary], list[OrderQueueItem], int, list[FulfillmentFilterSummary], list[FulfillmentFilterSummary]]:
+) -> tuple[
+    list[QueueBucketSummary],
+    list[OrderQueueItem],
+    int,
+    list[FulfillmentFilterSummary],
+    list[FulfillmentFilterSummary],
+    list[FulfillmentFilterSummary],
+]:
     if bucket not in DELIVERY_QUEUE_BUCKETS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown delivery bucket")
     if not can_access_logistics_workspace(auth):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     normalized_fulfillment = _normalize_fulfillment_filter(fulfillment)
     normalized_service_level = _normalize_service_level_filter(service_level)
-    base_clauses = _operation_base_clauses(search=search, date_from=date_from, date_to=date_to)
+    normalized_route_filter = _normalize_route_filter(route_filter)
+    normalized_owner_filter = _normalize_owner_filter(owner_filter)
+    base_clauses = [
+        *_operation_base_clauses(search=search, date_from=date_from, date_to=date_to),
+        *_operation_owner_filter_clauses(auth, normalized_owner_filter),
+    ]
     counts = {
         key: _count_operations(db, [*base_clauses, _delivery_bucket_clause(key)])
         for key in DELIVERY_QUEUE_BUCKETS
@@ -642,14 +835,18 @@ def list_deliveries_queue(
     bucket_clauses = [*base_clauses, _delivery_bucket_clause(bucket)]
     fulfillment_counts = _count_fulfillment_filters(db, bucket_clauses)
     service_level_counts = _count_service_level_filters(db, bucket_clauses)
+    route_counts = _count_route_filters(db, bucket_clauses)
     fulfillment_clauses = _operation_fulfillment_clauses(normalized_fulfillment)
+    route_clauses = _operation_route_filter_clauses(normalized_route_filter)
     filtered_clauses = [
         *bucket_clauses,
         *fulfillment_clauses,
         *_operation_service_level_clauses(normalized_service_level),
+        *route_clauses,
     ]
-    total = _count_operations(db, filtered_clauses, join_fulfillment_route=bool(fulfillment_clauses))
-    operations = _list_operations_page(db, filtered_clauses, limit=limit, offset=offset, join_fulfillment_route=bool(fulfillment_clauses))
+    join_fulfillment_route = bool(fulfillment_clauses or route_clauses)
+    total = _count_operations(db, filtered_clauses, join_fulfillment_route=join_fulfillment_route)
+    operations = _list_operations_page(db, filtered_clauses, limit=limit, offset=offset, join_fulfillment_route=join_fulfillment_route)
     contexts = list_contexts_for_operations(db, operations)
     route_cache: dict[str, FulfillmentRoute | None] = {}
     area_cache: dict[tuple[str, str], DeliveryArea | None] = {}
@@ -676,6 +873,7 @@ def list_deliveries_queue(
         total,
         _build_fulfillment_filter_summaries(fulfillment_counts),
         _build_service_level_filter_summaries(service_level_counts),
+        _build_route_filter_summaries(route_counts),
     )
 
 
@@ -793,15 +991,22 @@ def lookup_pickup_workspace_order(db: Session, *, order_reference: str) -> Picku
 
 
 def get_overdue_summary(db: Session, *, auth: AuthContext) -> dict:
-    operations = list_order_operations(db)
+    operations = list(
+        db.scalars(
+            select(OrderOperation)
+            .where(OrderOperation.current_status.in_(tuple(OVERDUE_CANDIDATE_STATUSES)))
+            .order_by(OrderOperation.latest_operational_event_at.desc(), OrderOperation.created_at.desc())
+        )
+    )
     contexts = list_contexts_for_operations(db, operations)
     scope = _overdue_workspace_scope(auth)
     allowed_reason_codes = None if scope == "system" else OVERDUE_WORKSPACE_LABELS[scope]
     counts: dict[str, dict[str, int | str]] = {}
+    same_day_policy_cache: dict[str, SameDayEligibilityPolicy | None] = {}
 
     for operation in operations:
         context = contexts[operation.id]
-        overdue = _compute_overdue_state(db, context)
+        overdue = _compute_overdue_state(db, context, same_day_policy_cache=same_day_policy_cache)
         if overdue is None:
             continue
         if allowed_reason_codes is not None and overdue.reason_code not in allowed_reason_codes:
@@ -2137,6 +2342,10 @@ def _build_service_level_filter_summaries(counts: dict[str, int]) -> list[Fulfil
     return [FulfillmentFilterSummary(key=key, label=label, count=counts.get(key, 0)) for key, label in SERVICE_LEVEL_FILTER_DEFINITIONS]
 
 
+def _build_route_filter_summaries(counts: dict[str, int]) -> list[FulfillmentFilterSummary]:
+    return [FulfillmentFilterSummary(key=key, label=label, count=counts.get(key, 0)) for key, label in ROUTE_FILTER_DEFINITIONS]
+
+
 def _format_delivery_address_label(operation: OrderOperation) -> str | None:
     parts = [
         operation.delivery_address_line_1,
@@ -2187,6 +2396,54 @@ def _service_level_filter_key(service_level_code: str | None) -> str | None:
 
 def _matches_service_level_filter(service_level_code: str | None, requested: tuple[str, ...]) -> bool:
     return "all" in requested or _service_level_filter_key(service_level_code) in requested
+
+
+def _normalize_route_filter(value: str | None) -> tuple[str, ...]:
+    allowed = {key for key, _ in ROUTE_FILTER_DEFINITIONS}
+    selected = tuple(
+        dict.fromkeys(
+            part.strip().lower()
+            for part in str(value or "").split(",")
+            if part.strip().lower() in allowed and part.strip().lower() != "all"
+        )
+    )
+    return selected or ("all",)
+
+
+def _matches_route_filter(route_keys: set[str], requested: tuple[str, ...]) -> bool:
+    return "all" in requested or any(key in route_keys for key in requested)
+
+
+def _route_filter_keys(operation: OrderOperation) -> set[str]:
+    keys: set[str] = set()
+    haystack = " ".join(
+        str(value or "").strip().lower()
+        for value in (
+            operation.route_code,
+            operation.coverage_code,
+            operation.delivery_area_code,
+            operation.pickup_location_code,
+            operation.pickup_location_label,
+            operation.state_code,
+        )
+    )
+    is_pickup = (
+        operation.service_level_code in {"pickup", "locker"}
+        or "pickup" in haystack
+        or "locker" in haystack
+    )
+    if is_pickup and "lekki" in haystack:
+        keys.add("lekki_pickup")
+    if is_pickup and "surulere" in haystack:
+        keys.add("surulere_pickup")
+    if "mainland" in haystack:
+        keys.add("lagos_mainland")
+    if "island" in haystack:
+        keys.add("lagos_island")
+    normalized_state = str(operation.state_code or "").strip().lower()
+    if "interstate" in haystack or (normalized_state and normalized_state not in {"la", "lagos", "ng-la"}):
+        keys.add("interstate")
+    return keys
 
 
 def _filter_operations_by_placed_date(
@@ -2384,7 +2641,12 @@ def _derive_settlement_status(payment_snapshot: PaymentTransactionSnapshot | Non
     return None
 
 
-def _compute_overdue_state(db: Session, context: OrderOperationContext) -> OverdueState | None:
+def _compute_overdue_state(
+    db: Session,
+    context: OrderOperationContext,
+    *,
+    same_day_policy_cache: dict[str, SameDayEligibilityPolicy | None] | None = None,
+) -> OverdueState | None:
     operation = context.operation
     now = datetime.now(UTC)
     pre_ready_statuses = {"needs_printing", "ready_to_pack", "picked"}
@@ -2402,7 +2664,7 @@ def _compute_overdue_state(db: Session, context: OrderOperationContext) -> Overd
         return None
 
     if operation.service_level_code == "same_day":
-        policy = _resolve_same_day_policy(db, operation)
+        policy = _resolve_same_day_policy_cached(db, operation, same_day_policy_cache)
         if operation.placed_at and policy is not None:
             packing_target = _same_day_cutoff_target(_as_utc(operation.placed_at), policy.cutoff_time_local)
             if operation.current_status in pre_ready_statuses and now > packing_target:
@@ -2688,6 +2950,22 @@ def _resolve_same_day_policy(db: Session, operation: OrderOperation) -> SameDayE
         .order_by(SameDayEligibilityPolicy.updated_at.desc())
         .first()
     )
+
+
+def _resolve_same_day_policy_cached(
+    db: Session,
+    operation: OrderOperation,
+    cache: dict[str, SameDayEligibilityPolicy | None] | None,
+) -> SameDayEligibilityPolicy | None:
+    if cache is None:
+        return _resolve_same_day_policy(db, operation)
+    if operation.same_day_policy_version_used:
+        key = f"policy:{operation.same_day_policy_version_used}"
+    else:
+        key = "active:uby:same_day"
+    if key not in cache:
+        cache[key] = _resolve_same_day_policy(db, operation)
+    return cache[key]
 
 
 def _same_day_cutoff_target(placed_at: datetime, cutoff_time_local: str) -> datetime:

@@ -65,6 +65,7 @@ export type QueueResponse = {
   active_bucket: string;
   fulfillment_filters: FulfillmentFilter[];
   service_level_filters?: ServiceLevelFilter[];
+  route_filters?: ServiceLevelFilter[];
   items: OrderQueueItem[];
   total: number;
   limit: number;
@@ -269,6 +270,10 @@ export type OverviewResponse = {
     scope?: string;
     total?: number;
     items?: Array<{ label?: string; count?: number; reason_code?: string }>;
+  };
+  route_breakdown?: {
+    total?: number;
+    items?: Array<{ key?: string; label?: string; count?: number }>;
   };
 };
 
