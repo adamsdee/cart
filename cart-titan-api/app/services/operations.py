@@ -338,6 +338,7 @@ def _order_bucket_clause(bucket: str):
             OrderOperation.current_status.notin_(("needs_reconciliation", "finance_review", "picked", "ready", "ready_to_pack")),
             OrderOperation.current_status.notin_(tuple(TERMINAL_ORDER_STATUSES)),
             no_open_resolution,
+            _commercial_clearance_clause(),
             not_(_delivery_mapping_blocked_clause()),
         )
     return OrderOperation.current_status == bucket
