@@ -761,6 +761,7 @@ def test_ymir_ingest_repairs_terminal_order_snapshot_without_reopening_work() ->
         currency_code="NGN",
         order_total_amount=6500,
         checkout_delivery_charge_amount=6500,
+        latest_operational_event_at=datetime.fromisoformat("2026-09-09T15:00:00+00:00"),
         active_attempt_key="woocommerce:524806:1",
     )
     session.add(operation)
@@ -812,6 +813,7 @@ def test_ymir_ingest_repairs_terminal_order_snapshot_without_reopening_work() ->
     assert operation.current_status == "closed"
     assert operation.payment_state == "cleared"
     assert operation.is_actionable is False
+    assert operation.latest_operational_event_at.isoformat() == "2026-09-09T15:00:00"
     assert operation.order_total_amount == Decimal("45062.47")
     assert [(line.sku, line.quantity_ordered, line.product_name_snapshot) for line in lines] == [
         ("BB-A-329407", 1, "ACWELL Licorice pH Balancing Cleansing Toner 300ml"),

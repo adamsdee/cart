@@ -322,7 +322,7 @@ def _update_existing_operation_from_ymir(
         operation.currency_code = currency_code
         updated = True
 
-    if occurred_at is not None and operation.latest_operational_event_at != occurred_at:
+    if occurred_at is not None and _is_after_latest_operational_event(operation, occurred_at):
         operation.latest_operational_event_at = occurred_at
         updated = True
 
@@ -385,6 +385,17 @@ def _maybe_auto_submit_fez_from_woo_completed(db: Session, *, operation: OrderOp
         auto_submit_fez_locker_order(db, operation=operation, actor_ref="woocommerce_order_completed")
     except Exception:
         logger.exception("FEZ locker auto-submit from Woo completed failed for operation %s", operation.id)
+
+
+def _is_after_latest_operational_event(operation: OrderOperation, occurred_at: datetime) -> bool:
+    current = operation.latest_operational_event_at
+    if current is None:
+        return True
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC)
+    if occurred_at.tzinfo is None:
+        occurred_at = occurred_at.replace(tzinfo=UTC)
+    return current < occurred_at
 
 
 def _is_woo_completed_ingest(*, payload: dict, envelope: dict) -> bool:
