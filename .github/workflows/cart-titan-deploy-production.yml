@@ -91,7 +91,7 @@ jobs:
           platforms: linux/amd64
           push: true
           build-args: |
-            VITE_CART_TITAN_API_URL=https://orders.buybetter.ng/api
+            VITE_CART_TITAN_API_URL=/api
           tags: |
             ghcr.io/adminbuybetter/cart-titan-web:${{ env.IMAGE_TAG }}
             ghcr.io/adminbuybetter/cart-titan-web:latest

@@ -9,7 +9,7 @@ COPY index.html /app/
 COPY tsconfig.json vite.config.ts /app/
 COPY src /app/src
 
-ARG VITE_CART_TITAN_API_URL=https://orders.buybetter.ng/api
+ARG VITE_CART_TITAN_API_URL=/api
 ENV VITE_CART_TITAN_API_URL=${VITE_CART_TITAN_API_URL}
 
 RUN pnpm build
