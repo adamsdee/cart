@@ -785,11 +785,74 @@ def test_packing_slip_pdf_rejects_oversized_batch() -> None:
 
         response = processor.post(
             "/orders/packing-slips/pdf",
-            json={"order_operation_ids": [str(operation.id)] * 51, "record_print_batch": False},
+            json={"order_operation_ids": [str(operation.id)] * 101, "record_print_batch": False},
         )
 
         assert response.status_code == 413
-        assert response.json()["detail"] == "packing slip batch exceeds limit of 50 orders"
+        assert response.json()["detail"] == "packing slip batch exceeds limit of 100 orders"
+
+
+def test_order_queue_lists_newest_placed_order_first_even_when_operational_timestamps_match() -> None:
+    with _build_session() as session:
+        older = _seed_foundation(session)
+        session.add(
+            FulfillmentRoute(
+                route_code="lekki_pickup",
+                route_name="Lekki Pickup",
+                handover_mode="pickup",
+                provider_fulfillment_method_code="store_pickup",
+            )
+        )
+        older.external_order_ref = "WOO-OLDER-PICKUP"
+        older.route_code = "lekki_pickup"
+        older.service_level_code = "pickup"
+        older.placed_at = datetime(2026, 9, 10, 8, 0, tzinfo=UTC)
+        older.latest_operational_event_at = datetime(2026, 9, 10, 10, 0, tzinfo=UTC)
+
+        newer = OrderOperation(
+            external_order_ref="WOO-NEWER-PICKUP",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="lekki_pickup",
+            service_level_code="pickup",
+            coverage_code="lagos_island",
+            delivery_area_code="lekki",
+            state_code="LA",
+            pickup_location_code="lekki",
+            pickup_location_label="Lekki store",
+            current_status="needs_printing",
+            payment_state="cleared",
+            is_actionable=True,
+            customer_name_snapshot="Newer Pickup Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("15000.00"),
+            placed_at=datetime(2026, 9, 10, 9, 0, tzinfo=UTC),
+            latest_operational_event_at=older.latest_operational_event_at,
+        )
+        session.add(newer)
+        session.flush()
+        session.add(
+            OrderOperationLine(
+                order_operation_id=newer.id,
+                sku="SKU-NEWER",
+                product_name_snapshot="Newer Product",
+                quantity_ordered=1,
+                unit_price_amount=Decimal("15000.00"),
+                line_total_amount=Decimal("15000.00"),
+            )
+        )
+        session.commit()
+
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        queue = processor.get("/orders?bucket=needs_printing&route_filter=lekki_pickup")
+
+        assert queue.status_code == 200
+        assert [row["external_order_ref"] for row in queue.json()["items"][:2]] == [
+            "WOO-NEWER-PICKUP",
+            "WOO-OLDER-PICKUP",
+        ]
 
 
 def test_qc_rework_returns_picked_order_to_ready_to_pack() -> None:

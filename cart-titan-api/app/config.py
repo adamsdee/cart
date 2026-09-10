@@ -36,7 +36,7 @@ class RuntimeSettings(BaseSettings):
     interstate_provider_rate_card_enabled: bool = True
     cache_redis_url: str | None = None
     cache_redis_ttl_seconds: int = 900
-    packing_slip_max_batch_size: int = 50
+    packing_slip_max_batch_size: int = 100
     auth_seed_admin_email: str | None = None
     auth_seed_admin_name: str = "Cart Titan Head Ops"
     auth_seed_admin_password: str | None = None

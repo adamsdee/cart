@@ -524,7 +524,11 @@ def _list_operations_page(
     return list(
         db.scalars(
             stmt.where(*clauses)
-            .order_by(OrderOperation.latest_operational_event_at.desc(), OrderOperation.created_at.desc())
+            .order_by(
+                OrderOperation.placed_at.desc().nullslast(),
+                OrderOperation.latest_operational_event_at.desc(),
+                OrderOperation.created_at.desc(),
+            )
             .limit(limit)
             .offset(offset)
         )
