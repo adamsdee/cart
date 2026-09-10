@@ -270,6 +270,41 @@ def test_login_me_and_orders_queue_are_role_gated() -> None:
         assert blocked.status_code == 403
 
 
+def test_needs_printing_queue_only_counts_commercially_cleared_orders() -> None:
+    with _build_session() as session:
+        cleared_operation = _seed_foundation(session)
+        pending_operation = OrderOperation(
+            external_order_ref="WOO-PENDING-PRINT-1",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="standard_delivery",
+            service_level_code="standard",
+            coverage_code="lagos_mainland",
+            delivery_area_code="yaba",
+            state_code="LA",
+            current_status="needs_printing",
+            payment_state="pending",
+            is_actionable=False,
+            customer_name_snapshot="Pending Payment Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("12000.00"),
+            latest_operational_event_at=datetime.now(UTC) - timedelta(minutes=5),
+        )
+        session.add(pending_operation)
+        session.commit()
+
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        queue = processor.get("/orders?bucket=needs_printing")
+        assert queue.status_code == 200
+        body = queue.json()
+        assert body["total"] == 1
+        needs_printing_bucket = next(row for row in body["buckets"] if row["key"] == "needs_printing")
+        assert needs_printing_bucket["count"] == 1
+        assert [row["id"] for row in body["items"]] == [str(cleared_operation.id)]
+
+
 def test_missing_delivery_mapping_moves_to_reconciliation_until_customer_service_fixes_it() -> None:
     with _build_session() as session:
         operation = _seed_foundation(session)
@@ -1532,7 +1567,10 @@ def test_payment_verified_refund_case_requires_finance_and_closes_after_effect()
 
         held = processor.get("/orders?bucket=needs_printing")
         assert held.status_code == 200
-        assert held.json()["items"][0]["blocked_reason"] == "This order cannot move forward because payment is still on hold."
+        held_body = held.json()
+        assert held_body["items"] == []
+        held_needs_printing_bucket = next(row for row in held_body["buckets"] if row["key"] == "needs_printing")
+        assert held_needs_printing_bucket["count"] == 0
 
         payment = finance.post(
             f"/orders/{operation.id}/payment-snapshots",

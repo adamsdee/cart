@@ -229,7 +229,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const ownerFilter = params.get("owner_filter") || "";
   const dateFrom = params.get("date_from") || "";
   const dateTo = params.get("date_to") || "";
-  const limit = Number(params.get("limit") || 25);
+  const limit = Number(params.get("limit") || 100);
   const offset = Number(params.get("offset") || 0);
   const [quickPickOpen, setQuickPickOpen] = useState(false);
   const [quickPickFeedback, setQuickPickFeedback] = useState("");
