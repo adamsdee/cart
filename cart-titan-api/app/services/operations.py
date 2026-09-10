@@ -112,7 +112,6 @@ QUEUE_LABELS = {
     "finance_review": "Finance Review",
     "in_progress": "In Progress",
     "needs_attention": "Needs Attention",
-    "completed": "Completed",
 }
 
 QUEUE_OWNER_ROLES = {
@@ -123,10 +122,10 @@ QUEUE_OWNER_ROLES = {
     "ready": ["Logistics"],
     "needs_resolution": ["CS", "OP lead", "Logistics lead"],
     "completed": ["OP", "Logistics", "CS"],
-    "cancelled": ["CS", "Finance", "OP lead"],
+    "cancelled": ["CS", "Logistics lead", "Finance", "OP lead"],
     "refunded": ["Finance", "CS"],
     "returned": ["Logistics", "CS", "Finance"],
-    "closed": ["OP lead", "Finance", "Head Ops"],
+    "closed": ["OP lead", "Logistics lead", "Finance", "Head Ops"],
     "finance_review": ["Finance"],
     "finance_all": ["Finance"],
     "payment_mismatch": ["Finance"],
@@ -146,7 +145,7 @@ QUEUE_ALLOWED_ACTIONS = {
     "ready": ["Assign provider", "Send pickup email", "Record handover"],
     "needs_resolution": ["Create/resolve case", "Send to finance"],
     "completed": ["View audit", "Customer follow-up"],
-    "cancelled": ["View source reason", "Refund review"],
+    "cancelled": ["View source reason", "Refund review", "Confirm no handover"],
     "refunded": ["View refund evidence"],
     "returned": ["Review return", "Refund/exchange case"],
     "closed": ["View resolution audit"],
@@ -428,6 +427,12 @@ def _delivery_bucket_clause(bucket: str):
         return OrderOperation.current_status.in_(tuple(DELIVERY_ATTENTION_STATUSES))
     if bucket == "completed":
         return OrderOperation.current_status.in_(("delivered", "pickup_completed"))
+    if bucket == "cancelled":
+        return OrderOperation.current_status == "cancelled_complete"
+    if bucket == "returned":
+        return OrderOperation.current_status == "returned_complete"
+    if bucket == "closed":
+        return OrderOperation.current_status == "closed"
     return OrderOperation.current_status == bucket
 
 
@@ -2462,6 +2467,12 @@ def classify_delivery_bucket(context: OrderOperationContext) -> ClassifiedOperat
         return ClassifiedOperation("needs_attention", None)
     if operation.current_status in {"delivered", "pickup_completed"}:
         return ClassifiedOperation("completed", None)
+    if operation.current_status == "cancelled_complete":
+        return ClassifiedOperation("cancelled", None)
+    if operation.current_status == "returned_complete":
+        return ClassifiedOperation("returned", None)
+    if operation.current_status == "closed":
+        return ClassifiedOperation("closed", None)
     return None
 
 

@@ -54,7 +54,7 @@ jobs:
       api_digest: ${{ steps.build_api.outputs.digest }}
       web_digest: ${{ steps.build_web.outputs.digest }}
     env:
-      IMAGE_TAG: ${{ github.sha }}
+      IMAGE_TAG: staging-${{ github.sha }}
 
     steps:
       - name: Checkout
@@ -105,7 +105,8 @@ jobs:
       contents: read
       packages: read
     env:
-      IMAGE_TAG: ${{ github.sha }}
+      IMAGE_TAG: staging-${{ github.sha }}
+      BUILD_GIT_SHA: ${{ github.sha }}
       API_DIGEST: ${{ needs.build.outputs.api_digest }}
       WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
       CART_TITAN_HOST: ${{ secrets.CART_TITAN_STAGING_HOST || '10.20.0.2' }}
@@ -173,7 +174,7 @@ jobs:
           ssh -i "${{ steps.ssh.outputs.identity }}" -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" "
             export CART_TITAN_API_IMAGE='ghcr.io/adminbuybetter/cart-titan-api:${IMAGE_TAG}'
             export CART_TITAN_WEB_IMAGE='ghcr.io/adminbuybetter/cart-titan-web:${IMAGE_TAG}'
-            export CART_TITAN_BUILD_GIT_SHA='${IMAGE_TAG}'
+            export CART_TITAN_BUILD_GIT_SHA='${BUILD_GIT_SHA}'
             export CART_TITAN_BUILD_TIMESTAMP_UTC='$(date -u +%Y-%m-%dT%H:%M:%SZ)'
             bash '${DEPLOY_ROOT}/scripts/remote_deploy.sh' '${DEPLOY_ROOT}'
           "
@@ -237,8 +238,21 @@ jobs:
             return 1
           }
 
+          assert_web_bundle_uses_same_origin_api() {
+            local body
+            local asset
+            body="$(curl -fsS "https://orders-staging.buybetter.ng/")"
+            asset="$(printf '%s' "$body" | grep -o '/assets/[^"]*\.js' | head -1)"
+            test -n "$asset"
+            if curl -fsS "https://orders-staging.buybetter.ng${asset}" | grep -Eq 'https://orders(-staging)?\.buybetter\.ng/api'; then
+              echo "web bundle contains an absolute Cart Titan API URL; expected same-origin /api" >&2
+              return 1
+            fi
+          }
+
           wait_for_api
           wait_for_web
+          assert_web_bundle_uses_same_origin_api
 
       - name: Remote Cart Titan healthcheck
         shell: bash

@@ -20,6 +20,9 @@ DELIVERY_QUEUE_BUCKETS: tuple[str, ...] = (
     "in_progress",
     "needs_attention",
     "completed",
+    "cancelled",
+    "returned",
+    "closed",
 )
 
 TERMINAL_ORDER_STATUSES: set[str] = {

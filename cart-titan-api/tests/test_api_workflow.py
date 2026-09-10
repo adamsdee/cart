@@ -473,7 +473,8 @@ def test_terminal_order_states_are_split_across_order_and_logistics_queues() -> 
         add_terminal_order("WOO-DELIVERED-1", "delivered", 1)
         add_terminal_order("WOO-CANCELLED-1", "cancelled_complete", 2)
         add_terminal_order("WOO-REFUNDED-1", "refunded_complete", 3)
-        add_terminal_order("WOO-LEGACY-CLOSED-1", "closed", 4)
+        add_terminal_order("WOO-RETURNED-1", "returned_complete", 4)
+        add_terminal_order("WOO-LEGACY-CLOSED-1", "closed", 5)
         session.commit()
 
         lead = _client_with_seed(session)
@@ -484,19 +485,46 @@ def test_terminal_order_states_are_split_across_order_and_logistics_queues() -> 
         completed = lead.get("/orders?bucket=completed")
         cancelled_queue = lead.get("/orders?bucket=cancelled")
         refunded_queue = lead.get("/orders?bucket=refunded")
+        returned_queue = lead.get("/orders?bucket=returned")
         closed = lead.get("/orders?bucket=closed")
         logistics_completed = dispatch.get("/deliveries?bucket=completed")
+        logistics_cancelled = dispatch.get("/deliveries?bucket=cancelled")
+        logistics_returned = dispatch.get("/deliveries?bucket=returned")
+        logistics_closed = dispatch.get("/deliveries?bucket=closed")
 
         assert completed.status_code == 200
         assert cancelled_queue.status_code == 200
         assert refunded_queue.status_code == 200
+        assert returned_queue.status_code == 200
         assert closed.status_code == 200
         assert logistics_completed.status_code == 200
+        assert logistics_cancelled.status_code == 200
+        assert logistics_returned.status_code == 200
+        assert logistics_closed.status_code == 200
         assert [row["external_order_ref"] for row in completed.json()["items"]] == ["WOO-DELIVERED-1"]
         assert [row["external_order_ref"] for row in cancelled_queue.json()["items"]] == ["WOO-CANCELLED-1"]
         assert [row["external_order_ref"] for row in refunded_queue.json()["items"]] == ["WOO-REFUNDED-1"]
+        assert [row["external_order_ref"] for row in returned_queue.json()["items"]] == ["WOO-RETURNED-1"]
         assert [row["external_order_ref"] for row in closed.json()["items"]] == ["WOO-LEGACY-CLOSED-1"]
         assert [row["external_order_ref"] for row in logistics_completed.json()["items"]] == ["WOO-DELIVERED-1"]
+        assert [row["external_order_ref"] for row in logistics_cancelled.json()["items"]] == ["WOO-CANCELLED-1"]
+        assert [row["external_order_ref"] for row in logistics_returned.json()["items"]] == ["WOO-RETURNED-1"]
+        assert [row["external_order_ref"] for row in logistics_closed.json()["items"]] == ["WOO-LEGACY-CLOSED-1"]
+        assert [row["key"] for row in logistics_completed.json()["buckets"]] == [
+            "ready",
+            "in_progress",
+            "needs_attention",
+            "completed",
+            "cancelled",
+            "returned",
+            "closed",
+        ]
+        assert next(row for row in logistics_cancelled.json()["buckets"] if row["key"] == "cancelled")["owner_roles"] == [
+            "CS",
+            "Logistics lead",
+            "Finance",
+            "OP lead",
+        ]
 
 
 def test_non_logistics_roles_cannot_open_logistics_workspace_endpoints() -> None:
