@@ -259,4 +259,4 @@ jobs:
         run: |
           set -euo pipefail
           ssh -i "${{ steps.ssh.outputs.identity }}" -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
-            "env PUBLIC_API_BASE_URL='${PUBLIC_API_BASE_URL}' EXPECTED_GIT_SHA='${IMAGE_TAG}' bash '${DEPLOY_ROOT}/scripts/remote_healthcheck.sh' '${DEPLOY_ROOT}'"
+            "env PUBLIC_API_BASE_URL='${PUBLIC_API_BASE_URL}' EXPECTED_GIT_SHA='${BUILD_GIT_SHA}' bash '${DEPLOY_ROOT}/scripts/remote_healthcheck.sh' '${DEPLOY_ROOT}'"
