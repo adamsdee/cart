@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from decimal import Decimal
 
 from fastapi.testclient import TestClient
 
@@ -723,6 +724,99 @@ def test_ymir_ingest_replaces_placeholder_lines_on_existing_order_update() -> No
     assert [(line.sku, line.quantity_ordered, line.product_name_snapshot) for line in lines] == [
         ("BB-O-329510", 1, "Olay Body Wash"),
         ("75609215339", 1, "Olay Lotion"),
+    ]
+
+    app.dependency_overrides.clear()
+
+
+def test_ymir_ingest_repairs_terminal_order_snapshot_without_reopening_work() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    session.add(
+        FulfillmentRoute(
+            route_code="standard_delivery",
+            route_name="Standard delivery",
+            handover_mode="provider_dispatch",
+            provider_fulfillment_method_code="provider_delivery",
+            requires_provider_assignment=True,
+        )
+    )
+    operation = OrderOperation(
+        external_order_ref="524806",
+        storefront_code="woocommerce",
+        channel_code="ECOM",
+        route_code="standard_delivery",
+        current_status="closed",
+        payment_state="cleared",
+        is_actionable=False,
+        customer_name_snapshot="Angel Wuche",
+        customer_email="angelwuchewikpe@gmail.com",
+        currency_code="NGN",
+        order_total_amount=6500,
+        checkout_delivery_charge_amount=6500,
+        active_attempt_key="woocommerce:524806:1",
+    )
+    session.add(operation)
+    session.flush()
+    session.add(
+        OrderOperationLine(
+            order_operation_id=operation.id,
+            external_line_ref="unknown-1",
+            product_ref="sku:unknown-1",
+            sku="unknown-1",
+            product_name_snapshot="unknown-1",
+            quantity_ordered=0,
+            unit_price_amount=0,
+            line_total_amount=0,
+        )
+    )
+    session.commit()
+    full_order_payload = {
+        "channel_code": "ECOM",
+        "external_id": "524806",
+        "canonical_ref": "woo_order:524806",
+        "occurred_at": "2026-09-09T14:19:34",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "524806",
+            "occurred_at": "2026-09-09T14:19:34",
+            "payment_state": "captured",
+            "source_order_status": "shipped",
+            "checkout_delivery_charge_amount": 6500,
+            "total": 45062.47,
+            "line_items": [
+                {"id": "1", "sku": "BB-A-329407", "quantity": 1, "unit_price": 16400, "name": "ACWELL Licorice pH Balancing Cleansing Toner 300ml"},
+                {"id": "2", "sku": "BB-T-330432", "quantity": 1, "unit_price": 10648, "name": "TIAM Vita B3 Source 40ml"},
+                {"id": "3", "sku": "BB-KU-333813", "quantity": 1, "unit_price": 10750, "name": "Kojivit Ultra Gel 30g"},
+            ],
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=full_order_payload)
+
+    assert response.status_code == 202
+    operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "524806").one()
+    lines = (
+        session.query(OrderOperationLine)
+        .filter(OrderOperationLine.order_operation_id == operation.id)
+        .order_by(OrderOperationLine.external_line_ref)
+        .all()
+    )
+    assert operation.current_status == "closed"
+    assert operation.payment_state == "cleared"
+    assert operation.is_actionable is False
+    assert operation.order_total_amount == Decimal("45062.47")
+    assert [(line.sku, line.quantity_ordered, line.product_name_snapshot) for line in lines] == [
+        ("BB-A-329407", 1, "ACWELL Licorice pH Balancing Cleansing Toner 300ml"),
+        ("BB-T-330432", 1, "TIAM Vita B3 Source 40ml"),
+        ("BB-KU-333813", 1, "Kojivit Ultra Gel 30g"),
     ]
 
     app.dependency_overrides.clear()

@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class QueueBucketSummary(BaseModel):
@@ -12,6 +12,8 @@ class QueueBucketSummary(BaseModel):
     label: str
     count: int
     is_visible: bool
+    owner_roles: list[str] = Field(default_factory=list)
+    allowed_actions: list[str] = Field(default_factory=list)
 
 
 class FulfillmentFilterSummary(BaseModel):
@@ -76,6 +78,36 @@ class TimelineEntry(BaseModel):
     from_status: str | None = None
     to_status: str | None = None
     note: str | None = None
+
+
+class SourceTruthLineResponse(BaseModel):
+    sku: str | None = None
+    name: str
+    quantity: int
+    line_total_amount: Decimal
+
+
+class SourceTruthNoteResponse(BaseModel):
+    occurred_at: datetime | None = None
+    author: str | None = None
+    note: str
+
+
+class OrderSourceTruthResponse(BaseModel):
+    status: str
+    source_ref: str | None = None
+    source_status: str | None = None
+    source_total_amount: Decimal | None = None
+    source_delivery_charge_amount: Decimal | None = None
+    source_paid_at: datetime | None = None
+    source_modified_at: datetime | None = None
+    cart_total_amount: Decimal
+    cart_line_count: int
+    source_line_count: int = 0
+    mismatch_reasons: list[str] = Field(default_factory=list)
+    lines: list[SourceTruthLineResponse] = Field(default_factory=list)
+    notes: list[SourceTruthNoteResponse] = Field(default_factory=list)
+    unavailable_reason: str | None = None
 
 
 class OrderLineResponse(BaseModel):

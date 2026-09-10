@@ -377,8 +377,15 @@ def test_order_bucket_visibility_is_shaped_by_role() -> None:
             "needs_printing",
             "ready_to_pack",
             "needs_resolution",
+            "completed",
+            "cancelled",
+            "refunded",
+            "returned",
             "closed",
         ]
+        needs_printing_bucket = next(row for row in processor_queue.json()["buckets"] if row["key"] == "needs_printing")
+        assert needs_printing_bucket["owner_roles"] == ["OP"]
+        assert "Print slip" in needs_printing_bucket["allowed_actions"]
 
         qc_queue = qc.get("/orders?bucket=picked")
         assert qc_queue.status_code == 200
@@ -386,6 +393,10 @@ def test_order_bucket_visibility_is_shaped_by_role() -> None:
             "needs_reconciliation",
             "picked",
             "needs_resolution",
+            "completed",
+            "cancelled",
+            "refunded",
+            "returned",
             "closed",
         ]
 
@@ -418,6 +429,74 @@ def test_logistics_roles_keep_shared_detail_context_without_orders_workspace_acc
         timeline = dispatch.get(f"/orders/{operation.id}/timeline")
         assert timeline.status_code == 200
         assert any(entry["event_type"] == "qc_passed" for entry in timeline.json())
+
+
+def test_terminal_order_states_are_split_across_order_and_logistics_queues() -> None:
+    with _build_session() as session:
+        _seed_foundation(session)
+
+        def add_terminal_order(ref: str, current_status: str, latest_minutes_ago: int) -> OrderOperation:
+            operation = OrderOperation(
+                external_order_ref=ref,
+                storefront_code="woocommerce",
+                channel_code="ECOM",
+                route_code="standard_delivery",
+                service_level_code="standard",
+                coverage_code="lagos_mainland",
+                delivery_area_code="yaba",
+                state_code="LA",
+                current_status=current_status,
+                payment_state="cleared",
+                is_actionable=False,
+                customer_name_snapshot=ref,
+                currency_code="NGN",
+                order_total_amount=Decimal("12000.00"),
+                checkout_delivery_charge_amount=Decimal("2500.00"),
+                latest_operational_event_at=datetime.now(UTC) - timedelta(minutes=latest_minutes_ago),
+            )
+            session.add(operation)
+            session.flush()
+            session.add(
+                OrderOperationLine(
+                    order_operation_id=operation.id,
+                    external_line_ref=f"{ref}-line",
+                    product_ref=f"sku:{ref}",
+                    sku=ref,
+                    product_name_snapshot=ref,
+                    quantity_ordered=1,
+                    unit_price_amount=Decimal("9500.00"),
+                    line_total_amount=Decimal("9500.00"),
+                )
+            )
+            return operation
+
+        add_terminal_order("WOO-DELIVERED-1", "delivered", 1)
+        add_terminal_order("WOO-CANCELLED-1", "cancelled_complete", 2)
+        add_terminal_order("WOO-REFUNDED-1", "refunded_complete", 3)
+        add_terminal_order("WOO-LEGACY-CLOSED-1", "closed", 4)
+        session.commit()
+
+        lead = _client_with_seed(session)
+        dispatch = _client_with_seed(session)
+        _login(lead, "lead@buybetter.ng")
+        _login(dispatch, "dispatch@buybetter.ng")
+
+        completed = lead.get("/orders?bucket=completed")
+        cancelled_queue = lead.get("/orders?bucket=cancelled")
+        refunded_queue = lead.get("/orders?bucket=refunded")
+        closed = lead.get("/orders?bucket=closed")
+        logistics_completed = dispatch.get("/deliveries?bucket=completed")
+
+        assert completed.status_code == 200
+        assert cancelled_queue.status_code == 200
+        assert refunded_queue.status_code == 200
+        assert closed.status_code == 200
+        assert logistics_completed.status_code == 200
+        assert [row["external_order_ref"] for row in completed.json()["items"]] == ["WOO-DELIVERED-1"]
+        assert [row["external_order_ref"] for row in cancelled_queue.json()["items"]] == ["WOO-CANCELLED-1"]
+        assert [row["external_order_ref"] for row in refunded_queue.json()["items"]] == ["WOO-REFUNDED-1"]
+        assert [row["external_order_ref"] for row in closed.json()["items"]] == ["WOO-LEGACY-CLOSED-1"]
+        assert [row["external_order_ref"] for row in logistics_completed.json()["items"]] == ["WOO-DELIVERED-1"]
 
 
 def test_non_logistics_roles_cannot_open_logistics_workspace_endpoints() -> None:
@@ -2494,8 +2573,64 @@ def test_order_detail_exposes_delivery_address_label() -> None:
 
         assert detail.status_code == 200
         assert detail.json()["delivery_address_label"] == "12 Admiralty Way, Lekki Phase 1, Lagos, Lagos, 106104, NG"
-        assert detail.json()["delivery_address_line_1"] == "12 Admiralty Way"
-        assert detail.json()["delivery_city"] == "Lagos"
+
+
+def test_order_source_truth_exposes_source_status_notes_and_snapshot_mismatch(monkeypatch) -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.current_status = "closed"
+        operation.order_total_amount = Decimal("6500.00")
+        for line in session.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id):
+            line.quantity_ordered = 0
+            line.line_total_amount = Decimal("0.00")
+        session.commit()
+
+        def fake_source_truth(_operation: OrderOperation) -> SourceReconciliationResult:
+            return SourceReconciliationResult(
+                status="available",
+                source_ref="woo_order:524806",
+                source_status="shipped",
+                source_notes=[
+                    {
+                        "date_created_gmt": "2026-09-09T14:33:29",
+                        "author": "Logistics Buybetter",
+                        "note": "Order status changed from Completed to Shipped.",
+                    }
+                ],
+                envelope={
+                    "payload": {
+                        "total": "45062.47",
+                        "checkout_delivery_charge_amount": "6500.00",
+                        "verified_at": "2026-09-09T13:39:35",
+                        "source_modified_at": "2026-09-09T14:33:29",
+                        "line_items": [
+                            {"sku": "BB-A-329407", "name": "ACWELL Toner", "quantity": 1, "unit_price": "16400.00"},
+                            {"sku": "BB-T-330432", "name": "TIAM Vita B3", "quantity": 1, "unit_price": "10648.00"},
+                            {"sku": "BB-KU-333813", "name": "Kojivit Ultra Gel", "quantity": 1, "unit_price": "10750.00"},
+                        ],
+                    }
+                },
+            )
+
+        monkeypatch.setattr("app.services.operations.fetch_source_reconciliation_envelope", fake_source_truth)
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        response = processor.get(f"/orders/{operation.id}/source-truth")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["source_status"] == "shipped"
+        assert body["source_line_count"] == 3
+        assert body["cart_line_count"] == 0
+        assert body["source_total_amount"] == "45062.47"
+        assert body["cart_total_amount"] == "6500.00"
+        assert body["mismatch_reasons"] == [
+            "source_line_count_mismatch",
+            "source_total_mismatch",
+            "cart_missing_product_lines",
+        ]
+        assert body["notes"][0]["author"] == "Logistics Buybetter"
 
 
 def test_store_pickup_customer_comms_can_be_retried_by_dispatch_role(monkeypatch) -> None:

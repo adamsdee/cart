@@ -21,7 +21,7 @@ import {
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, postJson } from "../../shared/api/client";
-import type { Assignment, CustomerComms, OrderDetail, TimelineEntry } from "../../shared/api/types";
+import type { Assignment, CustomerComms, OrderDetail, OrderSourceTruth, TimelineEntry } from "../../shared/api/types";
 import { dateTime, money, titleCase } from "../../shared/formatting/format";
 import { ErrorState, LoadingState } from "../../shared/ui/StateViews";
 import { canFinanceLane, hasPermission } from "../../app/access";
@@ -85,7 +85,22 @@ const workflowStatusDescriptions: Record<string, string> = {
   ready_to_pack: "Printed and waiting on the packing floor.",
   picked: "Packed by picker and waiting for QC.",
   ready: "QC-approved and ready for dispatch.",
+  delivered: "Delivery was completed.",
+  pickup_completed: "Customer pickup was completed.",
+  cancelled_complete: "Source order was cancelled or failed and is no longer actionable.",
+  refunded_complete: "Refund is complete and the order is no longer actionable.",
+  returned_complete: "Return is complete and the order is no longer actionable.",
+  closed: "Closed after a resolution or legacy terminal event.",
 };
+
+const statusLabels: Record<string, string> = {
+  cancelled_complete: "Cancelled",
+  refunded_complete: "Refunded",
+  returned_complete: "Returned",
+  pickup_completed: "Pickup completed",
+};
+
+const statusLabel = (status: string) => statusLabels[status] || titleCase(status);
 
 const timelineEventLabels: Record<string, string> = {
   slip_printed: "Slip printed",
@@ -116,6 +131,9 @@ const sourceReconciliationReasonLabels: Record<string, string> = {
   missing_positive_quantity_line_items: "No item on the order has a quantity greater than zero.",
   missing_positive_line_total: "No item on the order has a positive line total.",
   zero_order_total: "The order total received from Woo is zero.",
+  source_line_count_mismatch: "Cart line count differs from Woo.",
+  source_total_mismatch: "Cart total differs from Woo.",
+  cart_missing_product_lines: "Cart has no valid product lines for this Woo order.",
 };
 
 const timelineNote = (event: TimelineEntry) => {
@@ -295,6 +313,10 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
       }
     },
   });
+  const sourceTruthQuery = useQuery({
+    queryKey: ["orders", orderId, "source-truth"],
+    queryFn: () => api<OrderSourceTruth>(`/orders/${orderId}/source-truth`),
+  });
   const assignmentOptionsQuery = useQuery({
     queryKey: ["deliveries", orderId, "assignment-options"],
     enabled: Boolean(orderId) && (hasPermission(user, "provider.assign") || hasPermission(user, "handover.record") || routeKind === "logistics"),
@@ -368,6 +390,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const latestPayment = detail.payment_snapshots?.[0] || null;
   const timeline = timelineQuery.data || [];
   const comms = commsQuery.data;
+  const sourceTruth = sourceTruthQuery.data;
   const assignmentOptions = assignmentOptionsQuery.data?.items || [];
   const selectedAssignmentOption = assignmentOptions.find((item) => item.provider_code === selectedAssignmentProviderCode) || assignmentOptions[0] || null;
   const mappingOptions = mappingOptionsQuery.data?.items || [];
@@ -531,7 +554,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     return (
       <section className="order-detail-card">
         <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Activity} tone="amber" /><h3>Workflow state</h3></div></div>
-        <div className="order-detail-copy-stack"><strong>{titleCase(detail.current_status)}</strong><span>{workflowStatusDescriptions[detail.current_status] || "Operational status currently active on this order."}</span></div>
+        <div className="order-detail-copy-stack"><strong>{statusLabel(detail.current_status)}</strong><span>{workflowStatusDescriptions[detail.current_status] || "Operational status currently active on this order."}</span></div>
         <div className="ct-rail" aria-label="Order workflow progress">
           {stages.map((stage, index) => {
             const tone = index < currentIndex ? "done" : index === currentIndex ? "current" : "";
@@ -653,6 +676,38 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
       </section>
     ) : null;
 
+  const renderSourceTruthSection = () => {
+    if (sourceTruthQuery.isLoading) {
+      return <section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Route} tone="blue" /><h3>Source truth</h3></div></div><div className="ct-detail-note"><strong>Loading source truth</strong><span>Checking Ymir for the current Woo status and source snapshot.</span></div></section>;
+    }
+    if (!sourceTruth || sourceTruth.status !== "available") {
+      return <section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Route} tone="blue" /><h3>Source truth</h3></div></div><div className="ct-detail-note"><strong>Unavailable right now</strong><span>{sourceTruth?.unavailable_reason || sourceTruthQuery.error?.message || "Ymir source truth is temporarily unavailable."}</span></div></section>;
+    }
+    const mismatchReasons = sourceTruth.mismatch_reasons || [];
+    return (
+      <section className="order-detail-card">
+        <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Route} tone="blue" /><h3>Source truth</h3></div>{mismatchReasons.length ? <span className="order-feedback-status coral">Mismatch</span> : <span className="order-feedback-status teal">Matched</span>}</div>
+        <div className="ct-evidence-grid">
+          {renderEvidenceTile("Woo status", statusLabel(sourceTruth.source_status || "unknown"))}
+          {renderEvidenceTile("Woo total", sourceTruth.source_total_amount != null ? money(sourceTruth.source_total_amount) : "Not captured")}
+          {renderEvidenceTile("Cart total", money(sourceTruth.cart_total_amount))}
+          {renderEvidenceTile("Woo lines", sourceTruth.source_line_count)}
+          {renderEvidenceTile("Cart lines", sourceTruth.cart_line_count)}
+          {renderEvidenceTile("Woo modified", dateTime(sourceTruth.source_modified_at))}
+        </div>
+        {mismatchReasons.length ? <div className="ct-detail-note coral"><strong>Mismatch found</strong><span>{mismatchReasons.map((reason) => sourceReconciliationReasonLabels[reason] || titleCase(reason)).join(" ")}</span></div> : null}
+        {sourceTruth.source_paid_at ? <p className="muted order-detail-footnote">Woo paid at {dateTime(sourceTruth.source_paid_at)}.</p> : null}
+        {sourceTruth.notes.length ? (
+          <div className="ct-audit-list ct-source-note-list">
+            {sourceTruth.notes.slice(0, 5).map((note, index) => (
+              <article className="ct-audit-item" key={`${note.occurred_at || "source"}-${index}`}><span className="ct-audit-dot" /><div><div className="ct-audit-label">{note.author || "WooCommerce"}</div><div className="ct-audit-meta">{dateTime(note.occurred_at)}</div><p className="audit-note">{note.note}</p></div></article>
+            ))}
+          </div>
+        ) : null}
+      </section>
+    );
+  };
+
   const renderCustomerCommsSection = () => {
     if (!comms) {
       return <section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Mail} tone="blue" /><h3>Customer comms</h3></div></div><div className="ct-detail-note"><strong>Loading customer comms</strong><span>Checking Ymir for live customer-facing email history on this order.</span></div></section>;
@@ -756,7 +811,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
       {variant === "page" ? <div className="ct-order-detail-topbar"><button className="ct-back-link" type="button" onClick={onClose}><ArrowLeft size={15} />Back to {routeKind === "logistics" ? "logistics" : routeKind === "finance" ? "finance review" : "orders"}</button><div className="ct-detail-crumb">Order / <b>{detail.external_order_ref}</b></div></div> : null}
       <div className="ct-id-band">
         <div className="ct-id-top">
-          <div className="ct-chip-strip"><span className="ct-chip ct-chip-muted">{detail.external_order_ref}</span><span className="ct-chip ct-chip-status">{titleCase(detail.current_status)}</span><span className={`ct-chip ct-chip-${fulfillmentKind}`}>{fulfillmentLabel(detail)}</span></div>
+          <div className="ct-chip-strip"><span className="ct-chip ct-chip-muted">{detail.external_order_ref}</span><span className="ct-chip ct-chip-status">{statusLabel(detail.current_status)}</span><span className={`ct-chip ct-chip-${fulfillmentKind}`}>{fulfillmentLabel(detail)}</span></div>
           <div className="ct-id-actions">
             {can("print_batch.create") ? <button className={`dub-button dub-button-outline compact-btn ct-id-print-btn ${printReadiness.state === "blocked" ? "ct-id-print-btn-blocked" : ""}`} disabled={printMutation.isPending || printReadiness.state === "blocked"} title={printReadiness.reason || undefined} onClick={() => printMutation.mutate(detail)}><Printer size={14} />{printReadiness.state === "blocked" ? "Printing blocked" : printCount ? "Reprint slip" : "Print slip"}</button> : null}
             {renderActionMenu()}
@@ -766,7 +821,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
         <div className="ct-id-customer">{detail.customer_name_snapshot}</div>
         <div className="ct-id-meta"><span><b>Total</b> {money(detail.order_total_amount)}</span><span><b>Placed</b> {dateTime(placedAt)}</span><span><b>Channel</b> {titleCase(detail.channel_code)}</span>{destination ? <span><b>{fulfillmentKind === "delivery" ? "Destination" : "Pickup point"}</b> {destination}</span> : null}{detail.odoo_sale_order_ref ? <span><b>Odoo sale</b> {detail.odoo_sale_order_ref}</span> : null}<span><b>Cart Titan ID</b> <span className="ct-mono">{detail.id}</span></span><button className="icon-btn order-detail-copy-btn" type="button" onClick={() => navigator.clipboard?.writeText(detail.id)} aria-label="Copy Cart Titan ID"><Copy size={13} /></button></div>
       </div>
-      {variant === "page" ? <nav className="ct-order-detail-tabs" aria-label="Order detail sections"><a href="#sec-workflow">Workflow</a><a href="#sec-items">Items</a><a href="#sec-payment">Payment</a><a href="#sec-comms">Customer comms</a><a href="#sec-finance">Finance review</a><a href="#sec-feedback">Feedback</a><a href="#sec-slip">Packing slip</a><a href="#sec-audit">Audit history</a></nav> : null}
+      {variant === "page" ? <nav className="ct-order-detail-tabs" aria-label="Order detail sections"><a href="#sec-workflow">Workflow</a><a href="#sec-source">Source truth</a><a href="#sec-items">Items</a><a href="#sec-payment">Payment</a><a href="#sec-comms">Customer comms</a><a href="#sec-finance">Finance review</a><a href="#sec-feedback">Feedback</a><a href="#sec-slip">Packing slip</a><a href="#sec-audit">Audit history</a></nav> : null}
       <div className={variant === "page" ? "ct-order-detail-page-body" : "ct-order-drawer-scroll"}>
         <main className="ct-order-detail-main">
           {actionMutation.isError ? <p className="form-error">{actionMutation.error.message}</p> : null}
@@ -774,6 +829,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
           {replayMutation.isError ? <p className="form-error">{replayMutation.error.message}</p> : null}
           {feedbackMutation.isError ? <p className="form-error">{feedbackMutation.error.message}</p> : null}
           <div id="sec-workflow">{renderWorkflowCard()}</div>
+          <div id="sec-source">{renderSourceTruthSection()}</div>
           <div id="sec-items">{renderItemsCard()}</div>
           <div id="sec-payment">{renderPaymentEvidenceCard()}</div>
           {renderDeliveryWorkspace()}

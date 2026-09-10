@@ -162,21 +162,35 @@ const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueRe
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), "http://127.0.0.1:8000");
-      if (url.pathname === "/auth/me") return user ? response(user) : response({ detail: "unauthorized" }, 401);
-      if (url.pathname === "/overview") return response({ ready_to_pack: 0, picked: 0, ready: 0, in_progress: 0, needs_attention: 0, overdue_summary: { total: 0, items: [] } });
-      if (url.pathname === "/orders" || url.pathname === "/deliveries") return response(queue);
-      if (url.pathname === `/orders/${orderId}`) return response(detail);
-      if (url.pathname === `/orders/${orderId}/timeline`) return response(timeline);
-      if (url.pathname === `/orders/${orderId}/customer-comms`) return response({ status: "ok", summary: { total_notifications: 0, sent: 0, pending: 0, processing: 0, failed: 0, suppressed: 0, retryable: 0 }, items: [] });
-      if (url.pathname === `/deliveries/${orderId}/assignment-options`) return response(assignmentOptions);
-      if (url.pathname === `/orders/${orderId}/delivery-mapping-options`) return response({ items: [{ delivery_area_code: "ikeja", delivery_area_label: "Ikeja", coverage_code: "lagos_mainland", coverage_label: "Lagos Mainland", state_code: "LA" }] });
-      if (url.pathname === "/orders/packing-slips/pdf" && (init?.method === "POST" || (input && typeof input !== "string"))) return new Response("pdf", { status: 200, headers: { "Content-Type": "application/pdf" } });
-      if (url.pathname.endsWith("/mark-ready") || url.pathname.endsWith("/handover") || url.pathname.endsWith("/mark-picked")) return response({ status: "ok", order_operation_id: orderId });
-      if (url.pathname.endsWith("/assign-provider") || url.pathname.endsWith("/status-updates") || url.pathname.endsWith("/pickup-notification") || url.pathname.endsWith("/pickup-complete")) return response({ status: "ok", order_operation_id: orderId });
-      if (url.pathname.endsWith("/customer-comms/replay")) return response({ status: "replay_requested" });
-      if (url.pathname.endsWith("/feedback-requests")) return response({ public_url: "https://feedback.example/orders/BB-100" });
-      if (url.pathname === "/exports/manifest") return response({ workspace: "exports", access_rule: "queue.read", items: [], message: "No exports yet." });
-      if (url.pathname === "/productivity/kpis") return response({
+      const path = url.pathname.startsWith("/api/") ? url.pathname.slice(4) : url.pathname;
+      if (path === "/auth/me") return user ? response(user) : response({ detail: "unauthorized" }, 401);
+      if (path === "/overview") return response({ ready_to_pack: 0, picked: 0, ready: 0, in_progress: 0, needs_attention: 0, overdue_summary: { total: 0, items: [] } });
+      if (path === "/orders" || path === "/deliveries") return response(queue);
+      if (path === `/orders/${orderId}`) return response(detail);
+      if (path === `/orders/${orderId}/timeline`) return response(timeline);
+      if (path === `/orders/${orderId}/source-truth`) return response({
+        status: "available",
+        source_ref: "woo_order:BB-100",
+        source_status: "processing",
+        source_total_amount: "12000",
+        source_delivery_charge_amount: "3000",
+        cart_total_amount: "12000",
+        cart_line_count: 1,
+        source_line_count: 1,
+        mismatch_reasons: [],
+        lines: [{ sku: "SKU-1", name: "Serum", quantity: 1, line_total_amount: "9000" }],
+        notes: [],
+      });
+      if (path === `/orders/${orderId}/customer-comms`) return response({ status: "ok", summary: { total_notifications: 0, sent: 0, pending: 0, processing: 0, failed: 0, suppressed: 0, retryable: 0 }, items: [] });
+      if (path === `/deliveries/${orderId}/assignment-options`) return response(assignmentOptions);
+      if (path === `/orders/${orderId}/delivery-mapping-options`) return response({ items: [{ delivery_area_code: "ikeja", delivery_area_label: "Ikeja", coverage_code: "lagos_mainland", coverage_label: "Lagos Mainland", state_code: "LA" }] });
+      if (path === "/orders/packing-slips/pdf" && (init?.method === "POST" || (input && typeof input !== "string"))) return new Response("pdf", { status: 200, headers: { "Content-Type": "application/pdf" } });
+      if (path.endsWith("/mark-ready") || path.endsWith("/handover") || path.endsWith("/mark-picked")) return response({ status: "ok", order_operation_id: orderId });
+      if (path.endsWith("/assign-provider") || path.endsWith("/status-updates") || path.endsWith("/pickup-notification") || path.endsWith("/pickup-complete")) return response({ status: "ok", order_operation_id: orderId });
+      if (path.endsWith("/customer-comms/replay")) return response({ status: "replay_requested" });
+      if (path.endsWith("/feedback-requests")) return response({ public_url: "https://feedback.example/orders/BB-100" });
+      if (path === "/exports/manifest") return response({ workspace: "exports", access_rule: "queue.read", items: [], message: "No exports yet." });
+      if (path === "/productivity/kpis") return response({
         metrics: [],
         kpis: [
           {
@@ -207,7 +221,7 @@ const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueRe
           },
         ],
       });
-      if (url.pathname === "/productivity/summary") return response({
+      if (path === "/productivity/summary") return response({
         start_date: "2026-08-26",
         end_date: "2026-08-26",
         day_count: 1,
@@ -231,17 +245,17 @@ const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueRe
           },
         ],
       });
-      if (url.pathname === "/settings/free-delivery-policy/meta") return response({
+      if (path === "/settings/free-delivery-policy/meta") return response({
         store_options: [{ value: "trr", label: "TRR" }],
         channel_options: [{ value: "woocommerce", label: "WooCommerce" }],
         currency_options: [{ value: "NGN", label: "NGN" }],
       });
-      if (url.pathname === "/settings/free-delivery-policy") {
+      if (path === "/settings/free-delivery-policy") {
         if (init?.method === "PATCH") return response({ id: "policy-1", is_enabled: false, threshold_amount: "120000.00" });
         return response({ items: [], defaults: { is_enabled: false, threshold_amount: "120000.00", currency_code: "NGN" } });
       }
-      if (url.pathname.startsWith("/settings/")) return response({ items: [] });
-      if (url.pathname === "/diagnostics/quote-audits") return response({ items: [], total: 0 });
+      if (path.startsWith("/settings/")) return response({ items: [] });
+      if (path === "/diagnostics/quote-audits") return response({ items: [], total: 0 });
       return response({});
     }),
   );
@@ -525,9 +539,10 @@ describe("route-owned Cart Titan frontend", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input), "http://127.0.0.1:8000");
-        if (url.pathname === "/auth/me") return response(fullAccessUser);
-        if (url.pathname === "/overview") return response({ ready_to_pack: 0, picked: 0, ready: 0, in_progress: 0, needs_attention: 0, overdue_summary: { total: 0, items: [] } });
-        if (url.pathname === "/orders") {
+        const path = url.pathname.startsWith("/api/") ? url.pathname.slice(4) : url.pathname;
+        if (path === "/auth/me") return response(fullAccessUser);
+        if (path === "/overview") return response({ ready_to_pack: 0, picked: 0, ready: 0, in_progress: 0, needs_attention: 0, overdue_summary: { total: 0, items: [] } });
+        if (path === "/orders") {
           ordersRequestCount += 1;
           if (ordersRequestCount === 1) return response(queueWithItem);
           return nextQueue.promise;
@@ -552,7 +567,8 @@ describe("route-owned Cart Titan frontend", () => {
     installFetchMock(fullAccessUser, queueWithItem);
     const { container } = renderRoute("/orders");
 
-    fireEvent.click(await screen.findByText("Fulfillment: All"));
+    await screen.findByText("Fulfillment: All");
+    fireEvent.click(container.querySelector(".filter-dropdown summary") as Element);
     const dropdown = container.querySelector(".filter-dropdown");
     expect(dropdown).toHaveAttribute("open");
 

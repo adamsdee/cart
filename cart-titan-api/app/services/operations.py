@@ -3,7 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+import html
 import logging
+import re
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -67,6 +69,7 @@ from app.schemas.operations import (
     OrderLineResponse,
     OrderQueueItem,
     OrderSourceReconciliationRetryResponse,
+    OrderSourceTruthResponse,
     PaymentSnapshotResponse,
     PickupWorkspaceLookupResponse,
     ProviderOrderSubmissionResponse,
@@ -74,12 +77,15 @@ from app.schemas.operations import (
     ProviderWorkspaceOrdersResponse,
     QueueBucketSummary,
     ResolutionCaseResponse,
+    SourceTruthLineResponse,
+    SourceTruthNoteResponse,
     TimelineEntry,
     ZeroValueExceptionApprovalResponse,
 )
 from app.services.token_auth import AuthContext
 from app.services.order_feedback import get_order_feedback_summary, request_order_feedback_notification
 from app.services.provider_directory import provider_supports_assignment
+from app.services.source_reconciliation import fetch_source_reconciliation_envelope
 from app.services.ymir_ingest import retry_ymir_source_reconciliation
 
 logger = logging.getLogger(__name__)
@@ -98,11 +104,61 @@ QUEUE_LABELS = {
     "picked": "Picked",
     "ready": "Ready",
     "needs_resolution": "Needs Resolution",
-    "closed": "Closed",
+    "completed": "Completed",
+    "cancelled": "Cancelled",
+    "refunded": "Refunded",
+    "returned": "Returned",
+    "closed": "Closed After Resolution",
     "finance_review": "Finance Review",
     "in_progress": "In Progress",
     "needs_attention": "Needs Attention",
     "completed": "Completed",
+}
+
+QUEUE_OWNER_ROLES = {
+    "needs_reconciliation": ["CS", "OP lead"],
+    "needs_printing": ["OP"],
+    "ready_to_pack": ["OP"],
+    "picked": ["QC"],
+    "ready": ["Logistics"],
+    "needs_resolution": ["CS", "OP lead", "Logistics lead"],
+    "completed": ["OP", "Logistics", "CS"],
+    "cancelled": ["CS", "Finance", "OP lead"],
+    "refunded": ["Finance", "CS"],
+    "returned": ["Logistics", "CS", "Finance"],
+    "closed": ["OP lead", "Finance", "Head Ops"],
+    "finance_review": ["Finance"],
+    "finance_all": ["Finance"],
+    "payment_mismatch": ["Finance"],
+    "missing_reference": ["Finance"],
+    "pending_settlement": ["Finance"],
+    "settlement_exception": ["Finance"],
+    "refund_ready": ["Finance lead"],
+    "in_progress": ["Logistics"],
+    "needs_attention": ["Logistics lead", "CS"],
+}
+
+QUEUE_ALLOWED_ACTIONS = {
+    "needs_reconciliation": ["Retry source sync", "Fix mapping", "Escalate"],
+    "needs_printing": ["Print slip", "Batch print"],
+    "ready_to_pack": ["Pick and pack", "Mark picked"],
+    "picked": ["QC pass", "Return for rework"],
+    "ready": ["Assign provider", "Send pickup email", "Record handover"],
+    "needs_resolution": ["Create/resolve case", "Send to finance"],
+    "completed": ["View audit", "Customer follow-up"],
+    "cancelled": ["View source reason", "Refund review"],
+    "refunded": ["View refund evidence"],
+    "returned": ["Review return", "Refund/exchange case"],
+    "closed": ["View resolution audit"],
+    "finance_review": ["Review payment evidence", "Add finance note"],
+    "finance_all": ["Review payment evidence"],
+    "payment_mismatch": ["Investigate payment"],
+    "missing_reference": ["Add missing reference"],
+    "pending_settlement": ["Track settlement"],
+    "settlement_exception": ["Resolve settlement"],
+    "refund_ready": ["Initiate/approve refund"],
+    "in_progress": ["Update provider status", "Record cost"],
+    "needs_attention": ["Resolve delivery exception"],
 }
 
 ORDER_WORKSPACE_ROLE_CODES = frozenset(
@@ -222,6 +278,17 @@ class FulfillmentDisplayContext:
     destination_label: str | None
 
 
+def _bucket_summary(key: str, count: int) -> QueueBucketSummary:
+    return QueueBucketSummary(
+        key=key,
+        label=QUEUE_LABELS[key],
+        count=count,
+        is_visible=True,
+        owner_roles=QUEUE_OWNER_ROLES.get(key, []),
+        allowed_actions=QUEUE_ALLOWED_ACTIONS.get(key, []),
+    )
+
+
 def get_overview_queue_counts(db: Session, *, auth: AuthContext) -> dict[str, int]:
     order_counts: dict[str, int] = {}
     if can_access_orders_workspace(auth):
@@ -326,9 +393,17 @@ def _order_bucket_clause(bucket: str):
             OrderOperation.current_status.notin_(("needs_reconciliation", "finance_review")),
             or_(OrderOperation.current_status == "needs_resolution", open_resolution),
         )
+    if bucket == "completed":
+        return and_(OrderOperation.current_status.in_(("delivered", "pickup_completed")), no_open_resolution)
+    if bucket == "cancelled":
+        return and_(OrderOperation.current_status == "cancelled_complete", no_open_resolution)
+    if bucket == "refunded":
+        return and_(OrderOperation.current_status == "refunded_complete", no_open_resolution)
+    if bucket == "returned":
+        return and_(OrderOperation.current_status == "returned_complete", no_open_resolution)
     if bucket == "closed":
         return and_(
-            OrderOperation.current_status.in_(tuple(TERMINAL_ORDER_STATUSES)),
+            OrderOperation.current_status == "closed",
             no_open_resolution,
         )
     if bucket in {"picked", "ready", "ready_to_pack"}:
@@ -352,7 +427,7 @@ def _delivery_bucket_clause(bucket: str):
     if bucket == "needs_attention":
         return OrderOperation.current_status.in_(tuple(DELIVERY_ATTENTION_STATUSES))
     if bucket == "completed":
-        return OrderOperation.current_status.in_(("delivered", "pickup_completed", "closed"))
+        return OrderOperation.current_status.in_(("delivered", "pickup_completed"))
     return OrderOperation.current_status == bucket
 
 
@@ -685,10 +760,7 @@ def list_orders_queue(
         )
         items.append(_build_queue_item(db, context, classified, fulfillment_display=fulfillment_display))
 
-    summaries = [
-        QueueBucketSummary(key=key, label=QUEUE_LABELS[key], count=counts.get(key, 0), is_visible=True)
-        for key in visible_buckets
-    ]
+    summaries = [_bucket_summary(key, counts.get(key, 0)) for key in visible_buckets]
     return (
         summaries,
         items,
@@ -785,10 +857,7 @@ def list_finance_orders_queue(
             continue
         items.append(_build_queue_item(db, context, classified, fulfillment_display=fulfillment_display))
 
-    summaries = [
-        QueueBucketSummary(key=key, label=QUEUE_LABELS[key], count=counts[key], is_visible=True)
-        for key in FINANCE_QUEUE_BUCKETS
-    ]
+    summaries = [_bucket_summary(key, counts[key]) for key in FINANCE_QUEUE_BUCKETS]
     return (
         summaries,
         items,
@@ -868,10 +937,7 @@ def list_deliveries_queue(
             area_cache=area_cache,
         )
         items.append(_build_queue_item(db, context, classified, fulfillment_display=fulfillment_display))
-    summaries = [
-        QueueBucketSummary(key=key, label=QUEUE_LABELS[key], count=counts[key], is_visible=True)
-        for key in DELIVERY_QUEUE_BUCKETS
-    ]
+    summaries = [_bucket_summary(key, counts[key]) for key in DELIVERY_QUEUE_BUCKETS]
     return (
         summaries,
         items,
@@ -1359,6 +1425,146 @@ def get_timeline(db: Session, order_operation_id: UUID) -> list[TimelineEntry]:
     events.extend(_build_overdue_timeline_entries(db, context, workflow_events))
     events.sort(key=lambda row: _as_utc(row.occurred_at), reverse=True)
     return events
+
+
+def get_order_source_truth(db: Session, order_operation_id: UUID) -> OrderSourceTruthResponse:
+    context = _require_operation_context(db, order_operation_id)
+    operation = context.operation
+    cart_valid_line_count = sum(1 for line in context.lines if line.quantity_ordered > 0)
+    result = fetch_source_reconciliation_envelope(operation)
+    base = {
+        "status": result.status,
+        "source_ref": result.source_ref,
+        "cart_total_amount": operation.order_total_amount,
+        "cart_line_count": cart_valid_line_count,
+    }
+    if not result.available:
+        return OrderSourceTruthResponse(
+            **base,
+            unavailable_reason=result.reason,
+            mismatch_reasons=list(operation.reconciliation_block_reasons or []),
+        )
+
+    payload = dict((result.envelope or {}).get("payload") or {})
+    source_lines = _source_truth_lines(payload)
+    source_total = _source_decimal(payload.get("total"))
+    source_delivery = _source_decimal(payload.get("checkout_delivery_charge_amount"))
+    mismatch_reasons = _source_truth_mismatch_reasons(
+        operation=operation,
+        cart_valid_line_count=cart_valid_line_count,
+        source_line_count=len(source_lines),
+        source_total=source_total,
+    )
+    return OrderSourceTruthResponse(
+        **base,
+        source_status=result.source_status or _source_text(payload.get("source_order_status") or payload.get("order_status")),
+        source_total_amount=source_total,
+        source_delivery_charge_amount=source_delivery,
+        source_paid_at=_source_datetime(payload.get("verified_at") or payload.get("date_paid_gmt") or payload.get("date_paid")),
+        source_modified_at=_source_datetime(payload.get("source_modified_at") or payload.get("date_modified_gmt") or payload.get("date_modified")),
+        source_line_count=len(source_lines),
+        mismatch_reasons=mismatch_reasons,
+        lines=source_lines,
+        notes=_source_truth_notes(result.source_notes or []),
+    )
+
+
+def _source_truth_lines(payload: dict) -> list[SourceTruthLineResponse]:
+    rows = payload.get("line_items") if isinstance(payload.get("line_items"), list) else []
+    lines: list[SourceTruthLineResponse] = []
+    for index, row in enumerate(rows, start=1):
+        if not isinstance(row, dict):
+            continue
+        quantity = _source_int(row.get("quantity"))
+        unit_price = _source_decimal(row.get("unit_price") or row.get("price")) or Decimal("0")
+        line_total = _source_decimal(row.get("line_total") or row.get("total"))
+        if line_total is None:
+            line_total = unit_price * Decimal(quantity)
+        lines.append(
+            SourceTruthLineResponse(
+                sku=_source_text(row.get("sku")),
+                name=_source_text(row.get("name")) or _source_text(row.get("product_name")) or f"Source line {index}",
+                quantity=quantity,
+                line_total_amount=line_total,
+            )
+        )
+    return [line for line in lines if line.quantity > 0]
+
+
+def _source_truth_notes(rows: list[dict]) -> list[SourceTruthNoteResponse]:
+    notes: list[SourceTruthNoteResponse] = []
+    for row in rows[:12]:
+        note = _source_text(row.get("note"))
+        if not note:
+            continue
+        notes.append(
+            SourceTruthNoteResponse(
+                occurred_at=_source_datetime(row.get("date_created_gmt") or row.get("date_created")),
+                author=_source_text(row.get("author")),
+                note=_clean_source_note(note),
+            )
+        )
+    return notes
+
+
+def _source_truth_mismatch_reasons(
+    *,
+    operation: OrderOperation,
+    cart_valid_line_count: int,
+    source_line_count: int,
+    source_total: Decimal | None,
+) -> list[str]:
+    reasons = list(operation.reconciliation_block_reasons or [])
+    if source_line_count and cart_valid_line_count != source_line_count:
+        reasons.append("source_line_count_mismatch")
+    if source_total is not None and operation.order_total_amount != source_total:
+        reasons.append("source_total_mismatch")
+    if source_line_count and cart_valid_line_count == 0:
+        reasons.append("cart_missing_product_lines")
+    return list(dict.fromkeys(reasons))
+
+
+def _source_text(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _source_int(value: object) -> int:
+    try:
+        return int(Decimal(str(value)))
+    except Exception:  # noqa: BLE001
+        return 0
+
+
+def _source_decimal(value: object) -> Decimal | None:
+    if value is None or value == "":
+        return None
+    try:
+        return Decimal(str(value))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _source_datetime(value: object) -> datetime | None:
+    text = _source_text(value)
+    if text is None:
+        return None
+    normalized = text.replace("Z", "+00:00")
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed
+
+
+def _clean_source_note(value: str) -> str:
+    without_breaks = re.sub(r"<br\\s*/?>", " ", value, flags=re.IGNORECASE)
+    without_tags = re.sub(r"<[^>]+>", "", without_breaks)
+    return " ".join(html.unescape(without_tags).split())
 
 
 def get_customer_comms(db: Session, *, order_operation_id: UUID) -> CustomerCommsResponse:
@@ -2222,7 +2428,15 @@ def classify_order_bucket(context: OrderOperationContext) -> ClassifiedOperation
         return ClassifiedOperation("finance_review", "Only finance can complete the next step on this order.")
     if open_resolutions or operation.current_status == "needs_resolution":
         return ClassifiedOperation("needs_resolution", None)
-    if operation.current_status in TERMINAL_ORDER_STATUSES:
+    if operation.current_status in {"delivered", "pickup_completed"}:
+        return ClassifiedOperation("completed", None)
+    if operation.current_status == "cancelled_complete":
+        return ClassifiedOperation("cancelled", None)
+    if operation.current_status == "refunded_complete":
+        return ClassifiedOperation("refunded", None)
+    if operation.current_status == "returned_complete":
+        return ClassifiedOperation("returned", None)
+    if operation.current_status == "closed":
         return ClassifiedOperation("closed", None)
     if operation.current_status == "picked":
         return ClassifiedOperation("picked", None)
@@ -2246,7 +2460,7 @@ def classify_delivery_bucket(context: OrderOperationContext) -> ClassifiedOperat
         return ClassifiedOperation("in_progress", None)
     if operation.current_status in DELIVERY_ATTENTION_STATUSES:
         return ClassifiedOperation("needs_attention", None)
-    if operation.current_status in {"delivered", "pickup_completed", "closed"}:
+    if operation.current_status in {"delivered", "pickup_completed"}:
         return ClassifiedOperation("completed", None)
     return None
 
@@ -2546,12 +2760,13 @@ def _title_case(value: str) -> str:
 
 
 def _visible_order_buckets(auth: AuthContext) -> list[str]:
+    terminal_buckets = ["completed", "cancelled", "refunded", "returned", "closed"]
     if "order.status.override" in auth.permissions or "override.reopen" in auth.permissions:
-        buckets = ["needs_reconciliation", "needs_printing", "ready_to_pack", "picked", "ready", "needs_resolution", "closed"]
+        buckets = ["needs_reconciliation", "needs_printing", "ready_to_pack", "picked", "ready", "needs_resolution", *terminal_buckets]
     elif "qc.perform" in auth.permissions and "order.pack.mark" not in auth.permissions:
-        buckets = ["needs_reconciliation", "picked", "needs_resolution", "closed"]
+        buckets = ["needs_reconciliation", "picked", "needs_resolution", *terminal_buckets]
     else:
-        buckets = ["needs_reconciliation", "needs_printing", "ready_to_pack", "needs_resolution", "closed"]
+        buckets = ["needs_reconciliation", "needs_printing", "ready_to_pack", "needs_resolution", *terminal_buckets]
     if _can_view_finance_lane(auth):
         buckets.append("finance_review")
     return buckets

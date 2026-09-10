@@ -12,6 +12,8 @@ export type BucketSummary = {
   label: string;
   count: number;
   is_visible?: boolean;
+  owner_roles?: string[];
+  allowed_actions?: string[];
 };
 
 export type FulfillmentFilter = {
@@ -216,6 +218,23 @@ export type CustomerComms = {
     failure_reason?: string | null;
     can_retry: boolean;
   }>;
+};
+
+export type OrderSourceTruth = {
+  status: string;
+  source_ref?: string | null;
+  source_status?: string | null;
+  source_total_amount?: string | number | null;
+  source_delivery_charge_amount?: string | number | null;
+  source_paid_at?: string | null;
+  source_modified_at?: string | null;
+  cart_total_amount: string | number;
+  cart_line_count: number;
+  source_line_count: number;
+  mismatch_reasons: string[];
+  lines: Array<{ sku?: string | null; name: string; quantity: number; line_total_amount: string | number }>;
+  notes: Array<{ occurred_at?: string | null; author?: string | null; note: string }>;
+  unavailable_reason?: string | null;
 };
 
 export type ProductivityKpi = {

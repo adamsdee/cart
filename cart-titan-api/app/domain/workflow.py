@@ -7,6 +7,10 @@ ORDER_QUEUE_BUCKETS: tuple[str, ...] = (
     "picked",
     "ready",
     "needs_resolution",
+    "completed",
+    "cancelled",
+    "refunded",
+    "returned",
     "closed",
     "finance_review",
 )

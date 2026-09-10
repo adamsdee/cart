@@ -19,6 +19,7 @@ from app.schemas.operations import (
     DeliveryMappingUpdateRequest,
     OrderQueueResponse,
     OrderSourceReconciliationRetryResponse,
+    OrderSourceTruthResponse,
     PackingSlipPdfRequest,
     PaymentSnapshotCreateRequest,
     PrintBatchRequest,
@@ -42,6 +43,7 @@ from app.services.operations import (
     approve_zero_value_exception,
     create_print_batch_for_orders,
     get_order_detail,
+    get_order_source_truth,
     get_timeline,
     list_delivery_mapping_options,
     list_orders_queue,
@@ -178,6 +180,15 @@ def order_timeline(
     _: AuthContext = Depends(require_permission("order.read")),
 ) -> list[TimelineEntry]:
     return get_timeline(db, order_operation_id)
+
+
+@router.get("/{order_operation_id}/source-truth", response_model=OrderSourceTruthResponse)
+def order_source_truth(
+    order_operation_id: UUID,
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("order.read")),
+) -> OrderSourceTruthResponse:
+    return get_order_source_truth(db, order_operation_id)
 
 
 @router.get("/{order_operation_id}/customer-comms", response_model=OrderCustomerCommsResponse)

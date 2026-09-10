@@ -14,6 +14,8 @@ class SourceReconciliationResult:
     status: str
     source_ref: str | None = None
     envelope: dict | None = None
+    source_status: str | None = None
+    source_notes: list[dict] | None = None
     reason: str | None = None
 
     @property
@@ -96,4 +98,6 @@ def fetch_source_reconciliation_envelope(operation: OrderOperation) -> SourceRec
         status="available",
         source_ref=str(payload.get("source_ref") or source_ref),
         envelope=envelope,
+        source_status=str(payload.get("woo_status") or "").strip().lower() or None,
+        source_notes=payload.get("woo_notes") if isinstance(payload.get("woo_notes"), list) else [],
     )

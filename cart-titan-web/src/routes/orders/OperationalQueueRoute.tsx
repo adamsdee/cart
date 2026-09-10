@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, postJson } from "../../shared/api/client";
-import type { FulfillmentFilter, OrderQueueItem, QueueResponse, ServiceLevelFilter } from "../../shared/api/types";
+import type { BucketSummary, FulfillmentFilter, OrderQueueItem, QueueResponse, ServiceLevelFilter } from "../../shared/api/types";
 import { money, dateTime, titleCase } from "../../shared/formatting/format";
 import { PageHeader } from "../../shared/ui/PageHeader";
 import { QueueRail } from "../../shared/ui/QueueRail";
@@ -82,6 +82,15 @@ const WORK_FILTERS: QueueFilterOption[] = [
   { key: "all_work", label: "Everyone", count: undefined },
   { key: "my_work", label: "Me", count: undefined },
 ];
+
+const statusLabels: Record<string, string> = {
+  cancelled_complete: "Cancelled",
+  refunded_complete: "Refunded",
+  returned_complete: "Returned",
+  pickup_completed: "Pickup completed",
+};
+
+const statusLabel = (status: string) => statusLabels[status] || titleCase(status);
 
 const selectedFilterValues = (value: string) =>
   value
@@ -214,6 +223,30 @@ const BatchMoreActionsDropdown = ({
   );
 };
 
+const ActiveBucketGuide = ({ bucket }: { bucket?: BucketSummary }) => {
+  if (!bucket) return null;
+  const ownerRoles = bucket.owner_roles || [];
+  const allowedActions = bucket.allowed_actions || [];
+  if (!ownerRoles.length && !allowedActions.length) return null;
+
+  return (
+    <section className="queue-bucket-guide" aria-label={`${bucket.label} ownership`}>
+      {ownerRoles.length ? (
+        <div>
+          <span>Owners</span>
+          <strong>{ownerRoles.join(", ")}</strong>
+        </div>
+      ) : null}
+      {allowedActions.length ? (
+        <div>
+          <span>Can do</span>
+          <strong>{allowedActions.join(", ")}</strong>
+        </div>
+      ) : null}
+    </section>
+  );
+};
+
 export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const { user } = useAuth();
   const config = routeConfig[kind];
@@ -342,6 +375,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const queueData = query.data || lastQueueDataRef.current;
   const isQueueRefreshing = query.isFetching && Boolean(queueData);
   const visibleRows = queueData?.items || [];
+  const activeBucket = queueData?.buckets.find((item) => item.key === bucket);
   const selectedRows = useMemo(() => visibleRows.filter((row) => selected.has(row.id)), [selected, visibleRows]);
   const allSelected = visibleRows.length > 0 && visibleRows.every((row) => selected.has(row.id));
   const batchActions = useMemo<BatchAction[]>(() => {
@@ -405,7 +439,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
         </div>
       ),
     },
-    { key: "status", header: "Status", render: (row: OrderQueueItem) => <span className="status-chip">{titleCase(row.current_status)}</span> },
+    { key: "status", header: "Status", render: (row: OrderQueueItem) => <span className="status-chip">{statusLabel(row.current_status)}</span> },
     { key: "fulfillment", header: "Fulfillment", render: (row: OrderQueueItem) => row.fulfillment_option_label || row.fulfillment_label || titleCase(row.route_code) },
     ...(kind === "finance"
       ? [{ key: "payment", header: "Payment", render: (row: OrderQueueItem) => `${titleCase(row.payment_state)}${row.verification_status ? ` / ${titleCase(row.verification_status)}` : ""}` }]
@@ -534,6 +568,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                   onClear={() => setRouteState({ date_from: null, date_to: null, offset: 0 })}
                 />
               </div>
+              <ActiveBucketGuide bucket={activeBucket} />
               <DataTable
                 rows={isQueueRefreshing ? [] : visibleRows}
                 columns={columns}

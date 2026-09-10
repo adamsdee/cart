@@ -10,6 +10,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from app.domain.workflow import TERMINAL_ORDER_STATUSES
 from app.models.operations import DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation, OrderOperationLine
 from app.models.resolutions import PaymentTransactionSnapshot
 from app.repositories.operations import get_order_operation_by_source
@@ -361,7 +362,9 @@ def _update_existing_operation_from_ymir(
                         occurred_at=occurred_at or datetime.now(UTC),
                     )
                 )
-            operation.is_actionable = operation.payment_state == "cleared"
+            operation.is_actionable = (
+                operation.payment_state == "cleared" and operation.current_status not in TERMINAL_ORDER_STATUSES
+            )
         updated = True
 
     updated = _apply_source_terminal_status(db, operation=operation, payload=payload, envelope=envelope, occurred_at=occurred_at) or updated
