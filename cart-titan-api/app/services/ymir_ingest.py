@@ -367,6 +367,16 @@ def _update_existing_operation_from_ymir(
             )
         updated = True
 
+    updated = (
+        _apply_woo_processing_revival_status(
+            db,
+            operation=operation,
+            payload=payload,
+            envelope=envelope,
+            occurred_at=occurred_at,
+        )
+        or updated
+    )
     updated = _apply_source_terminal_status(db, operation=operation, payload=payload, envelope=envelope, occurred_at=occurred_at) or updated
     _maybe_auto_submit_fez_from_woo_completed(db, operation=operation, payload=payload, envelope=envelope)
     if updated and commit:
@@ -416,6 +426,43 @@ def _source_terminal_order_status(*, payload: dict, envelope: dict) -> str | Non
     if source_status == "refunded":
         return "refunded_complete"
     return None
+
+
+def _apply_woo_processing_revival_status(
+    db: Session,
+    *,
+    operation: OrderOperation,
+    payload: dict,
+    envelope: dict,
+    occurred_at: datetime | None,
+) -> bool:
+    if str(envelope.get("source_system") or "").strip().lower() != "woocommerce":
+        return False
+    source_status = str(payload.get("source_order_status") or payload.get("order_status") or "").strip().lower()
+    if source_status != "processing":
+        return False
+    if operation.current_status not in TERMINAL_ORDER_STATUSES:
+        return False
+
+    previous_status = operation.current_status
+    operation.current_status = "product_reconciliation"
+    operation.is_actionable = operation.payment_state == "cleared"
+    db.add(
+        FulfillmentEvent(
+            order_operation_id=operation.id,
+            event_type="source_terminal_status_reopened",
+            actor_type="system",
+            actor_ref="ymir_ingest",
+            from_status=previous_status,
+            to_status="product_reconciliation",
+            note=(
+                "Woo returned this terminal order to processing; Cart Titan reopened it to product reconciliation "
+                "for payment, stock, and customer-service review."
+            ),
+            occurred_at=_source_status_modified_at(payload) or occurred_at or datetime.now(UTC),
+        )
+    )
+    return True
 
 
 def _apply_source_terminal_status(

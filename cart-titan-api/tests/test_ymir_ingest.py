@@ -644,6 +644,97 @@ def test_ymir_ingest_applies_later_woo_cancelled_status_before_payment_gate() ->
     app.dependency_overrides.clear()
 
 
+def test_ymir_ingest_reopens_cancelled_woo_order_that_later_returns_to_processing() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    initial_payload = {
+        "channel_code": "WOO_ECOM",
+        "external_id": "525283",
+        "canonical_ref": "woo_order:525283",
+        "occurred_at": "2026-09-10T15:27:58",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "525283",
+            "occurred_at": "2026-09-10T15:27:58",
+            "source_order_status": "pending",
+            "source_modified_at": "2026-09-10T15:27:58",
+            "payment_state": "pending",
+            "is_actionable": False,
+            "service_level_code": "standard",
+            "customer": {"name": "Ify Sophie", "email": "ifysophie@example.com"},
+            "checkout_delivery_charge_amount": 3500,
+            "line_items": [
+                {
+                    "id": "3001",
+                    "sku": "BB-A-329407",
+                    "quantity": 1,
+                    "unit_price": 16400,
+                    "name": "ACWELL Licorice pH Balancing Cleansing Toner 300ml",
+                }
+            ],
+        },
+    }
+    cancelled_payload = {
+        **initial_payload,
+        "occurred_at": "2026-09-10T15:49:16",
+        "payload": {
+            **initial_payload["payload"],
+            "occurred_at": "2026-09-10T15:49:16",
+            "source_order_status": "cancelled",
+            "source_modified_at": "2026-09-10T15:49:16",
+        },
+    }
+    paid_processing_payload = {
+        **initial_payload,
+        "occurred_at": "2026-09-11T02:11:01",
+        "payload": {
+            **initial_payload["payload"],
+            "occurred_at": "2026-09-11T02:11:01",
+            "source_order_status": "processing",
+            "source_modified_at": "2026-09-11T02:11:01",
+            "payment_state": "captured",
+            "payment_gateway_code": "paystack",
+            "payment_reference": "paystack_ref_525283",
+            "is_actionable": True,
+        },
+    }
+
+    first = client.post("/ingest/ymir/orders", json=initial_payload)
+    second = client.post("/ingest/ymir/orders", json=cancelled_payload)
+    third = client.post("/ingest/ymir/orders", json=paid_processing_payload)
+    fourth = client.post("/ingest/ymir/orders", json=paid_processing_payload)
+
+    assert first.status_code == 202
+    assert second.status_code == 202
+    assert third.status_code == 202
+    assert fourth.status_code == 202
+    operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "525283").one()
+    assert operation.current_status == "product_reconciliation"
+    assert operation.payment_state == "cleared"
+    assert operation.is_actionable is True
+    reopen_events = (
+        session.query(FulfillmentEvent)
+        .filter(
+            FulfillmentEvent.order_operation_id == operation.id,
+            FulfillmentEvent.event_type == "source_terminal_status_reopened",
+        )
+        .all()
+    )
+    assert len(reopen_events) == 1
+    assert reopen_events[0].from_status == "cancelled_complete"
+    assert reopen_events[0].to_status == "product_reconciliation"
+    assert reopen_events[0].occurred_at == datetime(2026, 9, 11, 2, 11, 1)
+
+    app.dependency_overrides.clear()
+
+
 def test_ymir_ingest_replaces_placeholder_lines_on_existing_order_update() -> None:
     engine = build_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
