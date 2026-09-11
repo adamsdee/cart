@@ -14,6 +14,7 @@ from app.config import get_settings
 from app.schemas.storefront import WooQuoteRequest
 from app.services.delivery_quote_parity import QuoteRequest, resolve_normalized_delivery_quote
 from app.services.fallback_rules_workspace import ensure_seeded_fallback_rules_workspace
+from app.services.reference_geography import NIGERIA_REFERENCE_STATES
 from app.services.same_day_policy_workspace import ensure_seeded_same_day_policy_workspace
 from app.services.service_levels import canonical_service_level_code, compatible_service_level_codes
 from app.services.settings_workspace import ensure_seeded_settings_workspace
@@ -71,6 +72,17 @@ REFERENCE_STATE_ZONE_CODES = {
     "YO": "north_east",
     "ZA": "north_west",
 }
+REFERENCE_STATE_NAME_CODES = {
+    re.sub(r"[^a-z0-9]+", " ", row["state_name"].strip().lower()).strip(): row["state_code"]
+    for row in NIGERIA_REFERENCE_STATES
+}
+REFERENCE_STATE_NAME_CODES.update(
+    {
+        "abuja": "FC",
+        "fct": "FC",
+        "federal capital territory": "FC",
+    }
+)
 ABUJA_CITY_ALIASES = frozenset(
     {
         "abaji",
@@ -179,7 +191,8 @@ def _build_delivery_options(
     area: ResolvedArea,
     requested_at: datetime,
 ) -> list[dict]:
-    is_interstate = _is_interstate_state(payload.customer_context.state_code or area.state_code)
+    resolved_state_code = _resolve_customer_state_code(payload, area)
+    is_interstate = _is_interstate_state(resolved_state_code)
     if is_interstate:
         if get_settings().interstate_provider_rate_card_enabled:
             return _build_interstate_delivery_options(snapshot, payload, area, requested_at)
@@ -196,7 +209,7 @@ def _build_delivery_options(
             QuoteRequest(
                 store_code=payload.store_code,
                 delivery_area_code=area.delivery_area_code,
-                state_code=payload.customer_context.state_code,
+                state_code=resolved_state_code,
                 fulfillment_method_code="delivery",
                 service_level_code=service_level_code,
                 requested_at=requested_at,
@@ -215,7 +228,7 @@ def _build_delivery_options(
             eligibility_rules, payload.store_code, area.delivery_area_code, "delivery", pricing_service_level_code
         )
         fallback_rule = _find_fallback_rule(
-            fallback_rules, payload.store_code, payload.customer_context.state_code, "delivery", pricing_service_level_code
+            fallback_rules, payload.store_code, resolved_state_code, "delivery", pricing_service_level_code
         )
         same_day_policy = _find_same_day_policy(same_day_policies, payload.store_code, pricing_service_level_code)
         charge_amount, free_delivery_metadata = _apply_free_delivery_threshold(
@@ -223,7 +236,7 @@ def _build_delivery_options(
             customer_charge_amount=outcome.customer_charge_amount,
             snapshot=snapshot,
             requested_at=requested_at,
-            destination_state_code=area.state_code or payload.customer_context.state_code,
+            destination_state_code=resolved_state_code,
         )
         delivery_options.append(
             {
@@ -239,7 +252,7 @@ def _build_delivery_options(
                 "metadata": {
                     "area_code": area.delivery_area_code,
                     "area_label": area.delivery_area_label,
-                    "state_code": area.state_code or payload.customer_context.state_code,
+                    "state_code": resolved_state_code,
                     "coverage_code": _coverage_code_for_delivery_area(area),
                     "zone_group_code": area.zone_group_code,
                     "decision_status": outcome.status,
@@ -259,7 +272,7 @@ def _build_delivery_options(
 
 
 def _build_interstate_delivery_options(snapshot, payload: WooQuoteRequest, area: ResolvedArea, requested_at: datetime) -> list[dict]:
-    state_code = _normalized_state_code(payload.customer_context.state_code or area.state_code)
+    state_code = _resolve_customer_state_code(payload, area)
     if state_code is None:
         return []
 
@@ -315,7 +328,7 @@ def _build_interstate_delivery_options(snapshot, payload: WooQuoteRequest, area:
 
 
 def _build_generic_interstate_delivery_option(snapshot, payload: WooQuoteRequest, area: ResolvedArea, requested_at: datetime) -> dict:
-    state_code = _normalized_state_code(payload.customer_context.state_code or area.state_code)
+    state_code = _resolve_customer_state_code(payload, area)
     if state_code is None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -505,7 +518,18 @@ def _is_interstate_state(state_code: str | None) -> bool:
 
 def _normalized_state_code(state_code: str | None) -> str | None:
     normalized_state = str(state_code or "").strip().upper()
+    if normalized_state in REFERENCE_STATE_ZONE_CODES:
+        return normalized_state
+    normalized_name = _normalize(state_code)
+    if normalized_name in REFERENCE_STATE_NAME_CODES:
+        return REFERENCE_STATE_NAME_CODES[normalized_name]
+    if normalized_name.endswith(" state") and normalized_name[:-6] in REFERENCE_STATE_NAME_CODES:
+        return REFERENCE_STATE_NAME_CODES[normalized_name[:-6]]
     return normalized_state or None
+
+
+def _resolve_customer_state_code(payload: WooQuoteRequest, area: ResolvedArea) -> str | None:
+    return _normalized_state_code(payload.customer_context.state_code or area.state_code or payload.customer_context.state_name)
 
 
 def _delivery_option_label(service_level_code: str, *, is_interstate: bool = False) -> str:

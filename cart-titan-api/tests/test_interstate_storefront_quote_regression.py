@@ -358,6 +358,41 @@ def test_ondo_checkout_quote_uses_preferred_abc_rate_and_south_west_fez_rate() -
         assert fez_delivery["metadata"]["original_customer_charge_amount"] == f"{Decimal('5500.00'):.2f}"
 
 
+def test_port_harcourt_quote_uses_rivers_state_name_when_state_code_missing() -> None:
+    clear_in_process_storefront_config_cache()
+    with _build_session() as session:
+        _seed_interstate_foundation(session)
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.post(
+            "/api/v1/storefront/woo/quotes",
+            json={
+                "channel": "woocommerce",
+                "store_code": "trr",
+                "currency": "NGN",
+                "requested_at": "2026-09-11T10:30:00+01:00",
+                "cart": {"subtotal_amount": 35500, "lines": []},
+                "customer_context": {
+                    "country_code": "NG",
+                    "state_name": "Rivers",
+                    "city_name": "Port Harcourt",
+                },
+                "fulfillment_intent": {"mode": "delivery"},
+            },
+        )
+
+        assert response.status_code == 200
+        delivery_options = [option for option in response.json()["options"] if option["mode"] == "delivery"]
+        assert {option["provider_hint"] for option in delivery_options} == {"abc", "fez_interstate"}
+        assert all(option["metadata"]["state_code"] == "RI" for option in delivery_options)
+
+        abc_delivery = next(option for option in delivery_options if option["provider_hint"] == "abc")
+        fez_delivery = next(option for option in delivery_options if option["provider_hint"] == "fez_interstate")
+        assert abc_delivery["checkout_delivery_charge_amount"] == 6500
+        assert fez_delivery["checkout_delivery_charge_amount"] == 6500
+
+
 def test_interstate_rate_card_can_be_disabled_for_strict_revert(monkeypatch) -> None:
     monkeypatch.setenv("CART_TITAN_INTERSTATE_PROVIDER_RATE_CARD_ENABLED", "false")
     get_settings.cache_clear()
