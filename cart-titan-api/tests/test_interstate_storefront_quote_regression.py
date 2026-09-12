@@ -151,14 +151,14 @@ def test_abuja_checkout_quote_returns_only_approved_fez_locker_pickup_options() 
         maitama = next(option for option in locker_options if option["locker_location_code"] == "abuja_maitama_ap_locker")
 
         assert apo["label"] == "AP Filling Station, Apo"
-        assert apo["checkout_delivery_charge_amount"] == 2500
+        assert apo["checkout_delivery_charge_amount"] == 3500
         assert apo["service_level_code"] == "locker"
         assert apo["provider_hint"] == "fez"
         assert apo["metadata"]["provider_location_id"] == "2100016566"
         assert apo["metadata"]["provider_location_address"] == "AP Apo - Opp GTBank, Along GUDU ROAD, Abuja."
 
         assert maitama["label"] == "AP Filling Station, Maitama"
-        assert maitama["checkout_delivery_charge_amount"] == 2500
+        assert maitama["checkout_delivery_charge_amount"] == 3500
         assert maitama["service_level_code"] == "locker"
         assert maitama["provider_hint"] == "fez"
         assert maitama["metadata"]["provider_location_id"] == "2100016567"
@@ -284,7 +284,7 @@ def test_abuja_city_names_return_fez_locker_options(city_name: str) -> None:
             "abuja_apo_ap_locker",
             "abuja_maitama_ap_locker",
         ]
-        assert [option["checkout_delivery_charge_amount"] for option in response.json()["options"]] == [2500, 2500]
+        assert [option["checkout_delivery_charge_amount"] for option in response.json()["options"]] == [3500, 3500]
 
 
 def test_abuja_state_name_without_state_code_returns_fez_locker_options() -> None:
@@ -317,7 +317,7 @@ def test_abuja_state_name_without_state_code_returns_fez_locker_options() -> Non
             "abuja_apo_ap_locker",
             "abuja_maitama_ap_locker",
         ]
-        assert [option["checkout_delivery_charge_amount"] for option in response.json()["options"]] == [2500, 2500]
+        assert [option["checkout_delivery_charge_amount"] for option in response.json()["options"]] == [3500, 3500]
 
 
 def test_ondo_checkout_quote_uses_preferred_abc_rate_and_south_west_fez_rate() -> None:
