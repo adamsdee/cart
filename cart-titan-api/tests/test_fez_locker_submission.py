@@ -175,6 +175,8 @@ def test_fez_locker_submit_uses_approved_locker_id_and_is_idempotent(monkeypatch
                 json={"status": "Success", "authDetails": {"authToken": "token"}, "orgDetails": {"secret-key": "secret"}},
             )
         assert str(url).endswith("/order")
+        assert kwargs["headers"]["Authorization"] == "Bearer token"
+        assert kwargs["headers"]["secret-key"] == "fez-secret"
         payload = kwargs["json"][0]
         assert payload["lockerID"] == "2100016566"
         assert payload["recipientAddress"] == "AP Apo - Opp GTBank, Along GUDU ROAD, Abuja."
@@ -201,6 +203,38 @@ def test_fez_locker_submit_uses_approved_locker_id_and_is_idempotent(monkeypatch
     assert submission.provider_reference == "FEZ-519999"
     assert submission.attempt_count == 1
     assert session.query(FulfillmentEvent).filter(FulfillmentEvent.event_type == "fez_locker_submitted").count() == 1
+    app.dependency_overrides.clear()
+
+
+def test_fez_locker_payload_normalizes_spaced_phone_numbers(monkeypatch) -> None:
+    session = _build_session()
+    _seed_auth(session)
+    operation = _seed_fez_foundation(session)
+    operation.customer_phone = "+234 812 345 6789"
+    session.commit()
+    client = _client(session)
+    _login(client)
+    settings = _settings()
+    settings.fez_sender_phone = "+234 911 520 4090"
+    monkeypatch.setattr("app.services.fez_locker.get_settings", lambda: settings)
+
+    def fake_post(url, **kwargs):
+        if str(url).endswith("/user/authenticate"):
+            return httpx.Response(
+                200,
+                json={"status": "Success", "authDetails": {"authToken": "token"}, "orgDetails": {"secret-key": "secret"}},
+            )
+        payload = kwargs["json"][0]
+        assert payload["recipientPhone"] == "+2348123456789"
+        assert payload["senderPhone"] == "+2349115204090"
+        return httpx.Response(200, json={"status": "Success", "orderNos": {"519999": "FEZ-519999"}})
+
+    monkeypatch.setattr("app.services.fez_locker.httpx.post", fake_post)
+
+    response = client.post(f"/deliveries/{operation.id}/fez-locker/submit", json={"note": "send"})
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "succeeded"
     app.dependency_overrides.clear()
 
 
@@ -264,6 +298,8 @@ def test_woo_completed_ingest_auto_submits_fez_locker_order_when_enabled(monkeyp
                 json={"status": "Success", "authDetails": {"authToken": "token"}, "orgDetails": {"secret-key": "secret"}},
             )
         assert str(url).endswith("/order")
+        assert kwargs["headers"]["Authorization"] == "Bearer token"
+        assert kwargs["headers"]["secret-key"] == "fez-secret"
         payload = kwargs["json"][0]
         assert payload["lockerID"] == "2100016566"
         assert payload["uniqueID"] == "520001"
@@ -325,6 +361,8 @@ def test_mark_ready_auto_submits_fez_locker_order_when_enabled(monkeypatch) -> N
                 200,
                 json={"status": "Success", "authDetails": {"authToken": "token"}, "orgDetails": {"secret-key": "secret"}},
             )
+        assert kwargs["headers"]["Authorization"] == "Bearer token"
+        assert kwargs["headers"]["secret-key"] == "fez-secret"
         payload = kwargs["json"][0]
         assert payload["lockerID"] == "2100016566"
         assert payload["recipientPhone"] == "08123456789"

@@ -175,7 +175,7 @@ def _submit_order(settings, *, auth: dict[str, str], payload: list[dict[str, Any
         json=payload,
         headers={
             "Content-Type": "application/json",
-            "Authorization": auth["auth_token"],
+            "Authorization": f"Bearer {auth['auth_token']}",
             "secret-key": auth["secret_key"],
         },
         timeout=settings.fez_request_timeout_seconds,
@@ -228,7 +228,7 @@ def _build_fez_order_payload(
         "recipientAddress": provider_address,
         "recipientState": "FCT",
         "recipientName": operation.customer_name_snapshot,
-        "recipientPhone": operation.customer_phone or _phone_like(operation.customer_ref) or "",
+        "recipientPhone": _normalize_fez_phone(operation.customer_phone or _phone_like(operation.customer_ref) or ""),
         "recipientEmail": operation.customer_email or _email_like(operation.customer_ref) or "",
         "uniqueID": operation.external_order_ref,
         "BatchID": f"BB-FEZ-CARTTITAN-{datetime.now(UTC):%Y%m%d}",
@@ -242,7 +242,7 @@ def _build_fez_order_payload(
         "thirdparty": True,
         "senderName": settings.fez_sender_name,
         "senderAddress": settings.fez_sender_address,
-        "senderPhone": settings.fez_sender_phone,
+        "senderPhone": _normalize_fez_phone(settings.fez_sender_phone),
         "recipientAlternatePhone": "",
     }
 
@@ -256,6 +256,14 @@ def _phone_like(value: str | None) -> str | None:
     if not value:
         return None
     return value if any(char.isdigit() for char in value) and "@" not in value else None
+
+
+def _normalize_fez_phone(value: str | None) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    prefix = "+" if text.startswith("+") else ""
+    return prefix + "".join(char for char in text if char.isdigit())
 
 
 def _email_like(value: str | None) -> str | None:

@@ -20,7 +20,7 @@ def upgrade() -> None:
     op.execute(
         """
         UPDATE delivery_pricing_rule
-           SET customer_charge_amount = 2500.00,
+           SET customer_charge_amount = 3500.00,
                last_updated_by = 'system_seed'
          WHERE area_code IN ('abuja_apo_ap_locker', 'abuja_maitama_ap_locker')
            AND fulfillment_method_code = 'locker_pickup'
