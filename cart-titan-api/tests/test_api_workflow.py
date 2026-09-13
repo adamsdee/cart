@@ -29,7 +29,7 @@ from app.models import (
 from app.repositories.operations import create_handover_record as repo_create_handover_record
 from app.services.auth_bootstrap import bootstrap_auth
 from app.services.passwords import hash_password
-from app.services.packing_slips import _service_label
+from app.services.packing_slips import _service_label, _wrap_text
 from app.services.source_reconciliation import SourceReconciliationResult
 
 
@@ -894,6 +894,19 @@ def test_packing_slip_service_label_prefers_canonical_service_level() -> None:
     assert _service_label("extended", "standard_delivery") == "Extended Delivery"
     assert _service_label("pickup", "standard_delivery") == "Pickup"
     assert _service_label("same_day", "standard_delivery") == "Same-Day Delivery"
+
+
+def test_packing_slip_item_names_are_wrapped_inside_item_column() -> None:
+    lines = _wrap_text(
+        "Kumano Yushi HATOMUGI Refined White Moisturizing And Facial Washing Foam 300g",
+        max_width=145,
+        font_name="Helvetica-Bold",
+        font_size=8.8,
+        max_lines=2,
+    )
+
+    assert len(lines) == 2
+    assert lines[-1].endswith("...")
 
 
 def test_packing_slip_pdf_print_can_record_batch_and_advance_workflow() -> None:

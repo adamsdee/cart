@@ -2457,7 +2457,7 @@ textarea:focus {
   .ct-app .queue-workspace[data-route="orders"] .order-queue-main,
   .ct-app .queue-workspace[data-route="logistics"] .order-queue-main {
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
     min-height: 0;
     overflow: hidden;
   }
@@ -3522,6 +3522,8 @@ textarea:focus {
 }
 
 .queue-controls {
+  position: relative;
+  z-index: 4;
   display: flex;
   flex-wrap: wrap;
   gap: 10px;

@@ -105,7 +105,7 @@ def _draw_order(pdf: canvas.Canvas, operation: OrderOperation, lines) -> None:
 
     table_top = address_top - 56 * mm
     y = _draw_items_table_header(pdf, x=x, top=table_top)
-    row_height = 16 * mm
+    row_height = 20 * mm
     bottom_limit = PAGE_MARGIN_Y + 28 * mm
 
     for line in lines:
@@ -117,7 +117,6 @@ def _draw_order(pdf: canvas.Canvas, operation: OrderOperation, lines) -> None:
 
     totals_top = max(y - 5 * mm, PAGE_MARGIN_Y + 18 * mm)
     _draw_totals(pdf, x=x, top=totals_top, operation=operation, lines=lines)
-    _draw_notes(pdf, x=x + 8 * mm, top=max(totals_top - 2 * mm, PAGE_MARGIN_Y + 10 * mm))
 
 
 def _draw_header(
@@ -257,16 +256,26 @@ def _draw_item_row(pdf: canvas.Canvas, *, x: float, top: float, line, currency_c
     qty_x = right - 72 * mm
     price_x = right - 28 * mm
     total_x = right
+    item_text_width = max(qty_x - text_x - (8 * mm), 40 * mm)
     qty = int(line.quantity_ordered or 0)
     line_total = float(line.line_total_amount or 0)
     unit_price = line_total / qty if qty else line_total
 
-    pdf.setFont("Helvetica-Bold", 9.5)
-    pdf.drawString(text_x, top - 6, line.product_name_snapshot or "Unnamed item")
+    name_lines = _wrap_text(
+        line.product_name_snapshot or "Unnamed item",
+        max_width=item_text_width,
+        font_name="Helvetica-Bold",
+        font_size=8.8,
+        max_lines=2,
+    )
+    pdf.setFillColor(TEXT_COLOR)
+    pdf.setFont("Helvetica-Bold", 8.8)
+    for index, text in enumerate(name_lines):
+        pdf.drawString(text_x, top - 6 - (index * 10), text)
     pdf.setFillColor(MUTED_TEXT_COLOR)
-    pdf.setFont("Helvetica", 9)
+    pdf.setFont("Helvetica", 8.4)
     if line.sku:
-        pdf.drawString(text_x, top - 17, line.sku)
+        pdf.drawString(text_x, top - 30, line.sku)
     qty_text = str(qty)
     unit_text = _format_currency(unit_price, currency_code)
     total_text = _format_currency(line_total, currency_code)
@@ -277,16 +286,7 @@ def _draw_item_row(pdf: canvas.Canvas, *, x: float, top: float, line, currency_c
     pdf.drawRightString(total_x, top - 6, total_text)
     pdf.setLineWidth(0.5)
     pdf.setStrokeColor(LIGHT_BORDER)
-    pdf.line(left, top - 26, right, top - 26)
-
-
-def _draw_notes(pdf: canvas.Canvas, *, x: float, top: float) -> None:
-    pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica-Bold", 10)
-    pdf.drawString(x, top, "Notes")
-    pdf.setFont("Helvetica", 9.5)
-    pdf.setFillColor(MUTED_TEXT_COLOR)
-    pdf.drawString(x, top - 12, "Print for picking and QC workflow.")
+    pdf.line(left, top - 44, right, top - 44)
 
 
 def _draw_totals(pdf: canvas.Canvas, *, x: float, top: float, operation: OrderOperation, lines) -> None:
@@ -392,6 +392,47 @@ def _format_currency(value: float, currency_code: str | None) -> str:
         "EUR": "EUR",
     }.get(code, code)
     return f"{prefix} {value:,.2f}"
+
+
+def _wrap_text(text: str, *, max_width: float, font_name: str, font_size: float, max_lines: int) -> list[str]:
+    words = str(text or "").split()
+    if not words:
+        return [""]
+
+    lines: list[str] = []
+    current = ""
+    consumed_words = 0
+    for word in words:
+        candidate = word if not current else f"{current} {word}"
+        if stringWidth(candidate, font_name, font_size) <= max_width:
+            current = candidate
+            consumed_words += 1
+            continue
+        if current:
+            lines.append(current)
+        current = word
+        if len(lines) >= max_lines:
+            break
+        consumed_words += 1
+    if current and len(lines) < max_lines:
+        lines.append(current)
+
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+    used_word_count = sum(len(line.split()) for line in lines)
+    if len(lines) == max_lines and (used_word_count < len(words) or consumed_words < len(words)):
+        lines[-1] = _ellipsize_text(lines[-1], max_width=max_width, font_name=font_name, font_size=font_size, force=True)
+    return lines or [""]
+
+
+def _ellipsize_text(text: str, *, max_width: float, font_name: str, font_size: float, force: bool = False) -> str:
+    suffix = "..."
+    value = str(text or "")
+    if not force and stringWidth(value, font_name, font_size) <= max_width:
+        return value
+    while value and stringWidth(f"{value}{suffix}", font_name, font_size) > max_width:
+        value = value[:-1].rstrip()
+    return f"{value}{suffix}" if value else suffix
 
 
 def _draw_fit_text(
