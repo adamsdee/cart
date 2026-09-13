@@ -218,7 +218,6 @@ export const AppShell = () => {
           <div className="ct-avatar">{(user.name || user.email || "OP").slice(0, 2).toUpperCase()}</div>
           <div className="ct-user-meta">
             <span className="ct-user-name">{user.name || "Operator"}</span>
-            <span className="ct-user-role">{user.role_codes?.map((role) => role.replaceAll("_", " ")).join(", ") || "Signed in"}</span>
           </div>
           <div className="account-menu-shell" ref={accountMenuRef}>
             <button className="ct-icon-button" type="button" onClick={() => setAccountMenuOpen((open) => !open)} aria-label="Open account menu" aria-expanded={accountMenuOpen}>
