@@ -3779,41 +3779,6 @@ textarea:focus {
   grid-template-columns: 1fr 1fr;
 }
 
-.queue-bucket-guide {
-  display: grid;
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr);
-  gap: 10px;
-  align-items: stretch;
-}
-
-.queue-bucket-guide div {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-  padding: 9px 11px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: #fff;
-}
-
-.queue-bucket-guide span {
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0;
-}
-
-.queue-bucket-guide strong {
-  min-width: 0;
-  color: var(--ink);
-  font-size: 13px;
-  line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .date-dropdown-menu input[type="date"] {
   width: 100%;
   min-width: 0;

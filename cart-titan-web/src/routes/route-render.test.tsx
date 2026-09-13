@@ -511,7 +511,14 @@ describe("route-owned Cart Titan frontend", () => {
   });
 
   it("keeps orders search and filters in the table column beside the queue rail", async () => {
-    installFetchMock(fullAccessUser, queueWithItem);
+    installFetchMock(fullAccessUser, {
+      ...queueWithItem,
+      buckets: queueWithItem.buckets.map((bucket) =>
+        bucket.key === "needs_printing"
+          ? { ...bucket, owner_roles: ["OP"], allowed_actions: ["Print slip", "Batch print"] }
+          : bucket,
+      ),
+    });
     const { container } = renderRoute("/orders");
 
     expect(await screen.findByRole("heading", { name: "Orders", level: 1 })).toBeInTheDocument();
@@ -531,6 +538,10 @@ describe("route-owned Cart Titan frontend", () => {
     expect(queueMain?.firstElementChild).toBe(queueControls);
     const tableCard = queueMain?.querySelector(".table-card");
     const pagination = queueMain?.querySelector(".table-pagination");
+    expect(container.querySelector(".queue-bucket-guide")).not.toBeInTheDocument();
+    expect(screen.queryByText("Owners")).not.toBeInTheDocument();
+    expect(screen.queryByText("Can do")).not.toBeInTheDocument();
+    expect(screen.queryByText("Print slip, Batch print")).not.toBeInTheDocument();
     expect(tableCard).toBeInTheDocument();
     expect(pagination).toBeInTheDocument();
     expect(tableCard?.nextElementSibling).toBe(pagination);
