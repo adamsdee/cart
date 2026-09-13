@@ -529,6 +529,11 @@ describe("route-owned Cart Titan frontend", () => {
     expect(queueLayout?.firstElementChild).toBe(queueRail);
     expect(queueLayout?.children[1]).toBe(queueMain);
     expect(queueMain?.firstElementChild).toBe(queueControls);
+    const tableCard = queueMain?.querySelector(".table-card");
+    const pagination = queueMain?.querySelector(".table-pagination");
+    expect(tableCard).toBeInTheDocument();
+    expect(pagination).toBeInTheDocument();
+    expect(tableCard?.nextElementSibling).toBe(pagination);
   });
 
   it("keeps the queue shell mounted while switching buckets", async () => {

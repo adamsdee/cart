@@ -2183,6 +2183,10 @@ textarea:focus {
   gap: 16px;
 }
 
+.ct-app .queue-workspace-body {
+  overflow: visible;
+}
+
 .ct-app .overview-workspace {
   max-width: none;
   margin: 0;
@@ -2432,18 +2436,18 @@ textarea:focus {
 @media (min-width: 901px) {
   .ct-app .queue-workspace[data-route="orders"],
   .ct-app .queue-workspace[data-route="logistics"] {
-    height: calc(100vh - var(--ct-topbar-h));
+    height: auto;
     min-height: 0;
-    overflow: hidden;
-    grid-template-rows: auto minmax(0, 1fr);
+    overflow: visible;
+    grid-template-rows: auto auto;
   }
 
   .ct-app .queue-workspace[data-route="orders"] .queue-layout,
   .ct-app .queue-workspace[data-route="logistics"] .queue-layout {
     min-height: 0;
     max-height: none;
-    overflow: hidden;
-    align-items: stretch;
+    overflow: visible;
+    align-items: start;
   }
 
   .ct-app .queue-workspace[data-route="orders"] .queue-rail,
@@ -2457,20 +2461,21 @@ textarea:focus {
   .ct-app .queue-workspace[data-route="orders"] .order-queue-main,
   .ct-app .queue-workspace[data-route="logistics"] .order-queue-main {
     display: grid;
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(360px, auto) auto;
     min-height: 0;
-    overflow: hidden;
+    overflow: visible;
   }
 
   .ct-app .queue-workspace[data-route="orders"] .table-card,
   .ct-app .queue-workspace[data-route="logistics"] .table-card {
-    height: 100%;
+    height: auto;
     min-height: 0;
     max-height: none;
   }
 
   .ct-app .queue-workspace[data-route="orders"] .table-card .dub-table-wrap,
   .ct-app .queue-workspace[data-route="logistics"] .table-card .dub-table-wrap {
+    max-height: clamp(360px, 58vh, 680px);
     overflow: auto;
   }
 
