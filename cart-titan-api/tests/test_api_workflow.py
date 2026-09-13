@@ -305,6 +305,41 @@ def test_needs_printing_queue_only_counts_commercially_cleared_orders() -> None:
         assert [row["id"] for row in body["items"]] == [str(cleared_operation.id)]
 
 
+def test_needs_printing_queue_excludes_logistics_statuses() -> None:
+    with _build_session() as session:
+        printable_operation = _seed_foundation(session)
+        in_transit_operation = OrderOperation(
+            external_order_ref="WOO-SHIPPED-1",
+            storefront_code="woocommerce",
+            channel_code="ECOM",
+            route_code="standard_delivery",
+            service_level_code="standard",
+            coverage_code="lagos_mainland",
+            delivery_area_code="yaba",
+            state_code="LA",
+            current_status="in_progress",
+            payment_state="cleared",
+            is_actionable=True,
+            customer_name_snapshot="In Transit Customer",
+            currency_code="NGN",
+            order_total_amount=Decimal("12000.00"),
+            latest_operational_event_at=datetime.now(UTC) - timedelta(minutes=5),
+        )
+        session.add(in_transit_operation)
+        session.commit()
+
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        queue = processor.get("/orders?bucket=needs_printing")
+        assert queue.status_code == 200
+        body = queue.json()
+        assert body["total"] == 1
+        needs_printing_bucket = next(row for row in body["buckets"] if row["key"] == "needs_printing")
+        assert needs_printing_bucket["count"] == 1
+        assert [row["id"] for row in body["items"]] == [str(printable_operation.id)]
+
+
 def test_missing_delivery_mapping_moves_to_reconciliation_until_customer_service_fixes_it() -> None:
     with _build_session() as session:
         operation = _seed_foundation(session)

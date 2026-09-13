@@ -409,7 +409,17 @@ def _order_bucket_clause(bucket: str):
         return and_(OrderOperation.current_status == bucket, no_open_resolution)
     if bucket == "needs_printing":
         return and_(
-            OrderOperation.current_status.notin_(("needs_reconciliation", "finance_review", "picked", "ready", "ready_to_pack")),
+            OrderOperation.current_status.notin_(
+                (
+                    "needs_reconciliation",
+                    "finance_review",
+                    "picked",
+                    "ready",
+                    "ready_to_pack",
+                    "in_progress",
+                    *DELIVERY_ATTENTION_STATUSES,
+                )
+            ),
             OrderOperation.current_status.notin_(tuple(TERMINAL_ORDER_STATUSES)),
             no_open_resolution,
             _commercial_clearance_clause(),
