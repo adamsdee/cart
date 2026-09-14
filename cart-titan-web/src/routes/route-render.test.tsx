@@ -470,6 +470,9 @@ describe("route-owned Cart Titan frontend", () => {
 
     expect(await screen.findByRole("heading", { name: "Settlement Review", level: 1 })).toBeInTheDocument();
     expect(container.querySelector('[data-route="settlement-review"].route-stack')).toBeInTheDocument();
+    expect(container.querySelector(".settlement-panel.table-card")).toBeInTheDocument();
+    expect(container.querySelector(".settlement-table-wrap.dub-table-wrap")).toBeInTheDocument();
+    expect(container.querySelector(".settlement-table.dub-table")).toBeInTheDocument();
     expect(await screen.findByText("11700253")).toBeInTheDocument();
     expect(await screen.findByText("Not ready for Odoo")).toBeInTheDocument();
 

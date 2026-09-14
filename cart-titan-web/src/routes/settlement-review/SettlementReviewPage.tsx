@@ -182,7 +182,7 @@ export const SettlementReviewPage = () => {
         <div className="settlement-kpi"><WalletCards size={20} /><div><strong>{money(totalSettled)}</strong><span>Total settled in view</span></div></div>
       </section>
 
-      <section className="settlement-panel">
+      <section className="dub-card table-card settlement-panel">
         <div className="settlement-panel-toolbar">
           <div className="settlement-tabs" role="tablist" aria-label="Settlement status">
             {statusTabs.map((tab) => (
@@ -203,8 +203,8 @@ export const SettlementReviewPage = () => {
           </div>
         </div>
 
-        <div className="settlement-table-wrap">
-          <table className="settlement-table">
+        <div className="dub-table-wrap settlement-table-wrap">
+          <table className="dub-table settlement-table">
             <thead>
               <tr>
                 <th>Settlement ID</th>
