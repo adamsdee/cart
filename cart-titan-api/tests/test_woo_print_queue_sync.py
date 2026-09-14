@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+from decimal import Decimal
+
+from app.db.session import build_engine, build_session_factory
+from app.models import Base
+from app.models.operations import OrderOperation
+from app.services.source_reconciliation import SourceReconciliationResult
+from app.services.woo_print_queue_sync import sync_woo_needs_printing_statuses
+
+
+def _session():
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    return build_session_factory(engine)()
+
+
+def _operation(external_order_ref: str) -> OrderOperation:
+    return OrderOperation(
+        external_order_ref=external_order_ref,
+        storefront_code="woocommerce",
+        channel_code="ECOM",
+        route_code="standard_delivery",
+        current_status="needs_printing",
+        payment_state="cleared",
+        is_actionable=True,
+        customer_name_snapshot="Customer",
+        currency_code="NGN",
+        order_total_amount=Decimal("1000.00"),
+        active_attempt_key=f"woocommerce:{external_order_ref}:1",
+    )
+
+
+def test_sync_keeps_processing_orders_in_needs_printing() -> None:
+    with _session() as session:
+        operation = _operation("526001")
+        session.add(operation)
+        session.commit()
+
+        result = sync_woo_needs_printing_statuses(
+            session,
+            source_fetcher=lambda _: SourceReconciliationResult(
+                status="available",
+                source_ref="woo_order:526001",
+                source_status="processing",
+                envelope={"payload": {"external_order_id": "526001", "source_order_status": "processing"}},
+            ),
+        )
+
+        assert result.changed == 0
+        assert result.action_counts == {"keep_processing_needs_printing": 1}
+        assert operation.current_status == "needs_printing"
+        assert operation.is_actionable is True
+
+
+def test_sync_applies_safe_terminal_source_status_through_ingest() -> None:
+    with _session() as session:
+        operation = _operation("526002")
+        session.add(operation)
+        session.commit()
+
+        def fake_ingest(db, envelope):
+            operation.current_status = "cancelled_complete"
+            operation.is_actionable = False
+            return operation.id, False
+
+        result = sync_woo_needs_printing_statuses(
+            session,
+            apply=True,
+            source_fetcher=lambda _: SourceReconciliationResult(
+                status="available",
+                source_ref="woo_order:526002",
+                source_status="cancelled",
+                envelope={"payload": {"external_order_id": "526002", "source_order_status": "cancelled"}},
+            ),
+            ingest_order=fake_ingest,
+        )
+
+        assert result.changed == 1
+        assert result.action_counts == {"apply_source_ingest": 1}
+        assert operation.current_status == "cancelled_complete"
+        assert operation.is_actionable is False
+
+
+def test_sync_reports_unsupported_non_processing_status_without_mutation() -> None:
+    with _session() as session:
+        operation = _operation("526003")
+        session.add(operation)
+        session.commit()
+
+        result = sync_woo_needs_printing_statuses(
+            session,
+            apply=True,
+            source_fetcher=lambda _: SourceReconciliationResult(
+                status="available",
+                source_ref="woo_order:526003",
+                source_status="completed",
+                envelope={"payload": {"external_order_id": "526003", "source_order_status": "completed"}},
+            ),
+        )
+
+        assert result.changed == 0
+        assert result.action_counts == {"manual_review_required": 1}
+        assert operation.current_status == "needs_printing"
+        assert operation.is_actionable is True
