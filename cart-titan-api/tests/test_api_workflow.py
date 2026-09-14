@@ -29,7 +29,7 @@ from app.models import (
 from app.repositories.operations import create_handover_record as repo_create_handover_record
 from app.services.auth_bootstrap import bootstrap_auth
 from app.services.passwords import hash_password
-from app.services.packing_slips import _service_label, _ship_to_lines, _wrap_text
+from app.services.packing_slips import _qr_payload_for_order, _service_label, _ship_to_lines, _wrap_text
 from app.services.source_reconciliation import SourceReconciliationResult
 
 
@@ -992,6 +992,15 @@ def test_packing_slip_ship_to_lines_include_delivery_address_for_delivery_orders
         assert "Flat 4B" in lines
         assert "Lekki Phase 1, Lagos 105102" in lines
         assert "Nigeria" in lines
+
+
+def test_packing_slip_qr_payload_is_external_order_ref_for_search_scanners() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.external_order_ref = "526679"
+        session.commit()
+
+        assert _qr_payload_for_order(operation) == "526679"
 
 
 def test_packing_slip_item_names_are_wrapped_inside_item_column() -> None:

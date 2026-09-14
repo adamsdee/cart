@@ -9,7 +9,7 @@ from app.api.dependencies import get_db
 from app.config import RuntimeSettings
 from app.db.session import build_engine, build_session_factory
 from app.main import app
-from app.models import Base, DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation, OrderOperationLine, PaymentTransactionSnapshot
+from app.models import Base, DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation, OrderOperationLine, PaymentTransactionSnapshot, Provider, ProviderAssignment
 from app.services.auth_bootstrap import bootstrap_auth
 from app.services.source_reconciliation import SourceReconciliationResult
 
@@ -1425,5 +1425,114 @@ def test_ymir_ingest_persists_delivery_address_snapshot() -> None:
     assert operation.delivery_state == "Lagos"
     assert operation.delivery_postcode == "106104"
     assert operation.delivery_country == "NG"
+
+    app.dependency_overrides.clear()
+
+
+def test_ymir_ingest_creates_checkout_selected_provider_assignment() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+    session.add(
+        Provider(
+            provider_code="abc",
+            provider_name="ABC",
+            provider_mode="manual_update",
+            service_codes=["extended", "standard"],
+            coverage_codes=["interstate"],
+            fulfillment_method_codes=["provider_delivery"],
+            contact_phone="08000000000",
+            approval_status="approved",
+            approval_required=False,
+            is_active=True,
+        )
+    )
+    session.commit()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    payload = {
+        "channel_code": "ECOM",
+        "external_id": "526679",
+        "canonical_ref": "woo_order:526679",
+        "occurred_at": "2026-09-14T10:00:00+01:00",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "526679",
+            "occurred_at": "2026-09-14T10:00:00+01:00",
+            "fulfillment_method_code": "provider_delivery",
+            "service_level_code": "extended",
+            "coverage_code": "interstate",
+            "delivery_area_code": "ajah",
+            "state_code": "LA",
+            "checkout_delivery_charge_amount": 6000,
+            "provider_hint": "abc",
+            "customer": {"name": "Jane Doe", "email": "jane@example.com"},
+            "shipping_address": {
+                "address_1": "20 Mufutau Ayodeji Street",
+                "city": "Ajah",
+                "state": "LA",
+                "country": "NG",
+            },
+            "line_items": [{"sku": "SKU123", "quantity": 1.0, "unit_price": 4500.0, "name": "CeraVe Cream 200ml"}],
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=payload)
+
+    assert response.status_code == 202
+    operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "526679").one()
+    assignment = session.query(ProviderAssignment).filter(ProviderAssignment.order_operation_id == operation.id).one()
+    assert assignment.provider_code == "abc"
+    assert assignment.assignment_status == "selected_at_checkout"
+    assert assignment.assigned_by == "woo_checkout"
+    assert assignment.estimated_delivery_cost_amount == 6000
+    assert "Customer selected ABC at checkout." in (assignment.note or "")
+    event = session.query(FulfillmentEvent).filter_by(order_operation_id=operation.id, event_type="checkout_provider_selected").one()
+    assert "abc" in (event.note or "")
+
+    app.dependency_overrides.clear()
+
+
+def test_ymir_ingest_records_unmatched_checkout_provider_without_fake_assignment() -> None:
+    engine = build_engine("sqlite+pysqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = build_session_factory(engine)()
+
+    def override_db():
+        yield session
+
+    app.dependency_overrides[get_db] = override_db
+    client = TestClient(app)
+    payload = {
+        "channel_code": "ECOM",
+        "external_id": "526680",
+        "canonical_ref": "woo_order:526680",
+        "occurred_at": "2026-09-14T10:00:00+01:00",
+        "source_system": "woocommerce",
+        "payload": {
+            "external_order_id": "526680",
+            "occurred_at": "2026-09-14T10:00:00+01:00",
+            "fulfillment_method_code": "provider_delivery",
+            "service_level_code": "extended",
+            "coverage_code": "interstate",
+            "delivery_area_code": "ajah",
+            "checkout_delivery_charge_amount": 6000,
+            "provider_hint": "unknown_provider",
+            "customer": {"name": "Jane Doe", "email": "jane@example.com"},
+            "line_items": [{"sku": "SKU123", "quantity": 1.0, "unit_price": 4500.0, "name": "CeraVe Cream 200ml"}],
+        },
+    }
+
+    response = client.post("/ingest/ymir/orders", json=payload)
+
+    assert response.status_code == 202
+    operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "526680").one()
+    assert session.query(ProviderAssignment).filter(ProviderAssignment.order_operation_id == operation.id).count() == 0
+    event = session.query(FulfillmentEvent).filter_by(order_operation_id=operation.id, event_type="checkout_provider_selection_unmatched").one()
+    assert "unknown_provider" in (event.note or "")
 
     app.dependency_overrides.clear()
