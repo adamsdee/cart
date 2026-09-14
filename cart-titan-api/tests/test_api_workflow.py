@@ -952,6 +952,29 @@ def test_packing_slip_pdf_print_can_record_batch_and_advance_workflow() -> None:
         assert len(detail.json()["print_batch_ids"]) == 1
 
 
+def test_packing_slip_pdf_print_allows_progressed_ready_order_without_existing_batch() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.current_status = "ready"
+        session.commit()
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        response = processor.post(
+            "/orders/packing-slips/pdf",
+            json={"order_operation_ids": [str(operation.id)], "record_print_batch": True, "note": "late slip"},
+        )
+
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/pdf"
+        assert response.content.startswith(b"%PDF")
+
+        detail = processor.get(f"/orders/{operation.id}")
+        assert detail.status_code == 200
+        assert detail.json()["current_status"] == "ready"
+        assert len(detail.json()["print_batch_ids"]) == 1
+
+
 def test_packing_slip_pdf_rejects_oversized_batch() -> None:
     with _build_session() as session:
         operation = _seed_foundation(session)

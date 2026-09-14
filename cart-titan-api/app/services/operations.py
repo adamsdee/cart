@@ -1663,11 +1663,17 @@ def retry_customer_comm(db: Session, *, auth: AuthContext, order_operation_id: U
 
 def create_print_batch_for_orders(db: Session, *, auth: AuthContext, order_operation_ids: list[UUID], note: str | None = None) -> UUID:
     contexts = _require_operations(db, order_operation_ids)
+    had_print_batch = {context.operation.id: bool(context.print_batch_ids) for context in contexts}
     for context in contexts:
         classified = classify_order_bucket(context)
-        has_printed_before = bool(context.print_batch_ids)
+        has_printed_before = had_print_batch[context.operation.id]
         can_reprint = has_printed_before and context.operation.current_status not in TERMINAL_ORDER_STATUSES
-        if classified.bucket != "needs_printing" and not can_reprint:
+        can_late_print = (
+            not has_printed_before
+            and context.operation.current_status in PRINTABLE_PROGRESS_STATUSES
+            and context.operation.current_status not in TERMINAL_ORDER_STATUSES
+        )
+        if classified.bucket != "needs_printing" and not can_reprint and not can_late_print:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="only needs-printing orders can be printed")
         if classified.bucket == "needs_printing" and classified.blocked_reason:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=classified.blocked_reason)
@@ -1683,12 +1689,22 @@ def create_print_batch_for_orders(db: Session, *, auth: AuthContext, order_opera
     )
     create_print_batch(db, batch, [context.operation.id for context in contexts])
     for context in contexts:
-        if context.print_batch_ids:
+        if had_print_batch[context.operation.id]:
             _transition_operation(
                 db,
                 context.operation,
                 to_status=context.operation.current_status,
                 event_type="slip_reprinted",
+                actor_ref=auth.email,
+                note=note,
+            )
+            continue
+        if context.operation.current_status in PRINTABLE_PROGRESS_STATUSES:
+            _transition_operation(
+                db,
+                context.operation,
+                to_status=context.operation.current_status,
+                event_type="slip_printed",
                 actor_ref=auth.email,
                 note=note,
             )
@@ -1845,6 +1861,8 @@ ZERO_VALUE_RECONCILIATION_REASONS = {
     "missing_positive_line_total",
     "zero_order_total",
 }
+
+PRINTABLE_PROGRESS_STATUSES = {"ready"}
 
 
 def approve_zero_value_exception(
