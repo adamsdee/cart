@@ -212,7 +212,10 @@ def _draw_order(
     # ---------------------------------------------------------
 
     totals_top = max(
-        y - 8 * mm,
+        min(
+            y - 8 * mm,
+            PAGE_MARGIN_Y + 93 * mm,
+        ),
         PAGE_MARGIN_Y + 48 * mm,
     )
 
@@ -559,6 +562,7 @@ def _draw_item_row(
     col_qty = left + 121 * mm
     col_price = left + 147 * mm
     col_total = right - 2 * mm
+    row_text_y = top - 8 * mm
 
     qty = int(line.quantity_ordered or 0)
 
@@ -581,7 +585,7 @@ def _draw_item_row(
 
     pdf.drawString(
         col_num,
-        top - 8 * mm,
+        row_text_y,
         str(row_index or ""),
     )
 
@@ -607,7 +611,7 @@ def _draw_item_row(
     for index, text in enumerate(name_lines):
         pdf.drawString(
             col_item,
-            top - 6 * mm - (index * 9),
+            row_text_y - (index * 9),
             text,
         )
 
@@ -623,7 +627,7 @@ def _draw_item_row(
             pdf,
             str(line.sku),
             x=col_sku,
-            y=top - 8 * mm,
+            y=row_text_y,
             max_width=31 * mm,
             font_name="Helvetica",
             font_size=9,
@@ -638,13 +642,13 @@ def _draw_item_row(
 
     pdf.drawCentredString(
         col_qty,
-        top - 8 * mm,
+        row_text_y,
         str(qty),
     )
 
     pdf.drawRightString(
         col_price,
-        top - 8 * mm,
+        row_text_y,
         _format_currency(
             unit_price,
             currency_code,
@@ -653,7 +657,7 @@ def _draw_item_row(
 
     pdf.drawRightString(
         col_total,
-        top - 8 * mm,
+        row_text_y,
         _format_currency(
             line_total,
             currency_code,
@@ -735,13 +739,13 @@ def _draw_bottom_section(
 
     pdf.drawString(
         x,
-        top - 14 * mm,
+        top - 13 * mm,
         "Thank you for shopping with BuyBetter!",
     )
 
     pdf.drawString(
         x,
-        top - 22 * mm,
+        top - 20 * mm,
         "For any enquiries, please contact our customer support.",
     )
 
@@ -767,13 +771,13 @@ def _draw_bottom_section(
 
     pdf.drawString(
         label_x,
-        top - 5 * mm,
+        top - 4 * mm,
         "Subtotal:",
     )
 
     pdf.drawRightString(
         value_right,
-        top - 5 * mm,
+        top - 4 * mm,
         _format_currency(
             subtotal,
             operation.currency_code,
@@ -782,13 +786,13 @@ def _draw_bottom_section(
 
     pdf.drawString(
         label_x,
-        top - 16 * mm,
+        top - 13 * mm,
         "Delivery:",
     )
 
     pdf.drawRightString(
         value_right,
-        top - 16 * mm,
+        top - 13 * mm,
         _format_currency(
             delivery,
             operation.currency_code,
@@ -801,22 +805,22 @@ def _draw_bottom_section(
 
     pdf.line(
         totals_left,
-        top - 23 * mm,
+        top - 20 * mm,
         totals_right,
-        top - 23 * mm,
+        top - 20 * mm,
     )
 
-    pdf.setFont("Helvetica-Bold", 13)
+    pdf.setFont("Helvetica-Bold", 12.6)
 
     pdf.drawString(
         label_x,
-        top - 34 * mm,
+        top - 30 * mm,
         "Total:",
     )
 
     pdf.drawRightString(
         value_right,
-        top - 34 * mm,
+        top - 30 * mm,
         _format_currency(
             total,
             operation.currency_code,
@@ -840,44 +844,38 @@ def _draw_bottom_section(
     )
 
     pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica-Bold", 8.7)
+    pdf.setFont("Helvetica-Bold", 7.9)
 
     benefit_y = footer_y + 8 * mm
-    _draw_box_icon(pdf, x + 3 * mm, benefit_y - 2 * mm, 8 * mm)
-    pdf.drawString(
-        x + 17 * mm,
-        benefit_y,
+    icon_y = benefit_y - 3.2 * mm
+    first_x = x + 4 * mm
+    second_x = x + CONTENT_WIDTH * 0.30
+    third_x = x + CONTENT_WIDTH * 0.53
+
+    _draw_box_icon(pdf, first_x, icon_y, 8.5 * mm)
+    _draw_footer_benefit_text(
+        pdf,
+        first_x + 16 * mm,
+        benefit_y + 1.5 * mm,
         "100% Authentic",
-    )
-    pdf.drawString(
-        x + 17 * mm,
-        benefit_y - 6 * mm,
         "Beauty Products",
     )
 
-    center_x = x + CONTENT_WIDTH * 0.32
-    _draw_truck_icon(pdf, center_x, benefit_y - 2 * mm, 11 * mm)
-    pdf.drawString(
-        center_x + 17 * mm,
-        benefit_y,
+    _draw_truck_icon(pdf, second_x, icon_y, 9.5 * mm)
+    _draw_footer_benefit_text(
+        pdf,
+        second_x + 17 * mm,
+        benefit_y + 1.5 * mm,
         "Fast & Reliable",
-    )
-    pdf.drawString(
-        center_x + 17 * mm,
-        benefit_y - 6 * mm,
         "Delivery",
     )
 
-    trust_x = x + CONTENT_WIDTH * 0.56
-    _draw_heart_icon(pdf, trust_x, benefit_y - 2 * mm, 9 * mm)
-    pdf.drawString(
-        trust_x + 15 * mm,
-        benefit_y,
+    _draw_heart_icon(pdf, third_x, icon_y, 9 * mm)
+    _draw_footer_benefit_text(
+        pdf,
+        third_x + 15 * mm,
+        benefit_y + 1.5 * mm,
         "Skincare Experts",
-    )
-    pdf.drawString(
-        trust_x + 15 * mm,
-        benefit_y - 6 * mm,
         "You Can Trust",
     )
 
@@ -892,13 +890,32 @@ def _draw_bottom_section(
 
     pdf.setFillColor(TEXT_COLOR)
     pdf.setFont("Helvetica-Oblique", 15)
-    pdf.drawString(signature_divider_x + 15 * mm, footer_y + 11 * mm, "Beauty")
+    pdf.drawString(signature_divider_x + 15 * mm, footer_y + 12 * mm, "Beauty")
     pdf.setFont("Helvetica-Oblique", 12)
-    pdf.drawString(signature_divider_x + 18 * mm, footer_y + 5 * mm, "for a")
+    pdf.drawString(signature_divider_x + 18 * mm, footer_y + 6 * mm, "for a")
     pdf.setFont("Helvetica-Oblique", 14)
-    pdf.drawString(signature_divider_x + 16 * mm, footer_y - 1 * mm, "Brighter You.")
+    pdf.drawString(signature_divider_x + 16 * mm, footer_y, "Brighter You.")
     pdf.setLineWidth(0.6)
-    pdf.line(signature_divider_x + 28 * mm, footer_y - 3 * mm, x + CONTENT_WIDTH - 8 * mm, footer_y - 1 * mm)
+    pdf.line(signature_divider_x + 28 * mm, footer_y - 2 * mm, x + CONTENT_WIDTH - 8 * mm, footer_y)
+
+
+def _draw_footer_benefit_text(
+    pdf: canvas.Canvas,
+    x: float,
+    top: float,
+    line_1: str,
+    line_2: str,
+) -> None:
+    pdf.drawString(
+        x,
+        top,
+        line_1,
+    )
+    pdf.drawString(
+        x,
+        top - 5 * mm,
+        line_2,
+    )
 
 
 def _draw_box_icon(pdf: canvas.Canvas, x: float, y: float, size: float) -> None:
