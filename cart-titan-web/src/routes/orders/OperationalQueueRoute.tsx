@@ -92,6 +92,13 @@ const statusLabels: Record<string, string> = {
 
 const statusLabel = (status: string) => statusLabels[status] || titleCase(status);
 
+const allRowsHaveStatus = (rows: OrderQueueItem[], status: string) => rows.length > 0 && rows.every((row) => row.current_status === status);
+
+const errorMessage = (reason: unknown) => {
+  if (reason instanceof Error) return reason.message;
+  return String(reason || "Request failed");
+};
+
 const selectedFilterValues = (value: string) =>
   value
     .split(",")
@@ -309,22 +316,35 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const batchWorkflowMutation = useMutation({
     mutationFn: async ({ rows, action }: { rows: OrderQueueItem[]; action: "picked" | "ready" | "rework" | "pickup_ready" | "pickup_arrival" | "pickup_complete" | "handover" }) => {
       const requests = rows.map((row) => {
-        if (action === "picked") return postJson(`/orders/${row.id}/mark-picked`, { note: "Marked picked from batch action" });
-        if (action === "ready") return postJson(`/orders/${row.id}/mark-ready`, { qc_note: "QC passed from batch action" });
-        if (action === "rework") return postJson(`/orders/${row.id}/return-for-rework`, { qc_note: "Returned for packing correction from batch action" });
-        if (action === "pickup_ready") return postJson(`/deliveries/${row.id}/pickup-notification`, { note: "Pickup ready notification requested from batch action" });
-        if (action === "pickup_arrival") return postJson(`/deliveries/${row.id}/pickup-arrival`, { note: "Pickup arrived at location from batch action" });
-        if (action === "pickup_complete") return postJson(`/deliveries/${row.id}/pickup-complete`, { note: "Pickup completed from batch action" });
-        return postJson(`/deliveries/${row.id}/handover`, {
-          handover_mode: "provider_dispatch",
-          handover_party_type: "provider",
-          handover_party_ref: row.latest_provider_code || "provider",
-          note: "Provider handover recorded from batch action",
+        return (async () => {
+          try {
+            if (action === "picked") return await postJson(`/orders/${row.id}/mark-picked`, { note: "Marked picked from batch action" });
+            if (action === "ready") return await postJson(`/orders/${row.id}/mark-ready`, { qc_note: "QC passed from batch action" });
+            if (action === "rework") return await postJson(`/orders/${row.id}/return-for-rework`, { qc_note: "Returned for packing correction from batch action" });
+            if (action === "pickup_ready") return await postJson(`/deliveries/${row.id}/pickup-notification`, { note: "Pickup ready notification requested from batch action" });
+            if (action === "pickup_arrival") return await postJson(`/deliveries/${row.id}/pickup-arrival`, { note: "Pickup arrived at location from batch action" });
+            if (action === "pickup_complete") return await postJson(`/deliveries/${row.id}/pickup-complete`, { note: "Pickup completed from batch action" });
+            return await postJson(`/deliveries/${row.id}/handover`, {
+              handover_mode: "provider_dispatch",
+              handover_party_type: "provider",
+              handover_party_ref: row.latest_provider_code || "provider",
+              note: "Provider handover recorded from batch action",
+            });
+          } catch (error) {
+            throw new Error(`${row.external_order_ref}: ${errorMessage(error)}`);
+          }
         });
       });
       const results = await Promise.allSettled(requests);
       const failed = results.filter((result) => result.status === "rejected");
-      if (failed.length) throw new Error(`${failed.length} of ${rows.length} selected action${rows.length === 1 ? "" : "s"} failed.`);
+      if (failed.length) {
+        const details = failed
+          .slice(0, 3)
+          .map((result) => errorMessage((result as PromiseRejectedResult).reason))
+          .join(" · ");
+        const suffix = failed.length > 3 ? ` · +${failed.length - 3} more` : "";
+        throw new Error(`${failed.length} of ${rows.length} selected action${rows.length === 1 ? "" : "s"} failed: ${details}${suffix}`);
+      }
     },
     onSuccess: async () => {
       setSelected(new Set());
@@ -370,10 +390,12 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
         },
       });
     }
-    if (kind === "orders" && hasPermission(user, "order.pack.mark")) {
+    const allReadyToPack = allRowsHaveStatus(selectedRows, "ready_to_pack");
+    const allPicked = allRowsHaveStatus(selectedRows, "picked");
+    if (kind === "orders" && hasPermission(user, "order.pack.mark") && allReadyToPack) {
       actions.push({ label: "Mark picked", disabled, onRun: (target) => runWorkflow("picked", target) });
     }
-    if (kind === "orders" && hasPermission(user, "qc.perform")) {
+    if (kind === "orders" && hasPermission(user, "qc.perform") && allPicked) {
       actions.push({ label: "QC passed", disabled, onRun: (target) => runWorkflow("ready", target) });
       actions.push({ label: "Return for rework", disabled, onRun: (target) => runWorkflow("rework", target) });
     }
