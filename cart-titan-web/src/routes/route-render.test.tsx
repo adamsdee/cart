@@ -658,6 +658,38 @@ describe("route-owned Cart Titan frontend", () => {
     });
   });
 
+  it("only shows bulk QC actions for picked order selections", async () => {
+    const readyToPackQueue = {
+      ...queueWithItem,
+      items: [{ ...queueItem, current_status: "ready_to_pack", bucket: "ready_to_pack" }],
+    };
+    installFetchMock(fullAccessUser, readyToPackQueue);
+    const { unmount } = renderRoute("/orders");
+
+    expect(await screen.findByText("BB-100")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Select all visible rows"));
+    fireEvent.click(screen.getByText("More actions"));
+    expect(screen.getByRole("button", { name: "Mark picked" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "QC passed" })).not.toBeInTheDocument();
+
+    unmount();
+    cleanup();
+
+    const pickedQueue = {
+      ...queueWithItem,
+      items: [{ ...queueItem, current_status: "picked", bucket: "picked" }],
+    };
+    installFetchMock(fullAccessUser, pickedQueue);
+    renderRoute("/orders");
+
+    expect(await screen.findByText("BB-100")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Select all visible rows"));
+    fireEvent.click(screen.getByText("More actions"));
+    expect(screen.queryByRole("button", { name: "Mark picked" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "QC passed" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Return for rework" })).toBeInTheDocument();
+  });
+
   it("keeps logistics bulk select and export controls available", async () => {
     installFetchMock(fullAccessUser, queueWithItem);
     renderRoute("/logistics");
