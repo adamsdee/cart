@@ -40,9 +40,9 @@ OPS_ADDRESS_LINES = (
     "buybetter.ng",
 )
 QR_INSTRUCTION_LINES = (
-    "Take a picture or video",
-    "of opening the package.",
-    "Use this QR code.",
+    "Scan into Cart Titan",
+    "search to open",
+    "this order.",
 )
 
 
@@ -94,7 +94,7 @@ def _draw_order(pdf: canvas.Canvas, operation: OrderOperation, lines) -> None:
         print_date=print_date,
         service_label=service_label,
         item_count=item_count,
-        qr_payload=str(operation.id),
+        qr_payload=_qr_payload_for_order(operation),
     )
 
     address_top = top - 28 * mm
@@ -318,6 +318,11 @@ def _draw_qr(pdf: canvas.Canvas, payload: str, x: float, y: float, size: float) 
     drawing = Drawing(size, size, transform=[scale, 0, 0, scale, 0, 0])
     drawing.add(qr)
     renderPDF.draw(drawing, pdf, x, y)
+
+
+def _qr_payload_for_order(operation: OrderOperation) -> str:
+    external_ref = _clean_text(operation.external_order_ref)
+    return external_ref or str(operation.id)
 
 
 def _draw_logo(pdf: canvas.Canvas, x: float, y: float, width: float, height: float) -> None:

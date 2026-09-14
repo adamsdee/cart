@@ -15,7 +15,8 @@ import { OverviewPage } from "./overview/OverviewPage";
 import { ProductivityPage } from "./productivity/ProductivityPage";
 import { SettlementReviewPage } from "./settlement-review/SettlementReviewPage";
 import { SettingsPage } from "./settings/SettingsPage";
-import type { AuthUser, QueueResponse, TimelineEntry } from "../shared/api/types";
+import type { AuthUser, OrderDetail, QueueResponse, TimelineEntry } from "../shared/api/types";
+import { getPrintBlockReason } from "../shared/orders/packingSlips";
 
 const fullAccessUser: AuthUser = {
   id: "user-1",
@@ -98,7 +99,7 @@ const queueWithItem: QueueResponse = {
   total: 1,
 };
 
-const orderDetail = {
+const orderDetail: OrderDetail = {
   ...queueItem,
   storefront_code: "buybetter",
   route_name: "Lagos",
@@ -578,13 +579,13 @@ describe("route-owned Cart Titan frontend", () => {
   });
 
   it("keeps print, QC, and handover action flows wired to backend routes", async () => {
-    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, current_status: "picked" });
+    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, current_status: "picked", print_batch_ids: ["batch-1"] });
     const pickedRoute = renderRoute("/orders");
 
     fireEvent.click(await screen.findByText("BB-100"));
     expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Print slip" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reprint slip" }));
     fireEvent.click(screen.getByRole("button", { name: "Mark ready" }));
 
     await waitFor(() => {
@@ -656,6 +657,14 @@ describe("route-owned Cart Titan frontend", () => {
       const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
       expect(calls.some((url) => url.endsWith(`/orders/${orderId}/mark-picked`))).toBe(true);
     });
+  });
+
+  it("blocks bulk first-print attempts outside the printable order states", () => {
+    expect(getPrintBlockReason({ ...queueItem, current_status: "needs_printing", print_batch_count: 0 })).toBe("");
+    expect(getPrintBlockReason({ ...queueItem, current_status: "ready", print_batch_count: 0 })).toBe("");
+    expect(getPrintBlockReason({ ...queueItem, current_status: "ready_to_pack", print_batch_count: 1 })).toBe("");
+    expect(getPrintBlockReason({ ...queueItem, current_status: "ready_to_pack", print_batch_count: 0 })).toMatch(/Only Needs Printing orders/);
+    expect(getPrintBlockReason({ ...queueItem, current_status: "completed", print_batch_count: 1 })).toBe("Closed orders cannot be printed.");
   });
 
   it("only shows bulk QC actions for picked order selections", async () => {

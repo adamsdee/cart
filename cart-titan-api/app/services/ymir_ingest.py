@@ -11,7 +11,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.domain.workflow import TERMINAL_ORDER_STATUSES
-from app.models.operations import DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation, OrderOperationLine
+from app.models.operations import DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation, OrderOperationLine, Provider, ProviderAssignment
 from app.models.resolutions import PaymentTransactionSnapshot
 from app.repositories.operations import get_order_operation_by_source
 from app.services.service_levels import canonical_service_level_code
@@ -162,6 +162,12 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
             )
         )
     _replace_operation_lines(db, operation=operation, line_items=line_items)
+    _upsert_checkout_provider_assignment_from_ymir(
+        db,
+        operation=operation,
+        payload=payload,
+        occurred_at=occurred_at,
+    )
     if reconciliation_block_reasons:
         _attempt_auto_source_reconciliation(db, operation=operation, occurred_at=occurred_at)
     _maybe_auto_submit_fez_from_woo_completed(db, operation=operation, payload=payload, envelope=envelope)
@@ -243,6 +249,16 @@ def _update_existing_operation_from_ymir(
             )
             or updated
         )
+
+    updated = (
+        _upsert_checkout_provider_assignment_from_ymir(
+            db,
+            operation=operation,
+            payload=payload,
+            occurred_at=occurred_at,
+        )
+        or updated
+    )
 
     route_code = _text_or_none(payload.get("route_code"))
     route_name = _text_or_none(payload.get("route_name"))
@@ -633,6 +649,79 @@ def _replace_operation_lines(db: Session, *, operation: OrderOperation, line_ite
             )
         )
     return line_total
+
+
+def _upsert_checkout_provider_assignment_from_ymir(
+    db: Session,
+    *,
+    operation: OrderOperation,
+    payload: dict,
+    occurred_at: datetime | None,
+) -> bool:
+    provider_code = (
+        _text_or_none(payload.get("provider_hint"))
+        or _text_or_none(payload.get("provider_code"))
+        or _text_or_none(payload.get("delivery_provider_code"))
+    )
+    if provider_code is None:
+        return False
+
+    existing_assignment = (
+        db.query(ProviderAssignment)
+        .filter(ProviderAssignment.order_operation_id == operation.id)
+        .order_by(ProviderAssignment.assigned_at.desc())
+        .first()
+    )
+    if existing_assignment is not None:
+        return False
+
+    provider = db.get(Provider, provider_code)
+    if provider is None:
+        db.add(
+            FulfillmentEvent(
+                order_operation_id=operation.id,
+                event_type="checkout_provider_selection_unmatched",
+                actor_type="system",
+                actor_ref="ymir_ingest",
+                note=f"Woo selected provider {provider_code}, but Cart Titan has no provider record for it.",
+                occurred_at=occurred_at or datetime.now(UTC),
+            )
+        )
+        return True
+
+    provider_location_label = _text_or_none(payload.get("provider_location_label"))
+    provider_location_id = _text_or_none(payload.get("provider_location_id"))
+    note_parts = [f"Customer selected {provider.provider_name} at checkout."]
+    if provider_location_label:
+        note_parts.append(f"Location: {provider_location_label}.")
+    if provider_location_id:
+        note_parts.append(f"Location ID: {provider_location_id}.")
+
+    db.add(
+        ProviderAssignment(
+            order_operation_id=operation.id,
+            provider_code=provider.provider_code,
+            provider_mode=provider.provider_mode,
+            assignment_status="selected_at_checkout",
+            assigned_by="woo_checkout",
+            assigned_at=occurred_at or datetime.now(UTC),
+            estimated_delivery_cost_amount=_decimal_or_none(payload.get("checkout_delivery_charge_amount")),
+            note=" ".join(note_parts),
+        )
+    )
+    db.add(
+        FulfillmentEvent(
+            order_operation_id=operation.id,
+            event_type="checkout_provider_selected",
+            from_status=operation.current_status,
+            to_status=operation.current_status,
+            actor_type="system",
+            actor_ref="ymir_ingest",
+            note=f"Customer selected delivery provider {provider.provider_code} at checkout.",
+            occurred_at=occurred_at or datetime.now(UTC),
+        )
+    )
+    return True
 
 
 def _upsert_payment_snapshot_from_ymir(

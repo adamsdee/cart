@@ -91,7 +91,20 @@ export const apiBlob = async (path: string, options: RequestOptions = {}) => {
     if (response.status === 401 && !allowUnauthorized) {
       window.dispatchEvent(new CustomEvent(AUTH_UNAUTHORIZED_EVENT, { detail: { path } }));
     }
-    throw new ApiError("Download failed", response.status);
+    const text = await response.text();
+    let body: unknown = null;
+    try {
+      body = text ? JSON.parse(text) : null;
+    } catch {
+      body = text;
+    }
+    const message =
+      typeof body === "object" && body && "detail" in body
+        ? String((body as { detail?: unknown }).detail || "Download failed")
+        : typeof body === "string" && body
+          ? body
+          : "Download failed";
+    throw new ApiError(message, response.status);
   }
 
   return response.blob();
