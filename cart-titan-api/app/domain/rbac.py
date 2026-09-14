@@ -63,7 +63,7 @@ ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
         code="order_processor",
         label="Order Processor",
         description="Picks next actionable orders, prints packets, and marks orders packed.",
-        permission_keys=("queue.read", "order.read", "print_batch.create", "order.pack.mark", "resolution.case.create", "productivity.read"),
+        permission_keys=("queue.read", "order.read", "print_batch.create", "order.pack.mark", "qc.perform", "resolution.case.create", "productivity.read"),
     ),
     RoleDefinition(
         code="order_processing_lead",
@@ -74,6 +74,7 @@ ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
             "order.read",
             "print_batch.create",
             "order.pack.mark",
+            "qc.perform",
             "resolution.case.create",
             "cancellation.approve",
             "exchange.approve",

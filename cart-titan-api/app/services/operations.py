@@ -1734,6 +1734,7 @@ def mark_ready(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_r
     context = _require_operation_context(db, order_operation_id)
     if context.operation.current_status != "picked":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="this order has not been picked yet")
+    _require_independent_qc_actor(db, context=context, auth=auth)
     route = db.get(FulfillmentRoute, context.operation.route_code)
     create_quality_check(
         db,
@@ -1770,6 +1771,30 @@ def mark_ready(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_r
         db.commit()
         return
     db.commit()
+
+
+def _require_independent_qc_actor(db: Session, *, context: OrderOperationContext, auth: AuthContext) -> None:
+    actor = auth.email.casefold()
+    printed_by_actor = db.scalar(
+        select(PrintBatch.id)
+        .join(PrintBatchItem, PrintBatchItem.print_batch_id == PrintBatch.id)
+        .where(PrintBatchItem.order_operation_id == context.operation.id, func.lower(PrintBatch.printed_by) == actor)
+        .limit(1)
+    )
+    picked_by_actor = db.scalar(
+        select(FulfillmentEvent.id)
+        .where(
+            FulfillmentEvent.order_operation_id == context.operation.id,
+            FulfillmentEvent.event_type == "order_picked",
+            func.lower(FulfillmentEvent.actor_ref) == actor,
+        )
+        .limit(1)
+    )
+    if printed_by_actor or picked_by_actor:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="QC must be completed by someone who did not print or pick this order",
+        )
 
 
 def _maybe_auto_submit_ready_fez_locker_order(db: Session, *, operation: OrderOperation, actor_ref: str) -> None:
@@ -2806,6 +2831,8 @@ def _visible_order_buckets(auth: AuthContext) -> list[str]:
         buckets = ["needs_reconciliation", "picked", "needs_resolution", *terminal_buckets]
     else:
         buckets = ["needs_reconciliation", "needs_printing", "ready_to_pack", "needs_resolution", *terminal_buckets]
+        if "qc.perform" in auth.permissions:
+            buckets.insert(3, "picked")
     if _can_view_finance_lane(auth):
         buckets.append("finance_review")
     return buckets
