@@ -100,21 +100,28 @@ def test_permission_check_allows_expected_actions_and_blocks_forbidden_ones() ->
             "password": "secret-1",
             "role_codes": ["logistics_tracker"]
           },
-          {
-            "email": "processor@buybetter.ng",
-            "name": "Processor One",
-            "password": "secret-2",
-            "role_codes": ["order_processor"]
-          }
-        ]
-        """
-    )
+              {
+                "email": "processor@buybetter.ng",
+                "name": "Processor One",
+                "password": "secret-2",
+                "role_codes": ["order_processor"]
+              },
+              {
+                "email": "lead@buybetter.ng",
+                "name": "Lead One",
+                "password": "secret-3",
+                "role_codes": ["order_processing_lead"]
+              }
+            ]
+            """
+        )
     with _build_session() as session:
         bootstrap_auth(session, settings=settings)
         session.commit()
 
         tracker = session.query(AuthUser).filter(AuthUser.email == "tracker@buybetter.ng").one()
         processor = session.query(AuthUser).filter(AuthUser.email == "processor@buybetter.ng").one()
+        lead = session.query(AuthUser).filter(AuthUser.email == "lead@buybetter.ng").one()
         finance_lead = session.query(AuthRole).filter(AuthRole.code == "finance_lead").one()
 
         assert permission_check(tracker, "provider_status.update") is True
@@ -124,7 +131,8 @@ def test_permission_check_allows_expected_actions_and_blocks_forbidden_ones() ->
         assert permission_check(tracker, "provider.assign") is False
         assert permission_check(processor, "order.pack.mark") is True
         assert permission_check(processor, "order.reconciliation.retry") is False
-        assert permission_check(processor, "qc.perform") is False
+        assert permission_check(processor, "qc.perform") is True
+        assert permission_check(lead, "qc.perform") is True
         assert "zero_value_exception.approve" in sorted(permission.key for permission in finance_lead.permissions)
         logistics_lead = session.query(AuthRole).filter(AuthRole.code == "logistics_lead").one()
         assert "provider.settings.approve" in sorted(permission.key for permission in logistics_lead.permissions)

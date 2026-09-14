@@ -266,7 +266,9 @@ def test_login_me_and_orders_queue_are_role_gated() -> None:
         assert body["items"][0]["id"] == str(operation.id)
         assert body["items"][0]["external_order_ref"] == "WOO-433736"
 
-        blocked = processor.post(f"/orders/{operation.id}/mark-ready", json={})
+        finance = _client_with_seed(session)
+        _login(finance, "finance@buybetter.ng")
+        blocked = finance.post(f"/orders/{operation.id}/mark-ready", json={})
         assert blocked.status_code == 403
 
 
@@ -411,6 +413,7 @@ def test_order_bucket_visibility_is_shaped_by_role() -> None:
             "needs_reconciliation",
             "needs_printing",
             "ready_to_pack",
+            "picked",
             "needs_resolution",
             "completed",
             "cancelled",
@@ -676,6 +679,41 @@ def test_print_mark_picked_and_mark_ready_flow_moves_between_queues() -> None:
         timeline = processor.get(f"/orders/{operation.id}/timeline")
         assert timeline.status_code == 200
         assert [row["event_type"] for row in timeline.json()] == ["qc_passed", "order_picked", "slip_printed"]
+
+
+def test_qc_pass_requires_different_actor_from_printer_or_picker() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        printed = processor.post("/orders/print-batches", json={"order_operation_ids": [str(operation.id)]})
+        assert printed.status_code == 200
+        picked = processor.post(f"/orders/{operation.id}/mark-picked", json={"note": "picked"})
+        assert picked.status_code == 200
+
+        blocked = processor.post(f"/orders/{operation.id}/mark-ready", json={"qc_note": "self check"})
+        assert blocked.status_code == 409
+        assert blocked.json()["detail"] == "QC must be completed by someone who did not print or pick this order"
+
+
+def test_order_processing_lead_can_qc_order_picked_by_another_processor() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        processor = _client_with_seed(session)
+        lead = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+        _login(lead, "lead@buybetter.ng")
+
+        printed = processor.post("/orders/print-batches", json={"order_operation_ids": [str(operation.id)]})
+        assert printed.status_code == 200
+        picked = processor.post(f"/orders/{operation.id}/mark-picked", json={"note": "picked"})
+        assert picked.status_code == 200
+
+        marked = lead.post(f"/orders/{operation.id}/mark-ready", json={"qc_note": "checked by lead"})
+        assert marked.status_code == 200
+        session.refresh(operation)
+        assert operation.current_status == "ready"
 
 
 def test_reprint_ready_to_pack_order_keeps_status_and_records_reprint() -> None:
