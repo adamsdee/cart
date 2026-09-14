@@ -466,9 +466,10 @@ describe("route-owned Cart Titan frontend", () => {
   });
 
   it("renders settlement review data and opens transaction exception detail", async () => {
-    renderRoute("/settlement-review");
+    const { container } = renderRoute("/settlement-review");
 
     expect(await screen.findByRole("heading", { name: "Settlement Review", level: 1 })).toBeInTheDocument();
+    expect(container.querySelector('[data-route="settlement-review"].route-stack')).toBeInTheDocument();
     expect(await screen.findByText("11700253")).toBeInTheDocument();
     expect(await screen.findByText("Not ready for Odoo")).toBeInTheDocument();
 

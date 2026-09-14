@@ -162,11 +162,11 @@ export const SettlementReviewPage = () => {
   const exceptionCount = transactions.filter((transaction) => transaction.status === "exception").length;
   const firstException = reviewTransaction?.exceptions?.[0];
 
-  if (listQuery.isLoading) return <LoadingState />;
-  if (listQuery.isError) return <ErrorState message="Cart Titan could not load settlement data from Ymir." />;
+  if (listQuery.isLoading) return <div className="route-stack settlement-review-workspace"><LoadingState /></div>;
+  if (listQuery.isError) return <div className="route-stack settlement-review-workspace"><ErrorState message="Cart Titan could not load settlement data from Ymir." /></div>;
 
   return (
-    <div className="settlement-review-workspace">
+    <div className="route-stack settlement-review-workspace" data-route="settlement-review">
       <PageHeader
         kicker="Finance"
         title="Settlement Review"
