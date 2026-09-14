@@ -10,6 +10,7 @@ import { ProductivityPage } from "../routes/productivity/ProductivityPage";
 import { SettingsPage } from "../routes/settings/SettingsPage";
 import { DiagnosticsPage } from "../routes/diagnostics/DiagnosticsPage";
 import { CustomerCommsPage } from "../routes/customer-comms/CustomerCommsPage";
+import { SettlementReviewPage } from "../routes/settlement-review/SettlementReviewPage";
 
 export const router = createBrowserRouter([
   {
@@ -24,6 +25,7 @@ export const router = createBrowserRouter([
       { path: "productivity", element: <ProductivityPage /> },
       { path: "finance-review", element: <FinanceReviewPage /> },
       { path: "finance-review/:orderId", element: <OrderDetailPage routeKind="finance" /> },
+      { path: "settlement-review", element: <SettlementReviewPage /> },
       { path: "exports", element: <ExportsPage /> },
       { path: "customer-comms", element: <CustomerCommsPage /> },
       { path: "settings", element: <SettingsPage /> },

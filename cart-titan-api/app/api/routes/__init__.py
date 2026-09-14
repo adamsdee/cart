@@ -13,6 +13,7 @@ from app.api.routes.productivity import router as productivity_router
 from app.api.routes.quotes import router as quotes_router
 from app.api.routes.resolutions import router as resolutions_router
 from app.api.routes.settings import router as settings_router
+from app.api.routes.settlements import router as settlements_router
 from app.api.routes.storefront import router as storefront_router
 from app.api.routes.workspaces import router as workspaces_router
 
@@ -29,6 +30,7 @@ router.include_router(resolutions_router)
 router.include_router(deliveries_router)
 router.include_router(exports_router)
 router.include_router(settings_router)
+router.include_router(settlements_router)
 router.include_router(storefront_router)
 router.include_router(workspaces_router)
 router.include_router(health_router)

@@ -5,6 +5,7 @@ export type RouteKey =
   | "orders"
   | "logistics"
   | "financeReview"
+  | "settlementReview"
   | "exports"
   | "productivity"
   | "customerComms"
@@ -45,6 +46,7 @@ export const routes: RouteDefinition[] = [
   },
   { key: "productivity", label: "Productivity", path: "/productivity", nav: true, canAccess: (user) => hasPermission(user, "productivity.read") },
   { key: "financeReview", label: "Finance review", path: "/finance-review", nav: true, canAccess: (user) => canFinanceLane(user) },
+  { key: "settlementReview", label: "Settlement review", path: "/settlement-review", nav: true, canAccess: (user) => hasPermission(user, "settlement_status.read") },
   { key: "exports", label: "Exports", path: "/exports", nav: true, canAccess: (user) => hasPermission(user, "queue.read") },
   {
     key: "customerComms",

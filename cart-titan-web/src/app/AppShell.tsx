@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Sidebar,
   Truck,
+  WalletCards,
 } from "lucide-react";
 import { firstAccessibleRoute, routes } from "./access";
 import { useAuth } from "../shared/auth/AuthContext";
@@ -35,11 +36,12 @@ const routeIcons = {
   customerComms: MessageSquareText,
   settings: Settings,
   diagnostics: FileSearch,
+  settlementReview: WalletCards,
 };
 
 const routeSections = {
   main: ["overview", "orders", "logistics", "productivity"],
-  admin: ["financeReview", "exports", "settings", "diagnostics"],
+  admin: ["financeReview", "settlementReview", "exports", "settings", "diagnostics"],
 } as const;
 
 const breadcrumbsForPath = (pathname: string, businessName: string) => {
@@ -51,6 +53,7 @@ const breadcrumbsForPath = (pathname: string, businessName: string) => {
   if (pathname === "/productivity") return [businessName, "Productivity"];
   if (pathname.startsWith("/finance-review/")) return [businessName, "Finance review", "Order"];
   if (pathname === "/finance-review") return [businessName, "Finance review"];
+  if (pathname === "/settlement-review") return [businessName, "Settlement review"];
   if (pathname === "/exports") return [businessName, "Exports"];
   if (pathname === "/customer-comms") return [businessName, "Customer comms"];
   if (pathname === "/settings") return [businessName, "Settings"];
@@ -156,6 +159,7 @@ export const AppShell = () => {
     logistics: overviewQuery.data?.ready,
     productivity: undefined,
     financeReview: overviewQuery.data?.needs_attention,
+    settlementReview: undefined,
     exports: undefined,
     customerComms: overviewQuery.data?.needs_attention,
     settings: undefined,
