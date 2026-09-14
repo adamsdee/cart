@@ -24,8 +24,8 @@ from app.services.service_levels import canonical_service_level_code
 
 
 PAGE_WIDTH, PAGE_HEIGHT = letter
-PAGE_MARGIN_X = 14 * mm
-PAGE_MARGIN_Y = 12 * mm
+PAGE_MARGIN_X = 13 * mm
+PAGE_MARGIN_Y = 11 * mm
 CONTENT_WIDTH = PAGE_WIDTH - (PAGE_MARGIN_X * 2)
 CONTENT_HEIGHT = PAGE_HEIGHT - (PAGE_MARGIN_Y * 2)
 
@@ -153,7 +153,7 @@ def _draw_order(
     # ADDRESS + ORDER INFORMATION
     # ---------------------------------------------------------
 
-    address_top = top - 46 * mm
+    address_top = top - 41 * mm
 
     company_lines = _company_lines(operation)
     ship_to_lines = _ship_to_lines(operation)
@@ -175,7 +175,7 @@ def _draw_order(
     # ITEMS
     # ---------------------------------------------------------
 
-    table_top = address_top - 67 * mm
+    table_top = address_top - 59 * mm
 
     y = _draw_items_table_header(
         pdf,
@@ -183,7 +183,7 @@ def _draw_order(
         top=table_top,
     )
 
-    row_height = 23 * mm
+    row_height = 17 * mm
     bottom_limit = PAGE_MARGIN_Y + 56 * mm
 
     for row_index, line in enumerate(lines, start=1):
@@ -236,41 +236,41 @@ def _draw_header(
     item_count: int,
     qr_payload: str,
 ) -> None:
-    logo_w = 50 * mm
-    logo_h = 16 * mm
+    logo_w = 66 * mm
+    logo_h = 22 * mm
 
     _draw_logo(
         pdf,
         x,
-        top - 18 * mm,
+        top - 21 * mm,
         logo_w,
         logo_h,
     )
 
     pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica", 6.5)
+    pdf.setFont("Helvetica", 7.2)
 
     pdf.drawString(
         x,
-        top - 21 * mm,
+        top - 25 * mm,
         "BEAUTY  •  WELLNESS  •  A BRIGHTER YOU",
     )
 
     title_right = x + CONTENT_WIDTH
 
-    pdf.setFont("Helvetica-Bold", 17)
+    pdf.setFont("Helvetica-Bold", 20)
 
     pdf.drawRightString(
         title_right,
-        top - 8 * mm,
+        top - 10 * mm,
         "PACKING SLIP",
     )
 
-    pdf.setFont("Helvetica-Bold", 10.5)
+    pdf.setFont("Helvetica-Bold", 12)
 
     pdf.drawRightString(
         title_right,
-        top - 15 * mm,
+        top - 18 * mm,
         f"Order #{external_order_ref}",
     )
 
@@ -279,9 +279,9 @@ def _draw_header(
 
     pdf.line(
         x,
-        top - 29 * mm,
+        top - 32 * mm,
         x + CONTENT_WIDTH,
-        top - 29 * mm,
+        top - 32 * mm,
     )
 
 
@@ -299,7 +299,7 @@ def _draw_address_section(
     qr_payload: str,
 ) -> None:
     left_w = 54 * mm
-    mid_w = 67 * mm
+    mid_w = 61 * mm
     gap = 8 * mm
 
     left_x = x
@@ -310,7 +310,7 @@ def _draw_address_section(
 
     # Vertical column separators
     divider_top = top + 2 * mm
-    divider_bottom = top - 59 * mm
+    divider_bottom = top - 55 * mm
 
     pdf.setStrokeColor(LIGHT_BORDER)
     pdf.setLineWidth(0.6)
@@ -334,7 +334,7 @@ def _draw_address_section(
     # ---------------------------------------------------------
 
     pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica-Bold", 9.5)
+    pdf.setFont("Helvetica-Bold", 11)
 
     pdf.drawString(
         left_x,
@@ -359,10 +359,10 @@ def _draw_address_section(
         top=top - 10 * mm,
         max_width=left_w,
         first_font_name="Helvetica-Bold",
-        first_font_size=8.7,
+        first_font_size=9.8,
         rest_font_name="Helvetica",
-        rest_font_size=8.5,
-        leading=10.5,
+        rest_font_size=9.6,
+        leading=11.5,
     )
 
     # ---------------------------------------------------------
@@ -376,10 +376,10 @@ def _draw_address_section(
         top=top - 10 * mm,
         max_width=mid_w,
         first_font_name="Helvetica-Bold",
-        first_font_size=8.7,
+        first_font_size=9.8,
         rest_font_name="Helvetica",
-        rest_font_size=8.5,
-        leading=10.5,
+        rest_font_size=9.6,
+        leading=11.5,
     )
 
     # ---------------------------------------------------------
@@ -397,10 +397,10 @@ def _draw_address_section(
     value_x = right_x + 23 * mm
 
     for index, (label, value) in enumerate(details):
-        row_y = top - (index * 9.5)
+        row_y = top - (index * 11)
 
         pdf.setFillColor(TEXT_COLOR)
-        pdf.setFont("Helvetica-Bold", 8.5)
+        pdf.setFont("Helvetica-Bold", 9.7)
 
         pdf.drawString(
             label_x,
@@ -422,17 +422,17 @@ def _draw_address_section(
                 if index == 0
                 else "Helvetica"
             ),
-            font_size=8.5,
-            min_font_size=6.5,
+            font_size=9.7,
+            min_font_size=7,
         )
 
     # ---------------------------------------------------------
     # QR
     # ---------------------------------------------------------
 
-    qr_size = 23 * mm
+    qr_size = 27 * mm
     qr_x = right_x
-    qr_y = top - 51 * mm
+    qr_y = top - 52 * mm
 
     _draw_qr(
         pdf,
@@ -446,16 +446,16 @@ def _draw_address_section(
         pdf,
         list(QR_INSTRUCTION_LINES),
         x=qr_x + qr_size + 5 * mm,
-        top=top - 34 * mm,
+        top=top - 33 * mm,
         max_width=max(
             right_w - qr_size - 5 * mm,
             18 * mm,
         ),
         first_font_name="Helvetica",
-        first_font_size=8.3,
+        first_font_size=9.2,
         rest_font_name="Helvetica",
-        rest_font_size=8.3,
-        leading=10,
+        rest_font_size=9.2,
+        leading=11,
     )
 
     # Bottom divider
@@ -464,9 +464,9 @@ def _draw_address_section(
 
     pdf.line(
         x,
-        top - 65 * mm,
+        top - 57 * mm,
         x + CONTENT_WIDTH,
-        top - 65 * mm,
+        top - 57 * mm,
     )
 
 
@@ -479,7 +479,7 @@ def _draw_items_table_header(
     left = x
     right = x + CONTENT_WIDTH
 
-    header_h = 11 * mm
+    header_h = 10.5 * mm
 
     pdf.setFillColor(LIGHT_FILL)
 
@@ -500,7 +500,7 @@ def _draw_items_table_header(
     col_total = right - 2 * mm
 
     pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica-Bold", 8.7)
+    pdf.setFont("Helvetica-Bold", 9.3)
 
     pdf.drawString(
         col_num,
@@ -577,11 +577,11 @@ def _draw_item_row(
     # ---------------------------------------------------------
 
     pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica", 8.5)
+    pdf.setFont("Helvetica", 9.3)
 
     pdf.drawString(
         col_num,
-        top - 9 * mm,
+        top - 8 * mm,
         str(row_index or ""),
     )
 
@@ -598,16 +598,16 @@ def _draw_item_row(
         line.product_name_snapshot or "Unnamed item",
         max_width=name_width,
         font_name="Helvetica-Bold",
-        font_size=8.7,
+        font_size=9.4,
         max_lines=2,
     )
 
-    pdf.setFont("Helvetica-Bold", 8.7)
+    pdf.setFont("Helvetica-Bold", 9.4)
 
     for index, text in enumerate(name_lines):
         pdf.drawString(
             col_item,
-            top - 7 * mm - (index * 10),
+            top - 6 * mm - (index * 9),
             text,
         )
 
@@ -616,17 +616,17 @@ def _draw_item_row(
     # ---------------------------------------------------------
 
     pdf.setFillColor(MUTED_TEXT_COLOR)
-    pdf.setFont("Helvetica", 8.3)
+    pdf.setFont("Helvetica", 9)
 
     if line.sku:
         _draw_fit_text(
             pdf,
             str(line.sku),
             x=col_sku,
-            y=top - 9 * mm,
+            y=top - 8 * mm,
             max_width=31 * mm,
             font_name="Helvetica",
-            font_size=8.3,
+            font_size=9,
         )
 
     # ---------------------------------------------------------
@@ -634,17 +634,17 @@ def _draw_item_row(
     # ---------------------------------------------------------
 
     pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica", 8.7)
+    pdf.setFont("Helvetica", 9.4)
 
     pdf.drawCentredString(
         col_qty,
-        top - 9 * mm,
+        top - 8 * mm,
         str(qty),
     )
 
     pdf.drawRightString(
         col_price,
-        top - 9 * mm,
+        top - 8 * mm,
         _format_currency(
             unit_price,
             currency_code,
@@ -653,7 +653,7 @@ def _draw_item_row(
 
     pdf.drawRightString(
         col_total,
-        top - 9 * mm,
+        top - 8 * mm,
         _format_currency(
             line_total,
             currency_code,
@@ -666,9 +666,9 @@ def _draw_item_row(
 
     pdf.line(
         left,
-        top - 21 * mm,
+        top - 16 * mm,
         right,
-        top - 21 * mm,
+        top - 16 * mm,
     )
 
 
@@ -723,7 +723,7 @@ def _draw_bottom_section(
     # ---------------------------------------------------------
 
     pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica-Bold", 9.5)
+    pdf.setFont("Helvetica-Bold", 10.5)
 
     pdf.drawString(
         x,
@@ -731,7 +731,7 @@ def _draw_bottom_section(
         "Notes",
     )
 
-    pdf.setFont("Helvetica", 8.5)
+    pdf.setFont("Helvetica", 9.5)
 
     pdf.drawString(
         x,
@@ -759,14 +759,14 @@ def _draw_bottom_section(
     # TOTALS
     # ---------------------------------------------------------
 
-    label_right = totals_left + 31 * mm
+    label_x = totals_left
     value_right = totals_right - 2 * mm
 
     pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica", 9.5)
+    pdf.setFont("Helvetica", 10)
 
-    pdf.drawRightString(
-        label_right,
+    pdf.drawString(
+        label_x,
         top - 5 * mm,
         "Subtotal:",
     )
@@ -780,8 +780,8 @@ def _draw_bottom_section(
         ),
     )
 
-    pdf.drawRightString(
-        label_right,
+    pdf.drawString(
+        label_x,
         top - 16 * mm,
         "Delivery:",
     )
@@ -806,10 +806,10 @@ def _draw_bottom_section(
         top - 23 * mm,
     )
 
-    pdf.setFont("Helvetica-Bold", 11.5)
+    pdf.setFont("Helvetica-Bold", 13)
 
-    pdf.drawRightString(
-        label_right,
+    pdf.drawString(
+        label_x,
         top - 34 * mm,
         "Total:",
     )
@@ -840,32 +840,116 @@ def _draw_bottom_section(
     )
 
     pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica-Bold", 8.2)
+    pdf.setFont("Helvetica-Bold", 8.7)
 
+    benefit_y = footer_y + 8 * mm
+    _draw_box_icon(pdf, x + 3 * mm, benefit_y - 2 * mm, 8 * mm)
     pdf.drawString(
-        x,
-        footer_y + 8 * mm,
-        "100% Authentic Beauty Products",
+        x + 17 * mm,
+        benefit_y,
+        "100% Authentic",
+    )
+    pdf.drawString(
+        x + 17 * mm,
+        benefit_y - 6 * mm,
+        "Beauty Products",
     )
 
-    pdf.drawCentredString(
-        x + CONTENT_WIDTH / 2,
-        footer_y + 8 * mm,
-        "Fast & Reliable Delivery",
+    center_x = x + CONTENT_WIDTH * 0.32
+    _draw_truck_icon(pdf, center_x, benefit_y - 2 * mm, 11 * mm)
+    pdf.drawString(
+        center_x + 17 * mm,
+        benefit_y,
+        "Fast & Reliable",
+    )
+    pdf.drawString(
+        center_x + 17 * mm,
+        benefit_y - 6 * mm,
+        "Delivery",
     )
 
-    pdf.drawRightString(
-        x + CONTENT_WIDTH,
-        footer_y + 8 * mm,
-        "Skincare Experts You Can Trust",
+    trust_x = x + CONTENT_WIDTH * 0.56
+    _draw_heart_icon(pdf, trust_x, benefit_y - 2 * mm, 9 * mm)
+    pdf.drawString(
+        trust_x + 15 * mm,
+        benefit_y,
+        "Skincare Experts",
+    )
+    pdf.drawString(
+        trust_x + 15 * mm,
+        benefit_y - 6 * mm,
+        "You Can Trust",
     )
 
-    pdf.setFont("Helvetica", 6.8)
+    signature_divider_x = x + CONTENT_WIDTH * 0.75
+    pdf.setStrokeColor(LIGHT_BORDER)
+    pdf.line(
+        signature_divider_x,
+        footer_y - 5 * mm,
+        signature_divider_x,
+        footer_y + 16 * mm,
+    )
 
-    pdf.drawCentredString(
-        x + CONTENT_WIDTH / 2,
-        footer_y,
-        "BEAUTY FOR A BRIGHTER YOU.",
+    pdf.setFillColor(TEXT_COLOR)
+    pdf.setFont("Helvetica-Oblique", 15)
+    pdf.drawString(signature_divider_x + 15 * mm, footer_y + 11 * mm, "Beauty")
+    pdf.setFont("Helvetica-Oblique", 12)
+    pdf.drawString(signature_divider_x + 18 * mm, footer_y + 5 * mm, "for a")
+    pdf.setFont("Helvetica-Oblique", 14)
+    pdf.drawString(signature_divider_x + 16 * mm, footer_y - 1 * mm, "Brighter You.")
+    pdf.setLineWidth(0.6)
+    pdf.line(signature_divider_x + 28 * mm, footer_y - 3 * mm, x + CONTENT_WIDTH - 8 * mm, footer_y - 1 * mm)
+
+
+def _draw_box_icon(pdf: canvas.Canvas, x: float, y: float, size: float) -> None:
+    pdf.setStrokeColor(TEXT_COLOR)
+    pdf.setLineWidth(1.1)
+    top = y + size
+    mid_x = x + size / 2
+    pdf.line(x, y + size * 0.25, x, top - size * 0.2)
+    pdf.line(x + size, y + size * 0.25, x + size, top - size * 0.2)
+    pdf.line(x, y + size * 0.25, mid_x, y)
+    pdf.line(x + size, y + size * 0.25, mid_x, y)
+    pdf.line(x, top - size * 0.2, mid_x, top)
+    pdf.line(x + size, top - size * 0.2, mid_x, top)
+    pdf.line(mid_x, y, mid_x, top * 0 + y + size * 0.53)
+
+
+def _draw_truck_icon(pdf: canvas.Canvas, x: float, y: float, size: float) -> None:
+    pdf.setStrokeColor(TEXT_COLOR)
+    pdf.setLineWidth(1.1)
+    body_h = size * 0.5
+    pdf.rect(x, y + size * 0.24, size * 0.62, body_h, stroke=1, fill=0)
+    pdf.line(x + size * 0.62, y + size * 0.24, x + size * 0.84, y + size * 0.24)
+    pdf.line(x + size * 0.62, y + size * 0.74, x + size * 0.76, y + size * 0.74)
+    pdf.line(x + size * 0.76, y + size * 0.74, x + size * 0.92, y + size * 0.52)
+    pdf.line(x + size * 0.92, y + size * 0.52, x + size * 0.92, y + size * 0.24)
+    pdf.circle(x + size * 0.22, y + size * 0.18, size * 0.09, stroke=1, fill=0)
+    pdf.circle(x + size * 0.75, y + size * 0.18, size * 0.09, stroke=1, fill=0)
+
+
+def _draw_heart_icon(pdf: canvas.Canvas, x: float, y: float, size: float) -> None:
+    pdf.setStrokeColor(TEXT_COLOR)
+    pdf.setLineWidth(1.1)
+    pdf.bezier(
+        x + size * 0.5,
+        y + size * 0.16,
+        x - size * 0.1,
+        y + size * 0.55,
+        x + size * 0.05,
+        y + size,
+        x + size * 0.5,
+        y + size * 0.78,
+    )
+    pdf.bezier(
+        x + size * 0.5,
+        y + size * 0.16,
+        x + size * 1.1,
+        y + size * 0.55,
+        x + size * 0.95,
+        y + size,
+        x + size * 0.5,
+        y + size * 0.78,
     )
 
 
