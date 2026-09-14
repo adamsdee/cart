@@ -29,7 +29,7 @@ from app.models import (
 from app.repositories.operations import create_handover_record as repo_create_handover_record
 from app.services.auth_bootstrap import bootstrap_auth
 from app.services.passwords import hash_password
-from app.services.packing_slips import _service_label, _wrap_text
+from app.services.packing_slips import _service_label, _ship_to_lines, _wrap_text
 from app.services.source_reconciliation import SourceReconciliationResult
 
 
@@ -894,6 +894,26 @@ def test_packing_slip_service_label_prefers_canonical_service_level() -> None:
     assert _service_label("extended", "standard_delivery") == "Extended Delivery"
     assert _service_label("pickup", "standard_delivery") == "Pickup"
     assert _service_label("same_day", "standard_delivery") == "Same-Day Delivery"
+
+
+def test_packing_slip_ship_to_lines_include_delivery_address_for_delivery_orders() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.service_level_code = "extended"
+        operation.delivery_address_line_1 = "12 Admiralty Way"
+        operation.delivery_address_line_2 = "Flat 4B"
+        operation.delivery_city = "Lekki Phase 1"
+        operation.delivery_state = "Lagos"
+        operation.delivery_postcode = "105102"
+        operation.delivery_country = "Nigeria"
+        session.commit()
+
+        lines = _ship_to_lines(operation)
+
+        assert "12 Admiralty Way" in lines
+        assert "Flat 4B" in lines
+        assert "Lekki Phase 1, Lagos 105102" in lines
+        assert "Nigeria" in lines
 
 
 def test_packing_slip_item_names_are_wrapped_inside_item_column() -> None:

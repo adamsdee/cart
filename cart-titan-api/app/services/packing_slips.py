@@ -340,13 +340,43 @@ def _company_lines(operation: OrderOperation) -> list[str]:
 
 
 def _ship_to_lines(operation: OrderOperation) -> list[str]:
+    address_lines = _delivery_address_lines(operation)
     lines = [
         operation.customer_name_snapshot or "Customer",
+        operation.customer_phone or None,
         operation.customer_ref or None,
+        *address_lines,
         f"Order {operation.external_order_ref}" if operation.external_order_ref else None,
         f"Cart Titan ID {operation.id}",
     ]
     return [line for line in lines if line]
+
+
+def _delivery_address_lines(operation: OrderOperation) -> list[str]:
+    lines = [
+        _clean_text(operation.delivery_address_line_1),
+        _clean_text(operation.delivery_address_line_2),
+    ]
+    city_state_postcode = ", ".join(
+        value
+        for value in [
+            _clean_text(operation.delivery_city),
+            _clean_text(operation.delivery_state),
+        ]
+        if value
+    )
+    postcode = _clean_text(operation.delivery_postcode)
+    if postcode:
+        city_state_postcode = f"{city_state_postcode} {postcode}".strip()
+    lines.extend([city_state_postcode, _clean_text(operation.delivery_country)])
+    return [line for line in lines if line]
+
+
+def _clean_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = " ".join(str(value).split())
+    return cleaned or None
 
 
 def _title_case(value: str) -> str:
