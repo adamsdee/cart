@@ -76,7 +76,14 @@ def generate_packing_slips_pdf(db: Session, order_operation_ids: list[UUID]) -> 
 def _draw_order(pdf: canvas.Canvas, operation: OrderOperation, lines) -> None:
     item_count = sum(int(line.quantity_ordered or 0) for line in lines)
     print_date = _format_date(_print_now())
-    service_label = _service_label(operation.service_level_code, operation.route_code)
+    service_label = _service_label(
+        operation.service_level_code,
+        operation.route_code,
+        coverage_code=operation.coverage_code,
+        state_code=operation.state_code,
+        pickup_location_code=operation.pickup_location_code,
+        pickup_location_label=operation.pickup_location_label,
+    )
 
     x = PAGE_MARGIN_X
     top = PAGE_HEIGHT - PAGE_MARGIN_Y
@@ -393,24 +400,62 @@ def _print_now():
     return datetime.now(ZoneInfo("Africa/Lagos"))
 
 
-def _service_label(service_level_code: str | None, route_code: str | None) -> str:
+def _service_label(
+    service_level_code: str | None,
+    route_code: str | None,
+    *,
+    coverage_code: str | None = None,
+    state_code: str | None = None,
+    pickup_location_code: str | None = None,
+    pickup_location_label: str | None = None,
+) -> str:
     normalized_service_level = canonical_service_level_code(service_level_code)
+    route_text = (route_code or "").lower()
+    pickup_text = " ".join(
+        str(value or "").strip().lower()
+        for value in (pickup_location_code, pickup_location_label, route_code)
+    )
+    if normalized_service_level in {"pickup", "locker"}:
+        return _pickup_service_label(normalized_service_level, pickup_text, pickup_location_label)
+    if "pickup" in route_text or "locker" in route_text:
+        return _pickup_service_label("locker" if "locker" in route_text else "pickup", pickup_text, pickup_location_label)
+
+    zone_label = _delivery_zone_label(coverage_code, route_code, state_code)
+    if zone_label:
+        return f"{zone_label} Delivery"
     if normalized_service_level == "same_day":
         return "Same-Day Delivery"
-    if normalized_service_level == "extended":
-        return "Extended Delivery"
-    if normalized_service_level in {"pickup", "locker"}:
-        return "Pickup"
-    if normalized_service_level == "standard":
-        return "Standard Delivery"
-    value = (route_code or "").lower()
-    if "same_day" in value:
-        return "Same-Day Delivery"
-    if "extended" in value or "extreme" in value:
-        return "Extended Delivery"
-    if "pickup" in value or "locker" in value:
-        return "Pickup"
-    return "Standard Delivery"
+    return "Delivery"
+
+
+def _delivery_zone_label(coverage_code: str | None, route_code: str | None, state_code: str | None) -> str | None:
+    haystack = " ".join(str(value or "").strip().lower() for value in (coverage_code, route_code))
+    if "mainland" in haystack:
+        return "Mainland"
+    if "island" in haystack:
+        return "Island"
+    normalized_coverage = str(coverage_code or "").strip().lower()
+    if normalized_coverage in {"interstate", "international"} or "interstate" in haystack or "international" in haystack:
+        return "Interstate"
+    normalized_state = str(state_code or "").strip().lower()
+    if normalized_state and normalized_state not in {"la", "lagos", "ng-la"}:
+        return "Interstate"
+    return None
+
+
+def _pickup_service_label(service_level_code: str | None, haystack: str, pickup_location_label: str | None) -> str:
+    if service_level_code == "locker":
+        if "fez" in haystack or "abuja" in haystack:
+            label = str(pickup_location_label or "").strip()
+            return f"FEZ Locker - {label}" if label and "fez locker" not in label.lower() else label or "FEZ Locker"
+        if "lekki" in haystack:
+            return "Lekki Smart Locker"
+        return str(pickup_location_label or "").strip() or "Locker Pickup"
+    if "surulere" in haystack:
+        return "Surulere Store Pickup"
+    if "lekki" in haystack:
+        return "Lekki Store Pickup"
+    return str(pickup_location_label or "").strip() or "Store Pickup"
 
 
 def _format_currency(value: float, currency_code: str | None) -> str:

@@ -237,6 +237,8 @@ ROUTE_FILTER_DEFINITIONS = (
     ("all", "All routes"),
     ("lekki_pickup", "Lekki pickup"),
     ("surulere_pickup", "Surulere pickup"),
+    ("lekki_locker", "Lekki smart locker"),
+    ("fez_locker", "FEZ locker"),
     ("lagos_mainland", "Mainland"),
     ("lagos_island", "Island"),
     ("interstate", "Interstate"),
@@ -246,6 +248,13 @@ FULFILLMENT_GROUP_LABELS = {
     "delivery": "Delivery",
     "pickup": "Pickup",
     "locker": "Locker",
+}
+
+DELIVERY_ZONE_LABELS = {
+    "lagos_mainland": "Mainland",
+    "lagos_island": "Island",
+    "interstate": "Interstate",
+    "international": "Interstate",
 }
 
 PICKUP_READINESS_POLICIES = frozenset({"immediate", "arrival_required", "deposit_required"})
@@ -309,7 +318,7 @@ def get_overview_queue_counts(db: Session, *, auth: AuthContext) -> dict[str, in
 def get_route_breakdown(db: Session, *, auth: AuthContext) -> dict:
     if not (can_access_orders_workspace(auth) or can_access_logistics_workspace(auth)):
         return {"total": 0, "items": []}
-    keys = ("lagos_mainland", "lagos_island", "interstate")
+    keys = tuple(key for key, _ in ROUTE_FILTER_DEFINITIONS if key != "all")
     counts = _count_route_filters(db, [], keys=keys)
     return {
         "total": sum(counts.get(key, 0) for key in keys),
@@ -1438,8 +1447,19 @@ def get_timeline(db: Session, order_operation_id: UUID) -> list[TimelineEntry]:
         for row in list_resolution_events(db, order_operation_id)
     )
     events.extend(_build_overdue_timeline_entries(db, context, workflow_events))
-    events.sort(key=lambda row: _as_utc(row.occurred_at), reverse=True)
+    events.sort(key=lambda row: (_as_utc(row.occurred_at), _timeline_event_sort_rank(row.event_type)), reverse=True)
     return events
+
+
+def _timeline_event_sort_rank(event_type: str) -> int:
+    ranks = {
+        "source_reconciliation_resolved": 30,
+        "source_reconciliation_still_blocked": 25,
+        "source_reconciliation_failed": 25,
+        "source_reconciliation_attempted": 20,
+        "source_reconciliation_required": 10,
+    }
+    return ranks.get(event_type, 0)
 
 
 def get_order_source_truth(db: Session, order_operation_id: UUID) -> OrderSourceTruthResponse:
@@ -2596,11 +2616,17 @@ def _build_fulfillment_display_context(
     group_code = _fulfillment_group_code(method_code)
     group_label = _fulfillment_group_label(group_code)
     delivery_area_label = area.city_label if area is not None else None
-    pickup_location_label = _pickup_location_label(operation, route) if group_code in {"pickup", "locker"} else None
+    pickup_location_label = _pickup_display_label(operation, route, group_code) if group_code in {"pickup", "locker"} else None
 
     if group_code == "delivery":
-        option_label = _service_level_label(operation.service_level_code) if operation.service_level_code else group_label
-        destination_bits = [delivery_area_label or operation.delivery_area_code, operation.state_code]
+        option_label = _delivery_zone_label(operation, area) or (
+            _service_level_label(operation.service_level_code) if operation.service_level_code else group_label
+        )
+        destination_bits = [
+            delivery_area_label or _delivery_area_code_label(operation.delivery_area_code),
+            _delivery_zone_label(operation, area, include_delivery_suffix=False),
+            operation.state_code,
+        ]
         destination_label = " · ".join(bit for bit in destination_bits if bit) or route.route_name or operation.route_code
     else:
         option_label = pickup_location_label or route.route_name or operation.route_code
@@ -2640,6 +2666,75 @@ def _format_delivery_address_label(operation: OrderOperation) -> str | None:
     ]
     normalized = [str(part).strip() for part in parts if str(part or "").strip()]
     return ", ".join(normalized) or None
+
+
+def _delivery_area_code_label(value: str | None) -> str | None:
+    normalized = str(value or "").strip()
+    if not normalized:
+        return None
+    return _title_case(normalized)
+
+
+def _delivery_zone_key(operation: OrderOperation, area: DeliveryArea | None = None) -> str | None:
+    candidates = [
+        operation.coverage_code,
+        area.zone_group_code if area is not None else None,
+        operation.route_code,
+        operation.delivery_area_code,
+    ]
+    for candidate in candidates:
+        normalized = str(candidate or "").strip().lower()
+        if normalized in DELIVERY_ZONE_LABELS:
+            return "interstate" if normalized == "international" else normalized
+        if "mainland" in normalized:
+            return "lagos_mainland"
+        if "island" in normalized:
+            return "lagos_island"
+        if "interstate" in normalized or "international" in normalized:
+            return "interstate"
+
+    normalized_state = str(operation.state_code or "").strip().lower()
+    if normalized_state and normalized_state not in {"la", "lagos", "ng-la"}:
+        return "interstate"
+    return None
+
+
+def _delivery_zone_label(
+    operation: OrderOperation,
+    area: DeliveryArea | None = None,
+    *,
+    include_delivery_suffix: bool = True,
+) -> str | None:
+    key = _delivery_zone_key(operation, area)
+    if not key:
+        return None
+    label = DELIVERY_ZONE_LABELS[key]
+    return f"{label} Delivery" if include_delivery_suffix else label
+
+
+def _pickup_display_label(operation: OrderOperation, route: FulfillmentRoute | None, group_code: str) -> str:
+    raw_label = _pickup_location_label(operation, route)
+    raw_code = _pickup_location_code(operation, route)
+    haystack = " ".join(
+        str(value or "").strip().lower()
+        for value in (
+            raw_code,
+            raw_label,
+            operation.route_code,
+            route.route_name if route is not None else None,
+        )
+    )
+    if group_code == "locker":
+        if "fez" in haystack or "abuja" in haystack:
+            return f"FEZ Locker - {raw_label}" if raw_label and "fez locker" not in raw_label.lower() else raw_label or "FEZ Locker"
+        if "lekki" in haystack:
+            return "Lekki Smart Locker"
+        return raw_label or "Locker Pickup"
+    if "surulere" in haystack:
+        return "Surulere Store Pickup"
+    if "lekki" in haystack:
+        return "Lekki Store Pickup"
+    return raw_label or "Store Pickup"
 
 
 def _normalize_fulfillment_filter(value: str | None) -> tuple[str, ...]:
@@ -2719,6 +2814,10 @@ def _route_filter_keys(operation: OrderOperation) -> set[str]:
         keys.add("lekki_pickup")
     if is_pickup and "surulere" in haystack:
         keys.add("surulere_pickup")
+    if "locker" in haystack and "lekki" in haystack:
+        keys.add("lekki_locker")
+    if "locker" in haystack and ("fez" in haystack or "abuja" in haystack):
+        keys.add("fez_locker")
     if "mainland" in haystack:
         keys.add("lagos_mainland")
     if "island" in haystack:

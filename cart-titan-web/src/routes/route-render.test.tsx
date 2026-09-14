@@ -629,6 +629,31 @@ describe("route-owned Cart Titan frontend", () => {
     expect(screen.queryByText(/missing_positive_quantity_line_items/)).not.toBeInTheDocument();
   });
 
+  it("shows when source reconciliation was resolved after an earlier invalid source snapshot", async () => {
+    installFetchMock(fullAccessUser, queueWithItem, orderDetail, [
+      {
+        source: "ymir_ingest",
+        event_type: "source_reconciliation_resolved",
+        occurred_at: "2026-09-14T01:17:43Z",
+        actor: "ymir_ingest",
+        note: "Commercial snapshot is now valid.",
+      },
+      {
+        source: "ymir_ingest",
+        event_type: "source_reconciliation_required",
+        occurred_at: "2026-09-14T01:17:43Z",
+        actor: "ymir_ingest",
+        note: "missing_positive_quantity_line_items, missing_positive_line_total",
+      },
+    ]);
+
+    renderRoute(`/orders/${orderId}`);
+
+    expect(await screen.findByText("Source reconciliation resolved")).toBeInTheDocument();
+    expect(screen.getByText("Commercial snapshot is now valid.")).toBeInTheDocument();
+    expect(screen.getByText("Resolved automatically. Current Cart lines and totals are valid. Original issue: No item on the order has a quantity greater than zero.; No item on the order has a positive line total.")).toBeInTheDocument();
+  });
+
   it("shows pickup proof on collected pickup order detail pages", async () => {
     const pickupDetail = {
       ...orderDetail,

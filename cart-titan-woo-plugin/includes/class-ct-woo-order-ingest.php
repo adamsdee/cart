@@ -180,6 +180,19 @@ final class CT_Woo_Order_Ingest
         $pickup_location_code = $this->normalize_string($order->get_meta('_ct_pickup_location_code', true));
         $locker_location_code = $this->normalize_string($order->get_meta('_ct_locker_location_code', true));
         $service_level_code = $this->normalize_string($order->get_meta('_ct_service_level_code', true));
+        $shipping_text = $this->shipping_lines_text($order);
+
+        if ($mode === 'delivery' && $pickup_location_code === null && $locker_location_code === null) {
+            if ($service_level_code === 'locker' || str_contains($shipping_text, 'locker')) {
+                $mode = 'locker_pickup';
+                $locker_location_code = 'lekki_smart_locker';
+            } elseif ($service_level_code === 'pickup' || str_contains($shipping_text, 'pickup') || str_contains($shipping_text, 'pick up')) {
+                $mode = 'store_pickup';
+                $pickup_location_code = (str_contains($shipping_text, 'surulere') || str_contains($shipping_text, 'suru'))
+                    ? 'surulere_store'
+                    : 'lekki_store';
+            }
+        }
 
         if ($mode === 'store_pickup' || $pickup_location_code !== null) {
             $location = $this->pickup_location_context($pickup_location_code);
@@ -232,7 +245,7 @@ final class CT_Woo_Order_Ingest
             return [
                 'route_code' => 'surulere_pickup',
                 'route_name' => 'Surulere Store Pickup',
-                'location_label' => 'Surulere store',
+                'location_label' => 'Surulere Store Pickup',
             ];
         }
 
@@ -240,7 +253,7 @@ final class CT_Woo_Order_Ingest
             return [
                 'route_code' => 'lekki_pickup',
                 'route_name' => 'Lekki Store Pickup',
-                'location_label' => 'Lekki store',
+                'location_label' => 'Lekki Store Pickup',
             ];
         }
 
@@ -293,5 +306,26 @@ final class CT_Woo_Order_Ingest
         $normalized = trim((string) $value);
 
         return $normalized === '' ? null : $normalized;
+    }
+
+    private function shipping_lines_text(WC_Order $order): string
+    {
+        if (! method_exists($order, 'get_items')) {
+            return '';
+        }
+
+        $parts = [];
+        foreach ((array) $order->get_items('shipping') as $item) {
+            foreach (['get_method_title', 'get_method_id', 'get_name'] as $method) {
+                if (is_object($item) && method_exists($item, $method)) {
+                    $value = $this->normalize_string($item->{$method}());
+                    if ($value !== null) {
+                        $parts[] = $value;
+                    }
+                }
+            }
+        }
+
+        return strtolower(implode(' ', $parts));
     }
 }
