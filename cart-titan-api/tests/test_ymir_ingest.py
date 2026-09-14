@@ -716,7 +716,7 @@ def test_ymir_ingest_reopens_cancelled_woo_order_that_later_returns_to_processin
     assert third.status_code == 202
     assert fourth.status_code == 202
     operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "525283").one()
-    assert operation.current_status == "product_reconciliation"
+    assert operation.current_status == "needs_printing"
     assert operation.payment_state == "cleared"
     assert operation.is_actionable is True
     reopen_events = (
@@ -729,7 +729,7 @@ def test_ymir_ingest_reopens_cancelled_woo_order_that_later_returns_to_processin
     )
     assert len(reopen_events) == 1
     assert reopen_events[0].from_status == "cancelled_complete"
-    assert reopen_events[0].to_status == "product_reconciliation"
+    assert reopen_events[0].to_status == "needs_printing"
     assert reopen_events[0].occurred_at == datetime(2026, 9, 11, 2, 11, 1)
 
     app.dependency_overrides.clear()

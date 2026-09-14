@@ -196,8 +196,9 @@ def test_woo_cart_titan_parity_classifies_missing_valid_held_and_invalid(monkeyp
         )
         replayed_sources = []
         monkeypatch.setattr(
-            "app.services.woo_cart_titan_parity._replay_missing_woo_order",
-            lambda source_ref: replayed_sources.append(source_ref) or {"status": "queued", "action": "created_relay_job"},
+            "app.services.woo_cart_titan_parity._replay_woo_order",
+            lambda source_ref, *, refresh_source: replayed_sources.append((source_ref, refresh_source))
+            or {"status": "queued", "action": "created_relay_job"},
         )
         client = _client(session)
         _login(client, "tech@buybetter.ng")
@@ -206,7 +207,7 @@ def test_woo_cart_titan_parity_classifies_missing_valid_held_and_invalid(monkeyp
 
         assert response.status_code == 200
         body = response.json()
-        assert body["summary"] == {"scanned": 4, "valid": 1, "held": 1, "invalid": 1, "missing": 1}
+        assert body["summary"] == {"scanned": 4, "valid": 1, "held": 1, "invalid": 1, "missing": 1, "status_drift": 0}
         findings_by_order = {finding["external_order_ref"]: finding for finding in body["findings"]}
         assert findings_by_order["6001"]["cart_titan_operation_id"] == str(valid.id)
         assert findings_by_order["6001"]["classification"] == "valid"
@@ -220,7 +221,7 @@ def test_woo_cart_titan_parity_classifies_missing_valid_held_and_invalid(monkeyp
         assert findings_by_order["6004"]["classification"] == "missing_in_cart_titan"
         assert findings_by_order["6004"]["last_relay_job_state"]["status"] == "failed_terminal"
         assert findings_by_order["6004"]["replay_result"] == {"status": "queued", "action": "created_relay_job"}
-        assert replayed_sources == ["woo_order:6004"]
+        assert replayed_sources == [("woo_order:6004", True)]
 
 
 def test_woo_cart_titan_parity_accepts_approved_zero_value_exception(monkeypatch) -> None:
@@ -250,7 +251,7 @@ def test_woo_cart_titan_parity_accepts_approved_zero_value_exception(monkeypatch
 
         assert response.status_code == 200
         body = response.json()
-        assert body["summary"] == {"scanned": 1, "valid": 1, "held": 0, "invalid": 0, "missing": 0}
+        assert body["summary"] == {"scanned": 1, "valid": 1, "held": 0, "invalid": 0, "missing": 0, "status_drift": 0}
         assert body["findings"][0]["cart_titan_operation_id"] == str(approved.id)
         assert body["findings"][0]["classification"] == "valid"
 
@@ -268,8 +269,8 @@ def test_woo_cart_titan_parity_can_run_report_only_without_replay(monkeypatch) -
             },
         )
         monkeypatch.setattr(
-            "app.services.woo_cart_titan_parity._replay_missing_woo_order",
-            lambda source_ref: (_ for _ in ()).throw(AssertionError("replay should not be called")),
+            "app.services.woo_cart_titan_parity._replay_woo_order",
+            lambda source_ref, *, refresh_source: (_ for _ in ()).throw(AssertionError("replay should not be called")),
         )
         client = _client(session)
         _login(client, "tech@buybetter.ng")
@@ -281,6 +282,85 @@ def test_woo_cart_titan_parity_can_run_report_only_without_replay(monkeypatch) -
         assert body["auto_replay_missing"] is False
         assert body["findings"][0]["classification"] == "missing_in_cart_titan"
         assert body["findings"][0]["replay_result"] is None
+
+
+def test_woo_cart_titan_parity_replays_source_status_drift_with_live_refresh(monkeypatch) -> None:
+    with _build_session() as session:
+        _seed_users(session)
+        drifted = _seed_operation(
+            session,
+            "6007",
+            order_total=Decimal("4500.00"),
+            line_total=Decimal("4500.00"),
+            current_status="cancelled_complete",
+        )
+        session.commit()
+        monkeypatch.setattr(
+            "app.services.woo_cart_titan_parity._fetch_ymir_woo_parity_snapshot",
+            lambda *, lookback_hours, limit: {
+                "status": "available",
+                "source_system": "woocommerce",
+                "generated_at": "2026-08-22T10:00:00+00:00",
+                "items": [_source_item("6007", woo_status="processing")],
+            },
+        )
+        replayed_sources = []
+        monkeypatch.setattr(
+            "app.services.woo_cart_titan_parity._replay_woo_order",
+            lambda source_ref, *, refresh_source: replayed_sources.append((source_ref, refresh_source))
+            or {"status": "queued", "action": "created_refreshed_relay_job"},
+        )
+        client = _client(session)
+        _login(client, "tech@buybetter.ng")
+
+        response = client.get("/diagnostics/woo-cart-titan-parity?auto_replay_missing=false")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["summary"]["status_drift"] == 1
+        finding = body["findings"][0]
+        assert finding["cart_titan_operation_id"] == str(drifted.id)
+        assert finding["classification"] == "status_drift"
+        assert finding["source_status"] == "processing"
+        assert finding["expected_status"] == "needs_printing"
+        assert finding["current_status"] == "cancelled_complete"
+        assert finding["replay_result"] == {"status": "queued", "action": "created_refreshed_relay_job"}
+        assert replayed_sources == [("woo_order:6007", True)]
+
+
+def test_woo_cart_titan_parity_does_not_rewind_orders_already_advanced_by_ops(monkeypatch) -> None:
+    with _build_session() as session:
+        _seed_users(session)
+        _seed_operation(
+            session,
+            "6008",
+            order_total=Decimal("4500.00"),
+            line_total=Decimal("4500.00"),
+            current_status="ready_to_pack",
+        )
+        session.commit()
+        monkeypatch.setattr(
+            "app.services.woo_cart_titan_parity._fetch_ymir_woo_parity_snapshot",
+            lambda *, lookback_hours, limit: {
+                "status": "available",
+                "source_system": "woocommerce",
+                "generated_at": "2026-08-22T10:00:00+00:00",
+                "items": [_source_item("6008", woo_status="processing")],
+            },
+        )
+        monkeypatch.setattr(
+            "app.services.woo_cart_titan_parity._replay_woo_order",
+            lambda source_ref, *, refresh_source: (_ for _ in ()).throw(AssertionError("advanced orders must not replay")),
+        )
+        client = _client(session)
+        _login(client, "tech@buybetter.ng")
+
+        response = client.get("/diagnostics/woo-cart-titan-parity")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["summary"]["status_drift"] == 0
+        assert body["findings"][0]["classification"] == "valid"
 
 
 def _seed_operation(
@@ -328,11 +408,11 @@ def _seed_operation(
     return operation
 
 
-def _source_item(external_order_ref: str, *, relay_status: str = "success") -> dict:
+def _source_item(external_order_ref: str, *, relay_status: str = "success", woo_status: str = "processing") -> dict:
     return {
         "source_ref": f"woo_order:{external_order_ref}",
         "external_order_ref": external_order_ref,
-        "woo_status": "processing",
+        "woo_status": woo_status,
         "order_total_amount": "4500.00",
         "line_item_count": 1,
         "positive_quantity_line_count": 1,
