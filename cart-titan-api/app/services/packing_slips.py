@@ -239,33 +239,25 @@ def _draw_header(
     item_count: int,
     qr_payload: str,
 ) -> None:
-    logo_w = 66 * mm
-    logo_h = 22 * mm
+    logo_w = 70 * mm
+    logo_h = 23 * mm
 
     _draw_logo(
         pdf,
         x,
-        top - 21 * mm,
+        top - 23 * mm,
         logo_w,
         logo_h,
     )
 
     pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica", 7.2)
-
-    pdf.drawString(
-        x,
-        top - 25 * mm,
-        "BEAUTY  •  WELLNESS  •  A BRIGHTER YOU",
-    )
-
     title_right = x + CONTENT_WIDTH
 
     pdf.setFont("Helvetica-Bold", 20)
 
     pdf.drawRightString(
         title_right,
-        top - 10 * mm,
+        top - 11 * mm,
         "PACKING SLIP",
     )
 
@@ -273,7 +265,7 @@ def _draw_header(
 
     pdf.drawRightString(
         title_right,
-        top - 18 * mm,
+        top - 20 * mm,
         f"Order #{external_order_ref}",
     )
 
@@ -282,9 +274,9 @@ def _draw_header(
 
     pdf.line(
         x,
-        top - 32 * mm,
+        top - 31 * mm,
         x + CONTENT_WIDTH,
-        top - 32 * mm,
+        top - 31 * mm,
     )
 
 
@@ -848,9 +840,9 @@ def _draw_bottom_section(
 
     benefit_y = footer_y + 8 * mm
     icon_y = benefit_y - 3.2 * mm
-    first_x = x + 4 * mm
-    second_x = x + CONTENT_WIDTH * 0.30
-    third_x = x + CONTENT_WIDTH * 0.53
+    first_x = x + 7 * mm
+    second_x = x + CONTENT_WIDTH * 0.37
+    third_x = x + CONTENT_WIDTH * 0.69
 
     _draw_box_icon(pdf, first_x, icon_y, 8.5 * mm)
     _draw_footer_benefit_text(
@@ -878,25 +870,6 @@ def _draw_bottom_section(
         "Skincare Experts",
         "You Can Trust",
     )
-
-    signature_divider_x = x + CONTENT_WIDTH * 0.75
-    pdf.setStrokeColor(LIGHT_BORDER)
-    pdf.line(
-        signature_divider_x,
-        footer_y - 5 * mm,
-        signature_divider_x,
-        footer_y + 16 * mm,
-    )
-
-    pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica-Oblique", 15)
-    pdf.drawString(signature_divider_x + 15 * mm, footer_y + 12 * mm, "Beauty")
-    pdf.setFont("Helvetica-Oblique", 12)
-    pdf.drawString(signature_divider_x + 18 * mm, footer_y + 6 * mm, "for a")
-    pdf.setFont("Helvetica-Oblique", 14)
-    pdf.drawString(signature_divider_x + 16 * mm, footer_y, "Brighter You.")
-    pdf.setLineWidth(0.6)
-    pdf.line(signature_divider_x + 28 * mm, footer_y - 2 * mm, x + CONTENT_WIDTH - 8 * mm, footer_y)
 
 
 def _draw_footer_benefit_text(
