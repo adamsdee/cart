@@ -461,7 +461,7 @@ def _apply_woo_processing_revival_status(
         return False
 
     previous_status = operation.current_status
-    operation.current_status = "product_reconciliation"
+    operation.current_status = "needs_printing"
     operation.is_actionable = operation.payment_state == "cleared"
     db.add(
         FulfillmentEvent(
@@ -470,10 +470,10 @@ def _apply_woo_processing_revival_status(
             actor_type="system",
             actor_ref="ymir_ingest",
             from_status=previous_status,
-            to_status="product_reconciliation",
+            to_status="needs_printing",
             note=(
-                "Woo returned this terminal order to processing; Cart Titan reopened it to product reconciliation "
-                "for payment, stock, and customer-service review."
+                "Woo returned this terminal order to processing; Cart Titan reopened it to needs printing "
+                "so operations can process it from the start of the floor workflow."
             ),
             occurred_at=_source_status_modified_at(payload) or occurred_at or datetime.now(UTC),
         )

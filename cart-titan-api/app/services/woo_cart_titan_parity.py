@@ -18,6 +18,7 @@ def build_woo_cart_titan_parity_report(
     lookback_hours: int,
     limit: int,
     auto_replay_missing: bool,
+    auto_replay_status_drift: bool,
 ) -> WooCartTitanParityResponse:
     source_snapshot = _fetch_ymir_woo_parity_snapshot(lookback_hours=lookback_hours, limit=limit)
     if source_snapshot.get("status") != "available":
@@ -26,14 +27,20 @@ def build_woo_cart_titan_parity_report(
             generated_at=datetime.now(UTC),
             lookback_started_at=None,
             source_system="woocommerce",
-            summary=WooCartTitanParitySummary(scanned=0, valid=0, held=0, invalid=0, missing=0),
+            summary=WooCartTitanParitySummary(scanned=0, valid=0, held=0, invalid=0, missing=0, status_drift=0),
             findings=[],
             auto_replay_missing=auto_replay_missing,
+            auto_replay_status_drift=auto_replay_status_drift,
             unavailable_reason=str(source_snapshot.get("reason") or "Ymir Woo parity snapshot is unavailable."),
         )
 
     findings = [
-        _classify_source_order(db, source_item, auto_replay_missing=auto_replay_missing)
+        _classify_source_order(
+            db,
+            source_item,
+            auto_replay_missing=auto_replay_missing,
+            auto_replay_status_drift=auto_replay_status_drift,
+        )
         for source_item in source_snapshot.get("items", [])
         if isinstance(source_item, dict)
     ]
@@ -43,6 +50,7 @@ def build_woo_cart_titan_parity_report(
         held=sum(1 for finding in findings if finding.classification == "held"),
         invalid=sum(1 for finding in findings if finding.classification == "invalid"),
         missing=sum(1 for finding in findings if finding.classification == "missing_in_cart_titan"),
+        status_drift=sum(1 for finding in findings if finding.classification == "status_drift"),
     )
     return WooCartTitanParityResponse(
         status="available",
@@ -52,6 +60,7 @@ def build_woo_cart_titan_parity_report(
         summary=summary,
         findings=findings,
         auto_replay_missing=auto_replay_missing,
+        auto_replay_status_drift=auto_replay_status_drift,
     )
 
 
@@ -63,7 +72,11 @@ def _fetch_ymir_woo_parity_snapshot(*, lookback_hours: int, limit: int) -> dict[
     try:
         response = httpx.get(
             f"{settings.ymir_admin_base_url.rstrip('/')}/internal/orders/woo-parity-snapshot",
-            params={"lookback_hours": lookback_hours, "limit": limit},
+            params={
+                "lookback_hours": lookback_hours,
+                "limit": limit,
+                "statuses": ["processing", "completed", "cancelled", "failed", "refunded"],
+            },
             headers={"Authorization": f"Bearer {settings.ymir_api_token}"},
             timeout=settings.ymir_request_timeout_seconds,
         )
@@ -79,22 +92,42 @@ def _classify_source_order(
     source_item: dict[str, Any],
     *,
     auto_replay_missing: bool,
+    auto_replay_status_drift: bool,
 ) -> WooCartTitanParityFinding:
     external_order_ref = str(source_item.get("external_order_ref") or "").strip()
     source_ref = str(source_item.get("source_ref") or f"woo_order:{external_order_ref}").strip()
+    source_status = str(source_item.get("woo_status") or "").strip().lower() or None
     operation = _get_operation_for_woo_order(db, external_order_ref=external_order_ref)
     last_relay_job_state = source_item.get("last_relay_job_state") if isinstance(source_item.get("last_relay_job_state"), dict) else None
 
     if operation is None:
-        replay_result = _replay_missing_woo_order(source_ref) if auto_replay_missing else None
+        replay_result = _replay_woo_order(source_ref, refresh_source=True) if auto_replay_missing else None
         return WooCartTitanParityFinding(
             source_ref=source_ref or None,
             external_order_ref=external_order_ref or None,
             cart_titan_operation_id=None,
             classification="missing_in_cart_titan",
             reason="Paid Woo order has no Cart Titan operation.",
+            source_status=source_status,
             current_status=None,
             reconciliation_block_reasons=[],
+            last_relay_job_state=last_relay_job_state,
+            replay_result=replay_result,
+        )
+
+    expected_status = _expected_cart_status_for_source_status(operation, source_status)
+    if expected_status is not None and operation.current_status != expected_status:
+        replay_result = _replay_woo_order(source_ref, refresh_source=True) if auto_replay_status_drift else None
+        return WooCartTitanParityFinding(
+            source_ref=source_ref or f"woo_order:{operation.external_order_ref}",
+            external_order_ref=operation.external_order_ref,
+            cart_titan_operation_id=operation.id,
+            classification="status_drift",
+            reason=_status_drift_reason(source_status=source_status, current_status=operation.current_status, expected_status=expected_status),
+            source_status=source_status,
+            expected_status=expected_status,
+            current_status=operation.current_status,
+            reconciliation_block_reasons=list(operation.reconciliation_block_reasons or []),
             last_relay_job_state=last_relay_job_state,
             replay_result=replay_result,
         )
@@ -107,6 +140,7 @@ def _classify_source_order(
             cart_titan_operation_id=operation.id,
             classification="held",
             reason=_held_reason(reasons),
+            source_status=source_status,
             current_status=operation.current_status,
             reconciliation_block_reasons=reasons,
             last_relay_job_state=last_relay_job_state,
@@ -120,6 +154,7 @@ def _classify_source_order(
             cart_titan_operation_id=operation.id,
             classification="invalid",
             reason=", ".join(invalid_reasons),
+            source_status=source_status,
             current_status=operation.current_status,
             reconciliation_block_reasons=list(operation.reconciliation_block_reasons or []),
             last_relay_job_state=last_relay_job_state,
@@ -131,6 +166,7 @@ def _classify_source_order(
         cart_titan_operation_id=operation.id,
         classification="valid",
         reason="Paid Woo order has a valid Cart Titan operational snapshot.",
+        source_status=source_status,
         current_status=operation.current_status,
         reconciliation_block_reasons=list(operation.reconciliation_block_reasons or []),
         last_relay_job_state=last_relay_job_state,
@@ -148,7 +184,7 @@ def _get_operation_for_woo_order(db: Session, *, external_order_ref: str) -> Ord
     )
 
 
-def _replay_missing_woo_order(source_ref: str) -> dict[str, Any]:
+def _replay_woo_order(source_ref: str, *, refresh_source: bool) -> dict[str, Any]:
     settings = get_settings()
     if not source_ref:
         return {"status": "skipped", "reason": "source_ref_missing"}
@@ -158,6 +194,7 @@ def _replay_missing_woo_order(source_ref: str) -> dict[str, Any]:
     try:
         response = httpx.post(
             f"{settings.ymir_admin_base_url.rstrip('/')}/internal/orders/{source_ref}/cart-titan-relay/replay",
+            params={"refresh_source": refresh_source},
             headers={"Authorization": f"Bearer {settings.ymir_api_token}"},
             timeout=settings.ymir_request_timeout_seconds,
         )
@@ -171,6 +208,30 @@ def _replay_missing_woo_order(source_ref: str) -> dict[str, Any]:
         return payload if isinstance(payload, dict) else {"status": "queued"}
     except (httpx.HTTPError, ValueError):
         return {"status": "unavailable", "reason": "Ymir replay bridge is temporarily unavailable."}
+
+
+def _expected_cart_status_for_source_status(operation: OrderOperation, source_status: str | None) -> str | None:
+    if source_status in {"cancelled", "failed"}:
+        return "cancelled_complete"
+    if source_status == "refunded":
+        return "refunded_complete"
+    if source_status == "processing" and operation.current_status in TERMINAL_CART_STATUS_FOR_PROCESSING_REPAIR:
+        return "needs_printing"
+    return None
+
+
+TERMINAL_CART_STATUS_FOR_PROCESSING_REPAIR = {
+    "cancelled_complete",
+    "refunded_complete",
+    "returned_complete",
+    "closed",
+}
+
+
+def _status_drift_reason(*, source_status: str | None, current_status: str, expected_status: str) -> str:
+    if source_status == "processing":
+        return f"Woo order is processing, so Cart Titan should be active in {expected_status} unless operations already advanced it."
+    return f"Woo order is {source_status}, so Cart Titan should be {expected_status}."
 
 
 def _operation_invalid_reasons(db: Session, operation: OrderOperation) -> list[str]:

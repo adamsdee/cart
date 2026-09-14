@@ -46,6 +46,7 @@ def diagnostics_get_woo_cart_titan_parity(
     lookback_hours: int = Query(default=24, ge=1, le=168),
     limit: int = Query(default=200, ge=1, le=1000),
     auto_replay_missing: bool = Query(default=True),
+    auto_replay_status_drift: bool = Query(default=True),
     db: Session = Depends(get_db),
     _: AuthContext = Depends(require_permission("view_cart_titan_diagnostics")),
 ) -> WooCartTitanParityResponse:
@@ -54,4 +55,5 @@ def diagnostics_get_woo_cart_titan_parity(
         lookback_hours=lookback_hours,
         limit=limit,
         auto_replay_missing=auto_replay_missing,
+        auto_replay_status_drift=auto_replay_status_drift,
     )

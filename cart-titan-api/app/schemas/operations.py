@@ -381,6 +381,7 @@ class WooCartTitanParitySummary(BaseModel):
     held: int
     invalid: int
     missing: int
+    status_drift: int = 0
 
 
 class WooCartTitanParityFinding(BaseModel):
@@ -389,6 +390,8 @@ class WooCartTitanParityFinding(BaseModel):
     cart_titan_operation_id: UUID | None = None
     classification: str
     reason: str
+    source_status: str | None = None
+    expected_status: str | None = None
     current_status: str | None = None
     reconciliation_block_reasons: list[str] = []
     last_relay_job_state: dict | None = None
@@ -403,6 +406,7 @@ class WooCartTitanParityResponse(BaseModel):
     summary: WooCartTitanParitySummary
     findings: list[WooCartTitanParityFinding]
     auto_replay_missing: bool = False
+    auto_replay_status_drift: bool = True
     unavailable_reason: str | None = None
 
 
