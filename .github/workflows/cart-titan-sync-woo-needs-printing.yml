@@ -1,0 +1,126 @@
+name: Cart Titan Sync Woo Needs Printing
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Environment to update
+        required: true
+        default: staging
+        type: choice
+        options:
+          - staging
+          - production
+      mode:
+        description: Run mode
+        required: true
+        default: dry-run
+        type: choice
+        options:
+          - dry-run
+          - apply
+      limit:
+        description: Maximum Cart needs-printing orders to scan
+        required: true
+        default: "500"
+
+jobs:
+  sync:
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
+    timeout-minutes: 30
+    environment: ${{ inputs.target == 'production' && 'cart-titan-production' || 'cart-titan-staging' }}
+    steps:
+      - name: Configure target
+        id: target
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          STAGING_HOST: ${{ secrets.CART_TITAN_STAGING_HOST }}
+          STAGING_USER: ${{ secrets.CART_TITAN_STAGING_USER }}
+        run: |
+          set -euo pipefail
+          if [ "${TARGET}" = "production" ]; then
+            echo "host=10.20.0.3" >> "$GITHUB_OUTPUT"
+            echo "user=root" >> "$GITHUB_OUTPUT"
+            echo "deploy_root=/srv/cart-titan/deploy/hetzner" >> "$GITHUB_OUTPUT"
+          else
+            echo "host=${STAGING_HOST:-10.20.0.2}" >> "$GITHUB_OUTPUT"
+            echo "user=${STAGING_USER:-root}" >> "$GITHUB_OUTPUT"
+            echo "deploy_root=/srv/cart-titan-staging/deploy/hetzner" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure SSH identity
+        id: ssh
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          STAGING_SSH_KEY: ${{ secrets.CART_TITAN_STAGING_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          chmod 700 ~/.ssh
+          if [ "${TARGET}" = "staging" ] && [ -n "${STAGING_SSH_KEY}" ]; then
+            install -m 600 /dev/null "${RUNNER_TEMP}/cart_titan_staging_key"
+            printf '%s\n' "${STAGING_SSH_KEY}" > "${RUNNER_TEMP}/cart_titan_staging_key"
+            echo "identity=${RUNNER_TEMP}/cart_titan_staging_key" >> "$GITHUB_OUTPUT"
+          else
+            test -f ~/.ssh/ymir_internal
+            chmod 600 ~/.ssh/ymir_internal
+            echo "identity=$HOME/.ssh/ymir_internal" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run guarded Woo needs-printing sync
+        shell: bash
+        env:
+          TARGET_HOST: ${{ steps.target.outputs.host }}
+          TARGET_USER: ${{ steps.target.outputs.user }}
+          DEPLOY_ROOT: ${{ steps.target.outputs.deploy_root }}
+          SSH_IDENTITY: ${{ steps.ssh.outputs.identity }}
+          MODE: ${{ inputs.mode }}
+          LIMIT: ${{ inputs.limit }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          case "${LIMIT}" in
+            ''|*[!0-9]*) echo "limit must be numeric" >&2; exit 2 ;;
+          esac
+          APPLY_FLAG=""
+          if [ "${MODE}" = "apply" ]; then
+            APPLY_FLAG="--apply"
+          elif [ "${MODE}" != "dry-run" ]; then
+            echo "mode must be dry-run or apply" >&2
+            exit 2
+          fi
+          HOST_AUDIT_PATH="/tmp/cart_titan_woo_needs_printing_sync_${RUN_ID}.csv"
+          ssh -i "${SSH_IDENTITY}" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=10 \
+            -o ServerAliveCountMax=3 \
+            -o StrictHostKeyChecking=accept-new \
+            "${TARGET_USER}@${TARGET_HOST}" \
+            "cd '${DEPLOY_ROOT}' && docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T cart-titan-api python -m app.cli.sync_woo_needs_printing_statuses ${APPLY_FLAG} --limit '${LIMIT}' --csv '${HOST_AUDIT_PATH}' && cp '${HOST_AUDIT_PATH}' '${DEPLOY_ROOT}/woo_needs_printing_sync_${RUN_ID}.csv'"
+
+      - name: Download audit CSV
+        shell: bash
+        env:
+          TARGET_HOST: ${{ steps.target.outputs.host }}
+          TARGET_USER: ${{ steps.target.outputs.user }}
+          DEPLOY_ROOT: ${{ steps.target.outputs.deploy_root }}
+          SSH_IDENTITY: ${{ steps.ssh.outputs.identity }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          scp -i "${SSH_IDENTITY}" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=10 \
+            -o ServerAliveCountMax=3 \
+            -o StrictHostKeyChecking=accept-new \
+            "${TARGET_USER}@${TARGET_HOST}:${DEPLOY_ROOT}/woo_needs_printing_sync_${RUN_ID}.csv" \
+            "./woo_needs_printing_sync_${RUN_ID}.csv"
+
+      - name: Upload audit CSV
+        uses: actions/upload-artifact@v4
+        with:
+          name: cart-titan-woo-needs-printing-sync-${{ inputs.target }}-${{ inputs.mode }}
+          path: woo_needs_printing_sync_${{ github.run_id }}.csv
