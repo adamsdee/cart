@@ -34,6 +34,7 @@ class WooPrintQueueSyncRow:
     external_order_ref: str
     source_ref: str | None
     source_status: str | None
+    placed_at: str | None
     previous_status: str
     previous_payment_state: str
     previous_actionable: bool
@@ -63,17 +64,24 @@ def sync_woo_needs_printing_statuses(
     *,
     apply: bool = False,
     limit: int = 500,
+    placed_from: datetime | None = None,
+    placed_to: datetime | None = None,
     source_fetcher: SourceFetcher = fetch_source_reconciliation_envelope,
     ingest_order: IngestOrder = ingest_ymir_normalized_order,
 ) -> WooPrintQueueSyncResult:
+    stmt = (
+        select(OrderOperation)
+        .where(OrderOperation.storefront_code == "woocommerce")
+        .where(OrderOperation.channel_code == "ECOM")
+        .where(OrderOperation.current_status == "needs_printing")
+    )
+    if placed_from is not None:
+        stmt = stmt.where(OrderOperation.placed_at >= placed_from)
+    if placed_to is not None:
+        stmt = stmt.where(OrderOperation.placed_at < placed_to)
     operations = list(
         db.scalars(
-            select(OrderOperation)
-            .where(OrderOperation.storefront_code == "woocommerce")
-            .where(OrderOperation.channel_code == "ECOM")
-            .where(OrderOperation.current_status == "needs_printing")
-            .order_by(OrderOperation.placed_at.desc().nullslast(), OrderOperation.created_at.desc())
-            .limit(limit)
+            stmt.order_by(OrderOperation.placed_at.desc().nullslast(), OrderOperation.created_at.desc()).limit(limit)
         )
     )
 
@@ -112,6 +120,7 @@ def sync_woo_needs_printing_statuses(
             external_order_ref=str(operation.external_order_ref),
             source_ref=source.source_ref,
             source_status=source_status,
+            placed_at=operation.placed_at.isoformat() if operation.placed_at else None,
             previous_status=before_status,
             previous_payment_state=before_payment_state,
             previous_actionable=before_actionable,

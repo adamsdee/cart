@@ -23,6 +23,14 @@ on:
         description: Maximum Cart needs-printing orders to scan
         required: true
         default: "500"
+      placed_from:
+        description: Optional ISO placed_at lower bound, inclusive
+        required: false
+        default: ""
+      placed_to:
+        description: Optional ISO placed_at upper bound, exclusive
+        required: false
+        default: ""
 
 jobs:
   sync:
@@ -77,6 +85,8 @@ jobs:
           SSH_IDENTITY: ${{ steps.ssh.outputs.identity }}
           MODE: ${{ inputs.mode }}
           LIMIT: ${{ inputs.limit }}
+          PLACED_FROM: ${{ inputs.placed_from }}
+          PLACED_TO: ${{ inputs.placed_to }}
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -90,6 +100,13 @@ jobs:
             echo "mode must be dry-run or apply" >&2
             exit 2
           fi
+          DATE_FLAGS=""
+          if [ -n "${PLACED_FROM}" ]; then
+            DATE_FLAGS="${DATE_FLAGS} --placed-from '${PLACED_FROM}'"
+          fi
+          if [ -n "${PLACED_TO}" ]; then
+            DATE_FLAGS="${DATE_FLAGS} --placed-to '${PLACED_TO}'"
+          fi
           CONTAINER_AUDIT_PATH="/tmp/cart_titan_woo_needs_printing_sync_${RUN_ID}.csv"
           HOST_AUDIT_PATH="${DEPLOY_ROOT}/woo_needs_printing_sync_${RUN_ID}.csv"
           ssh -i "${SSH_IDENTITY}" \
@@ -99,7 +116,7 @@ jobs:
             -o ServerAliveCountMax=3 \
             -o StrictHostKeyChecking=accept-new \
             "${TARGET_USER}@${TARGET_HOST}" \
-            "cd '${DEPLOY_ROOT}' && docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T cart-titan-api python -m app.cli.sync_woo_needs_printing_statuses ${APPLY_FLAG} --limit '${LIMIT}' --csv '${CONTAINER_AUDIT_PATH}' && docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T cart-titan-api cat '${CONTAINER_AUDIT_PATH}' > '${HOST_AUDIT_PATH}'"
+            "cd '${DEPLOY_ROOT}' && docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T cart-titan-api python -m app.cli.sync_woo_needs_printing_statuses ${APPLY_FLAG} --limit '${LIMIT}'${DATE_FLAGS} --csv '${CONTAINER_AUDIT_PATH}' && docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T cart-titan-api cat '${CONTAINER_AUDIT_PATH}' > '${HOST_AUDIT_PATH}'"
 
       - name: Download audit CSV
         shell: bash
