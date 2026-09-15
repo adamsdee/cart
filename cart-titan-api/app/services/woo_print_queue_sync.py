@@ -64,6 +64,7 @@ def sync_woo_needs_printing_statuses(
     *,
     apply: bool = False,
     limit: int = 500,
+    offset: int = 0,
     placed_from: datetime | None = None,
     placed_to: datetime | None = None,
     source_fetcher: SourceFetcher = fetch_source_reconciliation_envelope,
@@ -81,7 +82,9 @@ def sync_woo_needs_printing_statuses(
         stmt = stmt.where(OrderOperation.placed_at < placed_to)
     operations = list(
         db.scalars(
-            stmt.order_by(OrderOperation.placed_at.desc().nullslast(), OrderOperation.created_at.desc()).limit(limit)
+            stmt.order_by(OrderOperation.placed_at.desc().nullslast(), OrderOperation.created_at.desc())
+            .limit(limit)
+            .offset(offset)
         )
     )
 

@@ -216,6 +216,35 @@ def test_sync_respects_placed_at_window() -> None:
         assert after_window.current_status == "needs_printing"
 
 
+def test_sync_respects_offset() -> None:
+    with _session() as session:
+        newest = _operation("526011")
+        newest.placed_at = datetime(2026, 9, 14, 12, 0, tzinfo=UTC)
+        older = _operation("526012")
+        older.placed_at = datetime(2026, 9, 14, 11, 0, tzinfo=UTC)
+        session.add_all([newest, older])
+        session.commit()
+
+        result = sync_woo_needs_printing_statuses(
+            session,
+            apply=True,
+            limit=1,
+            offset=1,
+            source_fetcher=lambda _: SourceReconciliationResult(
+                status="available",
+                source_ref="woo_order:526012",
+                source_status="completed",
+                envelope={"payload": {"external_order_id": "526012", "source_order_status": "completed"}},
+            ),
+        )
+
+        assert result.scanned == 1
+        assert result.changed == 1
+        assert result.rows[0].external_order_ref == "526012"
+        assert newest.current_status == "needs_printing"
+        assert older.current_status == "delivered"
+
+
 def test_sync_reports_unsupported_non_processing_status_without_mutation() -> None:
     with _session() as session:
         operation = _operation("526010")
