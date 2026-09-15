@@ -14,6 +14,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Sync Cart needs-printing orders against live Woo source status.")
     parser.add_argument("--apply", action="store_true", help="Persist safe corrections. Defaults to dry-run.")
     parser.add_argument("--limit", type=int, default=500, help="Maximum needs-printing orders to scan.")
+    parser.add_argument("--offset", type=int, default=0, help="Number of matching needs-printing orders to skip.")
     parser.add_argument("--placed-from", help="Only scan orders placed on/after this ISO datetime.")
     parser.add_argument("--placed-to", help="Only scan orders placed before this ISO datetime.")
     parser.add_argument("--csv", help="Optional CSV audit output path.")
@@ -26,6 +27,7 @@ def main() -> None:
             session,
             apply=args.apply,
             limit=args.limit,
+            offset=args.offset,
             placed_from=_parse_datetime(args.placed_from),
             placed_to=_parse_datetime(args.placed_to),
         )

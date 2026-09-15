@@ -23,6 +23,10 @@ on:
         description: Maximum Cart needs-printing orders to scan
         required: true
         default: "500"
+      offset:
+        description: Number of matching Cart needs-printing orders to skip
+        required: true
+        default: "0"
       placed_from:
         description: Optional ISO placed_at lower bound, inclusive
         required: false
@@ -85,6 +89,7 @@ jobs:
           SSH_IDENTITY: ${{ steps.ssh.outputs.identity }}
           MODE: ${{ inputs.mode }}
           LIMIT: ${{ inputs.limit }}
+          OFFSET: ${{ inputs.offset }}
           PLACED_FROM: ${{ inputs.placed_from }}
           PLACED_TO: ${{ inputs.placed_to }}
           RUN_ID: ${{ github.run_id }}
@@ -92,6 +97,9 @@ jobs:
           set -euo pipefail
           case "${LIMIT}" in
             ''|*[!0-9]*) echo "limit must be numeric" >&2; exit 2 ;;
+          esac
+          case "${OFFSET}" in
+            ''|*[!0-9]*) echo "offset must be numeric" >&2; exit 2 ;;
           esac
           APPLY_FLAG=""
           if [ "${MODE}" = "apply" ]; then
@@ -116,7 +124,7 @@ jobs:
             -o ServerAliveCountMax=3 \
             -o StrictHostKeyChecking=accept-new \
             "${TARGET_USER}@${TARGET_HOST}" \
-            "cd '${DEPLOY_ROOT}' && docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T cart-titan-api python -m app.cli.sync_woo_needs_printing_statuses ${APPLY_FLAG} --limit '${LIMIT}'${DATE_FLAGS} --csv '${CONTAINER_AUDIT_PATH}' && docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T cart-titan-api cat '${CONTAINER_AUDIT_PATH}' > '${HOST_AUDIT_PATH}'"
+            "cd '${DEPLOY_ROOT}' && docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T cart-titan-api python -m app.cli.sync_woo_needs_printing_statuses ${APPLY_FLAG} --limit '${LIMIT}' --offset '${OFFSET}'${DATE_FLAGS} --csv '${CONTAINER_AUDIT_PATH}' && docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T cart-titan-api cat '${CONTAINER_AUDIT_PATH}' > '${HOST_AUDIT_PATH}'"
 
       - name: Download audit CSV
         shell: bash
