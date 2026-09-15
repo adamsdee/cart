@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from app.db.session import build_engine, build_session_factory
 from app.models import Base
-from app.models.operations import OrderOperation
+from app.models.operations import FulfillmentEvent, OrderOperation
 from app.services.source_reconciliation import SourceReconciliationResult
 from app.services.woo_print_queue_sync import sync_woo_needs_printing_statuses
 
@@ -82,7 +82,7 @@ def test_sync_applies_safe_terminal_source_status_through_ingest() -> None:
         assert operation.is_actionable is False
 
 
-def test_sync_reports_unsupported_non_processing_status_without_mutation() -> None:
+def test_sync_mirrors_on_hold_to_ready_to_pack() -> None:
     with _session() as session:
         operation = _operation("526003")
         session.add(operation)
@@ -94,8 +94,109 @@ def test_sync_reports_unsupported_non_processing_status_without_mutation() -> No
             source_fetcher=lambda _: SourceReconciliationResult(
                 status="available",
                 source_ref="woo_order:526003",
+                source_status="on-hold",
+                envelope={"payload": {"external_order_id": "526003", "source_order_status": "on-hold"}},
+            ),
+        )
+
+        assert result.changed == 1
+        assert result.action_counts == {"mirror_source_status": 1}
+        assert result.rows[0].target_status == "ready_to_pack"
+        assert operation.current_status == "ready_to_pack"
+        assert operation.is_actionable is True
+
+
+def test_sync_mirrors_pickup_ready_statuses_to_ready() -> None:
+    with _session() as session:
+        operation = _operation("526004")
+        session.add(operation)
+        session.commit()
+
+        result = sync_woo_needs_printing_statuses(
+            session,
+            apply=True,
+            source_fetcher=lambda _: SourceReconciliationResult(
+                status="available",
+                source_ref="woo_order:526004",
+                source_status="lrfp",
+                envelope={"payload": {"external_order_id": "526004", "source_order_status": "lrfp"}},
+            ),
+        )
+
+        assert result.changed == 1
+        assert result.action_counts == {"mirror_source_status": 1}
+        assert result.rows[0].target_status == "ready"
+        assert operation.current_status == "ready"
+        assert operation.is_actionable is True
+
+
+def test_sync_mirrors_completed_delivery_to_delivered() -> None:
+    with _session() as session:
+        operation = _operation("526005")
+        session.add(operation)
+        session.commit()
+
+        result = sync_woo_needs_printing_statuses(
+            session,
+            apply=True,
+            source_fetcher=lambda _: SourceReconciliationResult(
+                status="available",
+                source_ref="woo_order:526005",
                 source_status="completed",
-                envelope={"payload": {"external_order_id": "526003", "source_order_status": "completed"}},
+                envelope={"payload": {"external_order_id": "526005", "source_order_status": "completed"}},
+            ),
+        )
+
+        assert result.changed == 1
+        assert result.action_counts == {"mirror_source_status": 1}
+        assert result.rows[0].target_status == "delivered"
+        assert operation.current_status == "delivered"
+        assert operation.is_actionable is False
+
+
+def test_sync_mirrors_completed_pickup_to_pickup_completed() -> None:
+    with _session() as session:
+        operation = _operation("526006")
+        operation.route_code = "lekki_pickup"
+        operation.pickup_location_code = "lekki"
+        session.add(operation)
+        session.commit()
+
+        result = sync_woo_needs_printing_statuses(
+            session,
+            apply=True,
+            source_fetcher=lambda _: SourceReconciliationResult(
+                status="available",
+                source_ref="woo_order:526006",
+                source_status="completed",
+                envelope={"payload": {"external_order_id": "526006", "source_order_status": "completed"}},
+            ),
+        )
+
+        event = session.query(FulfillmentEvent).filter_by(order_operation_id=operation.id).one()
+
+        assert result.changed == 1
+        assert result.action_counts == {"mirror_source_status": 1}
+        assert result.rows[0].target_status == "pickup_completed"
+        assert operation.current_status == "pickup_completed"
+        assert operation.is_actionable is False
+        assert event.event_type == "woo_print_queue_status_mirrored"
+
+
+def test_sync_reports_unsupported_non_processing_status_without_mutation() -> None:
+    with _session() as session:
+        operation = _operation("526007")
+        session.add(operation)
+        session.commit()
+
+        result = sync_woo_needs_printing_statuses(
+            session,
+            apply=True,
+            source_fetcher=lambda _: SourceReconciliationResult(
+                status="available",
+                source_ref="woo_order:526007",
+                source_status="unknown-custom-state",
+                envelope={"payload": {"external_order_id": "526007", "source_order_status": "unknown-custom-state"}},
             ),
         )
 
