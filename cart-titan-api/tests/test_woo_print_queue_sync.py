@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from app.db.session import build_engine, build_session_factory
@@ -183,9 +184,41 @@ def test_sync_mirrors_completed_pickup_to_pickup_completed() -> None:
         assert event.event_type == "woo_print_queue_status_mirrored"
 
 
+def test_sync_respects_placed_at_window() -> None:
+    with _session() as session:
+        before_window = _operation("526007")
+        before_window.placed_at = datetime(2026, 9, 13, 23, 59, tzinfo=UTC)
+        in_window = _operation("526008")
+        in_window.placed_at = datetime(2026, 9, 14, 12, 0, tzinfo=UTC)
+        after_window = _operation("526009")
+        after_window.placed_at = datetime(2026, 9, 15, 0, 0, tzinfo=UTC)
+        session.add_all([before_window, in_window, after_window])
+        session.commit()
+
+        result = sync_woo_needs_printing_statuses(
+            session,
+            apply=True,
+            placed_from=datetime(2026, 9, 14, 0, 0, tzinfo=UTC),
+            placed_to=datetime(2026, 9, 15, 0, 0, tzinfo=UTC),
+            source_fetcher=lambda _: SourceReconciliationResult(
+                status="available",
+                source_ref="woo_order:526008",
+                source_status="completed",
+                envelope={"payload": {"external_order_id": "526008", "source_order_status": "completed"}},
+            ),
+        )
+
+        assert result.scanned == 1
+        assert result.changed == 1
+        assert result.rows[0].external_order_ref == "526008"
+        assert before_window.current_status == "needs_printing"
+        assert in_window.current_status == "delivered"
+        assert after_window.current_status == "needs_printing"
+
+
 def test_sync_reports_unsupported_non_processing_status_without_mutation() -> None:
     with _session() as session:
-        operation = _operation("526007")
+        operation = _operation("526010")
         session.add(operation)
         session.commit()
 
@@ -194,9 +227,9 @@ def test_sync_reports_unsupported_non_processing_status_without_mutation() -> No
             apply=True,
             source_fetcher=lambda _: SourceReconciliationResult(
                 status="available",
-                source_ref="woo_order:526007",
+                source_ref="woo_order:526010",
                 source_status="unknown-custom-state",
-                envelope={"payload": {"external_order_id": "526007", "source_order_status": "unknown-custom-state"}},
+                envelope={"payload": {"external_order_id": "526010", "source_order_status": "unknown-custom-state"}},
             ),
         )
 
