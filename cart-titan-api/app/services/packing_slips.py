@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from uuid import UUID
@@ -47,6 +46,20 @@ OPS_ADDRESS_LINES = (
     "Lekki Phase 1, Lagos",
     "buybetter.ng",
 )
+
+PICKUP_ADDRESS_LINES = {
+    "lekki": (
+        "BuyBetter Lekki Store",
+        "16B Aliu Animashaun Avenue",
+        "Lekki Phase 1, Lagos",
+        "Nigeria",
+    ),
+    "surulere": (
+        "BuyBetter Surulere Store",
+        "Surulere, Lagos",
+        "Nigeria",
+    ),
+}
 
 QR_INSTRUCTION_LINES = (
     "Scan to open",
@@ -120,7 +133,12 @@ def _draw_order(
         for line in lines
     )
 
-    print_date = _format_date(_print_now())
+    order_date = _format_date(
+        _as_lagos_datetime(
+            operation.placed_at
+            or operation.created_at
+        )
+    )
 
     service_label = _service_label(
         operation.service_level_code,
@@ -143,7 +161,7 @@ def _draw_order(
         x=x,
         top=top,
         external_order_ref=operation.external_order_ref,
-        print_date=print_date,
+        order_date=order_date,
         service_label=service_label,
         item_count=item_count,
         qr_payload=_qr_payload_for_order(operation),
@@ -165,7 +183,7 @@ def _draw_order(
         company_lines=company_lines,
         ship_to_lines=ship_to_lines,
         external_order_ref=operation.external_order_ref,
-        print_date=print_date,
+        order_date=order_date,
         service_label=service_label,
         item_count=item_count,
         qr_payload=_qr_payload_for_order(operation),
@@ -234,7 +252,7 @@ def _draw_header(
     x: float,
     top: float,
     external_order_ref: str,
-    print_date: str,
+    order_date: str,
     service_label: str,
     item_count: int,
     qr_payload: str,
@@ -288,7 +306,7 @@ def _draw_address_section(
     company_lines: list[str],
     ship_to_lines: list[str],
     external_order_ref: str,
-    print_date: str,
+    order_date: str,
     service_label: str,
     item_count: int,
     qr_payload: str,
@@ -383,7 +401,7 @@ def _draw_address_section(
 
     details = [
         ("Order ID:", f"#{external_order_ref}"),
-        ("Print Date:", print_date or "—"),
+        ("Order Date:", order_date or "—"),
         ("Mode:", service_label),
         ("Items:", str(item_count)),
     ]
@@ -1042,7 +1060,9 @@ def _company_lines(
 def _ship_to_lines(
     operation: OrderOperation,
 ) -> list[str]:
-    address_lines = _delivery_address_lines(
+    address_lines = _pickup_address_lines(
+        operation
+    ) or _delivery_address_lines(
         operation
     )
 
@@ -1061,6 +1081,46 @@ def _ship_to_lines(
         for line in lines
         if line
     ]
+
+
+def _pickup_address_lines(
+    operation: OrderOperation,
+) -> list[str]:
+    service_level = canonical_service_level_code(
+        operation.service_level_code
+    )
+    haystack = " ".join(
+        str(value or "")
+        .strip()
+        .lower()
+        for value in (
+            operation.route_code,
+            operation.pickup_location_code,
+            operation.pickup_location_label,
+        )
+    )
+
+    if (
+        service_level
+        not in {
+            "pickup",
+            "locker",
+        }
+        and "pickup" not in haystack
+        and "locker" not in haystack
+    ):
+        return []
+
+    if "surulere" in haystack:
+        return list(PICKUP_ADDRESS_LINES["surulere"])
+
+    if "lekki" in haystack:
+        return list(PICKUP_ADDRESS_LINES["lekki"])
+
+    label = _clean_text(
+        operation.pickup_location_label
+    )
+    return [label] if label else []
 
 
 def _delivery_address_lines(
@@ -1147,8 +1207,16 @@ def _format_date(value) -> str:
     )
 
 
-def _print_now():
-    return datetime.now(
+def _as_lagos_datetime(value):
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return (
+            value
+            .replace(tzinfo=ZoneInfo("UTC"))
+            .astimezone(ZoneInfo("Africa/Lagos"))
+        )
+    return value.astimezone(
         ZoneInfo("Africa/Lagos")
     )
 

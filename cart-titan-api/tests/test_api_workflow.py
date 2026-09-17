@@ -954,6 +954,24 @@ def test_packing_slip_ship_to_lines_include_delivery_address_for_delivery_orders
         assert "Nigeria" in lines
 
 
+def test_packing_slip_ship_to_lines_use_pickup_location_address_for_pickup_orders() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        operation.service_level_code = "pickup"
+        operation.route_code = "lekki_pickup"
+        operation.pickup_location_label = "Lekki Store Pickup"
+        operation.delivery_address_line_1 = "Customer Home Address"
+        operation.delivery_city = "Yaba"
+        operation.delivery_state = "Lagos"
+        session.commit()
+
+        lines = _ship_to_lines(operation)
+
+        assert "BuyBetter Lekki Store" in lines
+        assert "16B Aliu Animashaun Avenue" in lines
+        assert "Customer Home Address" not in lines
+
+
 def test_packing_slip_qr_payload_is_external_order_ref_for_search_scanners() -> None:
     with _build_session() as session:
         operation = _seed_foundation(session)
