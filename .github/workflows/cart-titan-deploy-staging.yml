@@ -156,7 +156,9 @@ jobs:
           ${SSH_CMD} "${CART_TITAN_USER}@${CART_TITAN_HOST}" "
             sudo caddy validate --config '${DEPLOY_ROOT}/Caddyfile.cart-titan-staging' --adapter caddyfile && \
             sudo caddy adapt --config '${DEPLOY_ROOT}/Caddyfile.cart-titan-staging' --adapter caddyfile >/dev/null && \
-            sudo rsync -az '${DEPLOY_ROOT}/Caddyfile.cart-titan-staging' /etc/caddy/Caddyfile && \
+            sudo cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak-cart-titan-staging-\$(date +%Y%m%d%H%M%S) && \
+            sudo python3 '${DEPLOY_ROOT}/scripts/install_caddy_site_block.py' /etc/caddy/Caddyfile '${DEPLOY_ROOT}/Caddyfile.cart-titan-staging' orders-staging.buybetter.ng && \
+            sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && \
             sudo systemctl reload caddy
           "
 
