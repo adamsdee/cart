@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "../app/AppShell";
@@ -191,6 +191,7 @@ const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueRe
       if (path.endsWith("/customer-comms/replay")) return response({ status: "replay_requested" });
       if (path.endsWith("/feedback-requests")) return response({ public_url: "https://feedback.example/orders/BB-100" });
       if (path === "/exports/manifest") return response({ workspace: "exports", access_rule: "queue.read", items: [], message: "No exports yet." });
+      if (path === "/finance/settlements") return response({ items: [], total: 0, limit: 100, offset: 0 });
       if (path === "/productivity/kpis") return response({
         metrics: [],
         kpis: [
@@ -734,5 +735,14 @@ describe("route-owned Cart Titan frontend", () => {
     expect(shell?.querySelector(".ct-sidebar")).toBeInTheDocument();
     expect(shell?.querySelector(".ct-topbar")).toBeInTheDocument();
     expect(shell?.querySelector(".ct-scroll")).toBeInTheDocument();
+  });
+
+  it("shows settlement batches as a direct finance sidebar destination", async () => {
+    const { container } = renderRoute("/finance-review?tab=settlements");
+
+    expect(await screen.findByRole("heading", { name: "Settlement batches", level: 1 })).toBeInTheDocument();
+    const sidebar = container.querySelector(".ct-sidebar");
+    expect(sidebar).toBeInTheDocument();
+    expect(within(sidebar as HTMLElement).getByRole("button", { name: /Settlement batches/i })).toHaveClass("is-active");
   });
 });
