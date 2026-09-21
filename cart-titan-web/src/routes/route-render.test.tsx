@@ -741,6 +741,7 @@ describe("route-owned Cart Titan frontend", () => {
     const { container } = renderRoute("/finance-review?tab=settlements");
 
     expect(await screen.findByRole("heading", { name: "Settlement batches", level: 1 })).toBeInTheDocument();
+    expect(container.querySelector('.route-stack[data-route="settlement-batches"]')).toBeInTheDocument();
     const sidebar = container.querySelector(".ct-sidebar");
     expect(sidebar).toBeInTheDocument();
     expect(within(sidebar as HTMLElement).getByRole("button", { name: /Settlement batches/i })).toHaveClass("is-active");

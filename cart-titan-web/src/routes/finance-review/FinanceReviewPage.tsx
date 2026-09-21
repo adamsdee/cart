@@ -132,7 +132,7 @@ const SettlementReviewPage = ({ onShowOrders }: { onShowOrders: () => void }) =>
   );
 
   return (
-    <div className="finance-settlements-page">
+    <div className="route-stack finance-settlements-page" data-route="settlement-batches">
       <PageHeader
         kicker="Finance review"
         title="Settlement batches"
