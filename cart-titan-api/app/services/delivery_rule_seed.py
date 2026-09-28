@@ -11,9 +11,15 @@ from xml.etree import ElementTree as ET
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.operations import DeliveryArea, DeliveryPriceRule, DeliveryRouteEligibility
+from app.models.operations import (
+    DeliveryArea,
+    DeliveryAreaAlias,
+    DeliveryPriceRule,
+    DeliveryRouteEligibility,
+)
 from app.repositories.delivery_rules import (
     create_delivery_area,
+    create_delivery_area_alias,
     create_delivery_price_rule,
     create_delivery_route_eligibility,
     retire_delivery_price_rule_with_successor,
@@ -23,6 +29,17 @@ from app.services.storefront_scope import STORE_VALUES
 SPREADSHEET_NS = {"ss": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 REL_NS = {"rel": "http://schemas.openxmlformats.org/package/2006/relationships"}
 DOC_REL_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+
+TRR_DELIVERY_AREA_ALIASES: dict[str, tuple[str, ...]] = {
+    "agungi": ("Ologolo", "Ologolo Lekki"),
+    "anthony_village": ("Anthony",),
+    "festac_town": ("Festac",),
+    "ikeja": ("Ikeja GRA", "Opebi", "Allen", "Alausa"),
+    "lagos_island": ("Marina", "Idumota"),
+    "okota": ("Ago Palace", "Ago Palace Way"),
+    "osapa_london": ("Jakande", "Jakande Lekki"),
+    "surulere": ("Ojuelegba",),
+}
 
 
 @dataclass(frozen=True)
@@ -70,6 +87,7 @@ def import_delivery_rules_workbook(
         created_versions, retired_count = _ensure_price_rule_versions(db, row, imported_by=imported_by)
         summary["price_rule_versions_created"] += created_versions
         summary["price_rules_retired"] += retired_count
+    _ensure_delivery_area_aliases(db, rows)
     return summary
 
 
@@ -94,6 +112,33 @@ def _ensure_delivery_area(db: Session, row: DeliveryRuleWorkbookRow) -> bool:
         ),
     )
     return True
+
+
+def _ensure_delivery_area_aliases(db: Session, rows: list[DeliveryRuleWorkbookRow]) -> None:
+    area_keys = {(row.store_code, row.delivery_area_code) for row in rows}
+    existing_aliases = list(db.scalars(select(DeliveryAreaAlias)))
+    existing = {
+        (alias.store_code, alias.delivery_area_code, _normalize_alias(alias.alias_text)): alias
+        for alias in existing_aliases
+    }
+    for store_code, delivery_area_code in area_keys:
+        for alias_text in TRR_DELIVERY_AREA_ALIASES.get(delivery_area_code, ()):
+            alias_key = (store_code, delivery_area_code, _normalize_alias(alias_text))
+            existing_alias = existing.get(alias_key)
+            if existing_alias is not None:
+                existing_alias.is_active = True
+                continue
+            created_alias = create_delivery_area_alias(
+                db,
+                DeliveryAreaAlias(
+                    store_code=store_code,
+                    delivery_area_code=delivery_area_code,
+                    alias_text=alias_text,
+                    alias_type="customer_area_text",
+                    is_active=True,
+                ),
+            )
+            existing[alias_key] = created_alias
 
 
 def _ensure_eligibility_rule(db: Session, row: DeliveryRuleWorkbookRow) -> bool:
@@ -310,6 +355,10 @@ def _optional_text(value: object | None) -> str | None:
         return None
     text = str(value).strip()
     return text or None
+
+
+def _normalize_alias(value: str) -> str:
+    return " ".join(value.strip().casefold().split())
 
 
 def _required_decimal(values: dict[str, object | None], key: str) -> Decimal:
