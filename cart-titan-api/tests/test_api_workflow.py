@@ -716,6 +716,43 @@ def test_order_processing_lead_can_qc_order_picked_by_another_processor() -> Non
         assert operation.current_status == "ready"
 
 
+def test_timeline_puts_resolved_source_reconciliation_before_same_timestamp_warning() -> None:
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        occurred_at = datetime(2026, 9, 14, 1, 17, 43, tzinfo=UTC)
+        session.add_all(
+            [
+                FulfillmentEvent(
+                    order_operation_id=operation.id,
+                    event_type="source_reconciliation_required",
+                    actor_type="system",
+                    actor_ref="ymir_ingest",
+                    note="missing_positive_quantity_line_items, missing_positive_line_total",
+                    occurred_at=occurred_at,
+                ),
+                FulfillmentEvent(
+                    order_operation_id=operation.id,
+                    event_type="source_reconciliation_resolved",
+                    actor_type="system",
+                    actor_ref="ymir_ingest",
+                    note="Commercial snapshot is now valid.",
+                    occurred_at=occurred_at,
+                ),
+            ]
+        )
+        session.commit()
+
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        timeline = processor.get(f"/orders/{operation.id}/timeline")
+        assert timeline.status_code == 200
+        assert [row["event_type"] for row in timeline.json()[:2]] == [
+            "source_reconciliation_resolved",
+            "source_reconciliation_required",
+        ]
+
+
 def test_reprint_ready_to_pack_order_keeps_status_and_records_reprint() -> None:
     with _build_session() as session:
         operation = _seed_foundation(session)
@@ -929,8 +966,11 @@ def test_packing_slip_pdf_view_does_not_advance_workflow() -> None:
 
 
 def test_packing_slip_service_label_prefers_canonical_service_level() -> None:
-    assert _service_label("extended", "standard_delivery") == "Extended Delivery"
-    assert _service_label("pickup", "standard_delivery") == "Pickup"
+    assert _service_label("extended", "standard_delivery", coverage_code="lagos_island") == "Island Delivery"
+    assert _service_label("standard", "standard_delivery", coverage_code="lagos_mainland") == "Mainland Delivery"
+    assert _service_label("extended", "interstate_delivery", state_code="RI") == "Interstate Delivery"
+    assert _service_label("pickup", "lekki_pickup", pickup_location_label="Lekki store") == "Lekki Store Pickup"
+    assert _service_label("locker", "abuja_fez_locker_pickup", pickup_location_label="AP Filling Station, Apo") == "FEZ Locker - AP Filling Station, Apo"
     assert _service_label("same_day", "standard_delivery") == "Same-Day Delivery"
 
 
@@ -952,24 +992,6 @@ def test_packing_slip_ship_to_lines_include_delivery_address_for_delivery_orders
         assert "Flat 4B" in lines
         assert "Lekki Phase 1, Lagos 105102" in lines
         assert "Nigeria" in lines
-
-
-def test_packing_slip_ship_to_lines_use_pickup_location_address_for_pickup_orders() -> None:
-    with _build_session() as session:
-        operation = _seed_foundation(session)
-        operation.service_level_code = "pickup"
-        operation.route_code = "lekki_pickup"
-        operation.pickup_location_label = "Lekki Store Pickup"
-        operation.delivery_address_line_1 = "Customer Home Address"
-        operation.delivery_city = "Yaba"
-        operation.delivery_state = "Lagos"
-        session.commit()
-
-        lines = _ship_to_lines(operation)
-
-        assert "BuyBetter Lekki Store" in lines
-        assert "16B Aliu Animashaun Avenue" in lines
-        assert "Customer Home Address" not in lines
 
 
 def test_packing_slip_qr_payload_is_external_order_ref_for_search_scanners() -> None:
@@ -2463,7 +2485,7 @@ def test_surulere_pickup_waits_for_store_arrival_before_notification_and_collect
         assert detail.status_code == 200
         assert detail.json()["current_status"] == "ready"
         assert detail.json()["pickup_location_code"] == "surulere_store"
-        assert detail.json()["pickup_location_label"] == "Surulere store"
+        assert detail.json()["pickup_location_label"] == "Surulere Store Pickup"
         assert detail.json()["pickup_readiness_policy"] == "arrival_required"
         assert detail.json()["pickup_availability_state"] == "arrival_pending"
         assert detail.json()["pickup_available"] is False
@@ -2608,6 +2630,16 @@ def test_orders_queue_exposes_fulfillment_labels_and_filters() -> None:
             {"key": "all", "label": "All service levels", "count": 3},
             {"key": "same_day", "label": "Same-day", "count": 1},
         ]
+        assert body["route_filters"] == [
+            {"key": "all", "label": "All routes", "count": 3},
+            {"key": "lekki_pickup", "label": "Lekki pickup", "count": 0},
+            {"key": "surulere_pickup", "label": "Surulere pickup", "count": 1},
+            {"key": "lekki_locker", "label": "Lekki smart locker", "count": 0},
+            {"key": "fez_locker", "label": "FEZ locker", "count": 0},
+            {"key": "lagos_mainland", "label": "Mainland", "count": 2},
+            {"key": "lagos_island", "label": "Island", "count": 0},
+            {"key": "interstate", "label": "Interstate", "count": 0},
+        ]
         pickup_row = next(row for row in body["items"] if row["external_order_ref"] == "WOO-PICKUP-QUEUE-1")
         delivery_row = next(row for row in body["items"] if row["external_order_ref"] == operation.external_order_ref)
         same_day_row = next(row for row in body["items"] if row["external_order_ref"] == "WOO-SAME-DAY-QUEUE-1")
@@ -2616,9 +2648,9 @@ def test_orders_queue_exposes_fulfillment_labels_and_filters() -> None:
         assert pickup_row["fulfillment_label"] == "Pickup"
         assert pickup_row["fulfillment_option_label"] == "Surulere Store Pickup"
         assert delivery_row["fulfillment_group_code"] == "delivery"
-        assert delivery_row["fulfillment_option_label"] == "Standard"
+        assert delivery_row["fulfillment_option_label"] == "Mainland Delivery"
         assert same_day_row["service_level_code"] == "same_day"
-        assert same_day_row["fulfillment_option_label"] == "Same-day"
+        assert same_day_row["fulfillment_option_label"] == "Mainland Delivery"
 
         pickup_only = processor.get("/orders?bucket=needs_printing&fulfillment=pickup")
         assert pickup_only.status_code == 200

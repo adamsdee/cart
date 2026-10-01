@@ -552,7 +552,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                 ) : null}
                 {kind !== "finance" ? (
                   <FilterDropdown
-                    label="Route"
+                    label="Route/zone"
                     value={routeFilter}
                     filters={queueData.route_filters || []}
                     onChange={(next) => setRouteState({ route_filter: next, offset: 0 })}

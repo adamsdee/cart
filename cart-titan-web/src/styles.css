@@ -3065,6 +3065,182 @@ textarea:focus {
   font-size: 10.5px;
 }
 
+.ct-app .finance-review-shell,
+.ct-app .finance-settlements-page {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ct-app .finance-review-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.ct-app .settlement-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px;
+  border: 1px solid var(--ct-border);
+  border-radius: var(--ct-r-lg);
+  background: var(--ct-surface);
+}
+
+.ct-app .settlement-status-strip .queue-pill {
+  width: auto;
+  min-width: 142px;
+}
+
+.ct-app .settlement-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 0.7fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.ct-app .settlement-detail-pane {
+  position: sticky;
+  top: 16px;
+  align-content: start;
+  max-height: var(--table-pane-height);
+  overflow: auto;
+}
+
+.ct-app .settlement-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ct-app .settlement-metrics > div {
+  padding: 10px;
+  border: 1px solid var(--ct-border);
+  border-radius: var(--ct-r-sm);
+  background: var(--ct-surface-2);
+}
+
+.ct-app .settlement-metrics span,
+.ct-app .settlement-transaction-row span,
+.ct-app .settlement-exception-row span {
+  display: block;
+  margin-top: 4px;
+  color: var(--ct-text-subtle);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.ct-app .settlement-metrics strong {
+  display: block;
+  margin-top: 4px;
+  color: var(--ct-text);
+  font-size: 15px;
+  line-height: 1.35;
+}
+
+.ct-app .settlement-section-title {
+  margin: 8px 0 0;
+  color: var(--ct-text);
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 650;
+}
+
+.ct-app .settlement-exception-list,
+.ct-app .settlement-transaction-list {
+  display: grid;
+  gap: 8px;
+}
+
+.ct-app .settlement-exception-row,
+.ct-app .settlement-transaction-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+  padding: 10px;
+  border: 1px solid var(--ct-border);
+  border-radius: var(--ct-r-sm);
+  background: var(--ct-surface);
+}
+
+.ct-app .settlement-exception-row {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.ct-app .settlement-exception-row p {
+  margin: 6px 0 0;
+  color: var(--ct-text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ct-app .settlement-exception-row form {
+  display: grid;
+  grid-template-columns: minmax(136px, 0.7fr) minmax(180px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.ct-app .settlement-exception-row input,
+.ct-app .settlement-exception-row select {
+  min-height: 34px;
+  padding: 0 9px;
+}
+
+.ct-app .settlement-message {
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--ct-border);
+  border-radius: var(--ct-r-sm);
+  background: var(--ct-surface-2);
+  color: var(--ct-text-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.ct-app .settlement-status-action_needed,
+.ct-app .settlement-status-review_required {
+  border-color: #fed7aa;
+  background: #fff7ed;
+  color: #9a3412;
+}
+
+.ct-app .settlement-status-ready_to_post {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.ct-app .settlement-status-posted {
+  border-color: #bae6fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+@media (max-width: 1100px) {
+  .ct-app .settlement-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .ct-app .settlement-detail-pane {
+    position: static;
+    max-height: none;
+  }
+}
+
+@media (max-width: 680px) {
+  .ct-app .settlement-status-strip .queue-pill {
+    width: 100%;
+  }
+
+  .ct-app .settlement-exception-row form {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (min-width: 901px) {
   .ct-app .queue-workspace[data-route="orders"],
   .ct-app .queue-workspace[data-route="logistics"] {

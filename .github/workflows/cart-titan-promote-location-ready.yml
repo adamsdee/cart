@@ -1,0 +1,299 @@
+name: Cart Titan Promote Location Ready
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Environment to update
+        required: true
+        default: production
+        type: choice
+        options:
+          - production
+          - staging
+      mode:
+        description: Run mode
+        required: true
+        default: dry-run
+        type: choice
+        options:
+          - dry-run
+          - apply
+      expected_min_moves:
+        description: Safety floor for lrfp/srfp rows moved to ready
+        required: true
+        default: "1"
+
+jobs:
+  promote:
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
+    timeout-minutes: 20
+    environment: ${{ inputs.target == 'production' && 'cart-titan-production' || 'cart-titan-staging' }}
+    steps:
+      - name: Configure target
+        id: target
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          STAGING_HOST: ${{ secrets.CART_TITAN_STAGING_HOST }}
+          STAGING_USER: ${{ secrets.CART_TITAN_STAGING_USER }}
+        run: |
+          set -euo pipefail
+          if [ "${TARGET}" = "production" ]; then
+            echo "host=10.20.0.3" >> "$GITHUB_OUTPUT"
+            echo "user=root" >> "$GITHUB_OUTPUT"
+            echo "deploy_root=/srv/cart-titan/deploy/hetzner" >> "$GITHUB_OUTPUT"
+          else
+            echo "host=${STAGING_HOST:-10.20.0.2}" >> "$GITHUB_OUTPUT"
+            echo "user=${STAGING_USER:-root}" >> "$GITHUB_OUTPUT"
+            echo "deploy_root=/srv/cart-titan-staging/deploy/hetzner" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure SSH identity
+        id: ssh
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          STAGING_SSH_KEY: ${{ secrets.CART_TITAN_STAGING_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          chmod 700 ~/.ssh
+          if [ "${TARGET}" = "staging" ] && [ -n "${STAGING_SSH_KEY}" ]; then
+            install -m 600 /dev/null "${RUNNER_TEMP}/cart_titan_staging_key"
+            printf '%s\n' "${STAGING_SSH_KEY}" > "${RUNNER_TEMP}/cart_titan_staging_key"
+            echo "identity=${RUNNER_TEMP}/cart_titan_staging_key" >> "$GITHUB_OUTPUT"
+          else
+            test -f ~/.ssh/ymir_internal
+            chmod 600 ~/.ssh/ymir_internal
+            echo "identity=$HOME/.ssh/ymir_internal" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Promote lrfp/srfp ready-to-pack rows
+        shell: bash
+        env:
+          TARGET_HOST: ${{ steps.target.outputs.host }}
+          TARGET_USER: ${{ steps.target.outputs.user }}
+          DEPLOY_ROOT: ${{ steps.target.outputs.deploy_root }}
+          SSH_IDENTITY: ${{ steps.ssh.outputs.identity }}
+          MODE: ${{ inputs.mode }}
+          EXPECTED_MIN_MOVES: ${{ inputs.expected_min_moves }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          case "${EXPECTED_MIN_MOVES}" in
+            ''|*[!0-9]*) echo "expected_min_moves must be numeric" >&2; exit 2 ;;
+          esac
+          HOST_AUDIT_PATH="/tmp/cart_titan_location_ready_${RUN_ID}.csv"
+          ssh -i "${SSH_IDENTITY}" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=10 \
+            -o ServerAliveCountMax=3 \
+            -o StrictHostKeyChecking=accept-new \
+            "${TARGET_USER}@${TARGET_HOST}" \
+            "env DEPLOY_ROOT='${DEPLOY_ROOT}' MODE='${MODE}' EXPECTED_MIN_MOVES='${EXPECTED_MIN_MOVES}' HOST_AUDIT_PATH='${HOST_AUDIT_PATH}' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "${DEPLOY_ROOT}"
+          docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T \
+            -e MODE \
+            -e EXPECTED_MIN_MOVES \
+            -e HOST_AUDIT_PATH \
+            cart-titan-api python - <<'PY'
+          from __future__ import annotations
+
+          import csv
+          import json
+          import os
+          from collections import Counter
+          from concurrent.futures import ThreadPoolExecutor, as_completed
+          from datetime import UTC, datetime
+          from pathlib import Path
+
+          import httpx
+          from sqlalchemy import func, select
+
+          from app.config import get_settings
+          from app.db.session import SessionLocal
+          from app.models.operations import FulfillmentEvent, OrderOperation
+
+          ACTOR = "github-actions@buybetter.ng"
+          EVENT_TYPE = "woo_location_ready_promoted_to_ready"
+          LOCATION_READY_STATUSES = {"lrfp", "srfp"}
+          HEADERS = [
+              "external_order_ref",
+              "previous_status",
+              "woo_status",
+              "target_status",
+              "payment_state",
+              "service_level_code",
+              "route_code",
+              "action",
+              "reason",
+          ]
+
+          def fetch_woo_status(settings, external_order_ref: str) -> tuple[str | None, str | None]:
+              if not settings.ymir_admin_base_url or not settings.ymir_api_token:
+                  return None, "ymir_bridge_not_configured"
+              source_ref = f"woo_order:{external_order_ref}"
+              url = f"{settings.ymir_admin_base_url.rstrip('/')}/internal/orders/{source_ref}/source-reconciliation"
+              try:
+                  response = httpx.post(
+                      url,
+                      headers={"Authorization": f"Bearer {settings.ymir_api_token}"},
+                      timeout=settings.ymir_request_timeout_seconds,
+                  )
+              except httpx.RequestError as exc:
+                  return None, f"ymir_request_failed:{exc.__class__.__name__}"
+              if response.status_code == 404:
+                  return None, "woo_order_not_found"
+              if response.status_code >= 400:
+                  try:
+                      payload = response.json()
+                      detail = payload.get("detail") if isinstance(payload, dict) else None
+                  except ValueError:
+                      detail = response.text[:120]
+                  return None, f"ymir_http_{response.status_code}:{detail or 'no_detail'}"
+              try:
+                  payload = response.json()
+              except ValueError:
+                  return None, "ymir_invalid_json"
+              woo_status = str(payload.get("woo_status") or "").strip().lower()
+              return woo_status or None, None
+
+          mode = os.environ["MODE"].strip().lower()
+          if mode not in {"dry-run", "apply"}:
+              raise SystemExit("mode must be dry-run or apply")
+          apply_changes = mode == "apply"
+          expected_min_moves = int(os.environ["EXPECTED_MIN_MOVES"])
+          audit_path = Path(os.environ["HOST_AUDIT_PATH"])
+          settings = get_settings()
+          now = datetime.now(UTC)
+
+          with SessionLocal() as db:
+              candidates = list(
+                  db.scalars(
+                      select(OrderOperation)
+                      .where(OrderOperation.channel_code == "ECOM")
+                      .where(OrderOperation.current_status == "ready_to_pack")
+                      .order_by(OrderOperation.external_order_ref.asc())
+                  )
+              )
+
+              lookups: dict[str, tuple[str | None, str | None]] = {}
+              with ThreadPoolExecutor(max_workers=8) as executor:
+                  future_map = {
+                      executor.submit(fetch_woo_status, settings, str(operation.external_order_ref)): operation
+                      for operation in candidates
+                      if operation.external_order_ref
+                  }
+                  for future in as_completed(future_map):
+                      operation = future_map[future]
+                      lookups[str(operation.external_order_ref)] = future.result()
+
+              audit_rows: list[dict[str, str]] = []
+              decision_counts = Counter()
+              move_count = 0
+              for operation in candidates:
+                  external_ref = str(operation.external_order_ref)
+                  woo_status, error = lookups.get(external_ref, (None, "not_looked_up"))
+                  target_status = ""
+                  if woo_status in LOCATION_READY_STATUSES:
+                      target_status = "ready"
+                      action = "would_apply" if not apply_changes else "apply"
+                      reason = f"woo_status:{woo_status}; location-ready belongs in logistics ready"
+                      decision_counts[f"{action}:ready"] += 1
+                      move_count += 1
+                      if apply_changes:
+                          previous_status = operation.current_status
+                          operation.current_status = "ready"
+                          operation.is_actionable = operation.payment_state == "cleared"
+                          operation.latest_operational_event_at = now
+                          db.add(
+                              FulfillmentEvent(
+                                  order_operation_id=operation.id,
+                                  event_type=EVENT_TYPE,
+                                  from_status=previous_status,
+                                  to_status="ready",
+                                  actor_type="system",
+                                  actor_ref=ACTOR,
+                                  note=(
+                                      "Woo location-ready status belongs at Cart logistics Ready. "
+                                      f"Woo current status was {woo_status}."
+                                  ),
+                                  occurred_at=now,
+                              )
+                          )
+                  elif woo_status == "on-hold":
+                      action = "keep"
+                      target_status = "ready_to_pack"
+                      reason = "woo_status:on-hold; keep in ready_to_pack"
+                      decision_counts["keep:ready_to_pack"] += 1
+                  elif error:
+                      action = "skip"
+                      reason = error
+                      decision_counts[f"skip:{error.split(':', 1)[0]}"] += 1
+                  else:
+                      action = "skip"
+                      reason = f"woo_status:{woo_status or 'missing'}"
+                      decision_counts[f"skip:{woo_status or 'missing'}"] += 1
+
+                  audit_rows.append(
+                      {
+                          "external_order_ref": external_ref,
+                          "previous_status": operation.current_status,
+                          "woo_status": woo_status or "",
+                          "target_status": target_status,
+                          "payment_state": operation.payment_state,
+                          "service_level_code": operation.service_level_code or "",
+                          "route_code": operation.route_code or "",
+                          "action": action,
+                          "reason": reason,
+                      }
+                  )
+
+              if move_count < expected_min_moves:
+                  raise SystemExit(
+                      f"Safety floor failed: move_count={move_count}, expected_min_moves={expected_min_moves}"
+                  )
+
+              with audit_path.open("w", newline="") as handle:
+                  writer = csv.DictWriter(handle, fieldnames=HEADERS)
+                  writer.writeheader()
+                  writer.writerows(audit_rows)
+
+              if apply_changes:
+                  db.commit()
+              else:
+                  db.rollback()
+
+              post_counts = dict(
+                  db.execute(
+                      select(OrderOperation.current_status, func.count())
+                      .where(OrderOperation.channel_code == "ECOM")
+                      .group_by(OrderOperation.current_status)
+                  ).all()
+              )
+
+          print(
+              json.dumps(
+                  {
+                      "mode": mode,
+                      "candidate_count": len(candidates),
+                      "move_count": move_count,
+                      "decision_counts": dict(sorted(decision_counts.items())),
+                      "post_status_counts": {str(key): int(value) for key, value in sorted(post_counts.items())},
+                      "audit_path": str(audit_path),
+                  },
+                  sort_keys=True,
+              )
+          )
+          PY
+          docker cp cart-titan-api:"${HOST_AUDIT_PATH}" "${HOST_AUDIT_PATH}"
+          REMOTE
+          scp -i "${SSH_IDENTITY}" -o StrictHostKeyChecking=accept-new "${TARGET_USER}@${TARGET_HOST}:${HOST_AUDIT_PATH}" "${RUNNER_TEMP}/cart_titan_location_ready_audit.csv"
+
+      - name: Upload audit CSV
+        uses: actions/upload-artifact@v4
+        with:
+          name: cart-titan-location-ready-${{ inputs.target }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/cart_titan_location_ready_audit.csv

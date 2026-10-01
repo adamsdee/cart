@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 from collections import Counter
 from decimal import Decimal
@@ -11,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.db.session import build_engine, build_session_factory
 from app.models import Base
 from app.repositories.delivery_rules import (
+    list_delivery_area_aliases,
     list_delivery_area_coverage_rows,
     list_delivery_areas,
     list_delivery_price_rules,
@@ -327,6 +329,214 @@ def test_import_delivery_rules_workbook_can_override_store_code_for_woo_backfill
         assert {rule.store_code for rule in eligibility_rules} == {"uby"}
         assert {rule.store_code for rule in all_price_rules} == {"uby"}
         assert not any(area.store_code == "trr" for area in areas)
+
+
+def test_trr_generated_rules_cover_requested_mainland_areas_as_same_day_and_standard() -> None:
+    csv_path = (
+        Path(__file__).resolve().parents[2]
+        / "docs"
+        / "cart-titan"
+        / "generated"
+        / "trr_delivery_price_rules_2026-07-14.csv"
+    )
+    with csv_path.open(newline="") as handle:
+        rows = list(csv.DictReader(handle))
+
+    expected = {
+        "agege": ("5000.00", "4500.00"),
+        "amuwo_odofin": ("4500.00", "4000.00"),
+        "ejigbo": ("4500.00", "4000.00"),
+        "festac_town": ("4500.00", "4000.00"),
+        "magodo": ("4500.00", "4000.00"),
+        "mile_2": ("4500.00", "4000.00"),
+        "ogba": ("4500.00", "4000.00"),
+        "okota": ("4500.00", "4000.00"),
+    }
+
+    for area_code, (same_day_amount, standard_amount) in expected.items():
+        area_rows = [row for row in rows if row["delivery_area_code"] == area_code]
+        assert not [row for row in area_rows if row["service_level_code"] == "extreme"]
+        assert any(
+            row["area_group"] == "dual_option"
+            and row["service_level_code"] == "same_day"
+            and row["customer_charge_amount"] == same_day_amount
+            for row in area_rows
+        )
+        assert any(
+            row["area_group"] == "dual_option"
+            and row["service_level_code"] == "standard"
+            and row["customer_charge_amount"] == standard_amount
+            for row in area_rows
+        )
+
+    omole_rows = [row for row in rows if row["delivery_area_code"] == "omole"]
+    assert [
+        (row["area_group"], row["service_level_code"], row["customer_charge_amount"])
+        for row in omole_rows
+    ] == [
+        ("extreme_only", "extreme", "4500.00")
+    ]
+
+
+def test_import_delivery_rules_workbook_seeds_customer_area_aliases(tmp_path: Path) -> None:
+    workbook_path = tmp_path / "delivery_rules.xlsx"
+    rows = [
+        [
+            "trr",
+            "agungi",
+            "Agungi",
+            "dual_option",
+            "delivery",
+            "same_day",
+            3000,
+            "NGN",
+            100,
+            None,
+            None,
+            "seed",
+            None,
+            None,
+        ],
+        [
+            "trr",
+            "anthony_village",
+            "Anthony Village",
+            "dual_option",
+            "delivery",
+            "same_day",
+            3500,
+            "NGN",
+            100,
+            None,
+            None,
+            "seed",
+            None,
+            None,
+        ],
+        [
+            "trr",
+            "festac_town",
+            "Festac Town",
+            "dual_option",
+            "delivery",
+            "same_day",
+            4500,
+            "NGN",
+            100,
+            None,
+            None,
+            "seed",
+            None,
+            None,
+        ],
+        [
+            "trr",
+            "ikeja",
+            "Ikeja",
+            "dual_option",
+            "delivery",
+            "same_day",
+            4000,
+            "NGN",
+            100,
+            None,
+            None,
+            "seed",
+            None,
+            None,
+        ],
+        [
+            "trr",
+            "lagos_island",
+            "Lagos Island",
+            "dual_option",
+            "delivery",
+            "same_day",
+            3000,
+            "NGN",
+            100,
+            None,
+            None,
+            "seed",
+            None,
+            None,
+        ],
+        [
+            "trr",
+            "okota",
+            "Okota",
+            "dual_option",
+            "delivery",
+            "same_day",
+            4500,
+            "NGN",
+            100,
+            None,
+            None,
+            "seed",
+            None,
+            None,
+        ],
+        [
+            "trr",
+            "osapa_london",
+            "Osapa London",
+            "dual_option",
+            "delivery",
+            "same_day",
+            3000,
+            "NGN",
+            100,
+            None,
+            None,
+            "seed",
+            None,
+            None,
+        ],
+        [
+            "trr",
+            "surulere",
+            "Surulere",
+            "dual_option",
+            "delivery",
+            "same_day",
+            3500,
+            "NGN",
+            100,
+            None,
+            None,
+            "seed",
+            None,
+            None,
+        ],
+    ]
+    _write_workbook(workbook_path, rows=rows)
+
+    with _build_session() as session:
+        import_delivery_rules_workbook(
+            session,
+            workbook_path=workbook_path,
+            imported_by="system_seed",
+        )
+        session.commit()
+
+        aliases = {
+            (alias.delivery_area_code, alias.alias_text)
+            for alias in list_delivery_area_aliases(session)
+        }
+
+        assert ("agungi", "Ologolo") in aliases
+        assert ("anthony_village", "Anthony") in aliases
+        assert ("festac_town", "Festac") in aliases
+        assert ("ikeja", "Ikeja GRA") in aliases
+        assert ("ikeja", "Opebi") in aliases
+        assert ("ikeja", "Allen") in aliases
+        assert ("ikeja", "Alausa") in aliases
+        assert ("lagos_island", "Marina") in aliases
+        assert ("lagos_island", "Idumota") in aliases
+        assert ("okota", "Ago Palace") in aliases
+        assert ("osapa_london", "Jakande") in aliases
+        assert ("surulere", "Ojuelegba") in aliases
 
 
 def test_standard_delivery_reference_payload_covers_nigeria_without_duplicate_lga_codes() -> None:

@@ -136,11 +136,16 @@ const sourceReconciliationReasonLabels: Record<string, string> = {
   cart_missing_product_lines: "Cart has no valid product lines for this Woo order.",
 };
 
-const timelineNote = (event: TimelineEntry) => {
+const timelineNote = (event: TimelineEntry, options: { sourceReconciliationResolved?: boolean } = {}) => {
   if (event.event_type !== "source_reconciliation_required" || !event.note) return event.note || "";
   const parts = event.note.split(",").map((part) => part.trim()).filter(Boolean);
-  if (!parts.length || parts.some((part) => !(part in sourceReconciliationReasonLabels))) return event.note;
-  return parts.map((part) => sourceReconciliationReasonLabels[part]).join("; ");
+  const note =
+    !parts.length || parts.some((part) => !(part in sourceReconciliationReasonLabels))
+      ? event.note
+      : parts.map((part) => sourceReconciliationReasonLabels[part]).join("; ");
+  return options.sourceReconciliationResolved
+    ? `Resolved automatically. Current Cart lines and totals are valid. Original issue: ${note}`
+    : note;
 };
 
 const financePaymentStatusOptions = [
@@ -772,9 +777,9 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
       <div className="ct-detail-rows">
         <div className="ct-detail-row"><span>Fulfillment path</span><strong>{fulfillmentLabel(detail)}</strong></div>
         <div className="ct-detail-row"><span>{isDeliveryOrder ? "Delivery option" : "Collection option"}</span><strong>{fulfillmentOptionLabel(detail)}</strong></div>
-        <div className="ct-detail-row"><span>{isDeliveryOrder ? "Coverage area" : "Pickup point"}</span><strong>{isDeliveryOrder ? detail.delivery_area_label || detail.delivery_area_code || "No delivery area captured" : detail.pickup_location_label || detail.route_name || "Pickup point not captured"}</strong></div>
+        <div className="ct-detail-row"><span>{isDeliveryOrder ? "Delivery area" : "Pickup point"}</span><strong>{isDeliveryOrder ? detail.delivery_area_label || detail.delivery_area_code || "No delivery area captured" : detail.pickup_location_label || detail.route_name || "Pickup point not captured"}</strong></div>
         {isDeliveryOrder ? <div className="ct-detail-row"><span>Delivery address</span><strong>{deliveryAddressLabel(detail) || "No address captured"}</strong></div> : null}
-        {isDeliveryOrder && detail.coverage_code ? <div className="ct-detail-row"><span>Coverage code</span><strong>{detail.coverage_code}</strong></div> : null}
+        {isDeliveryOrder && detail.coverage_code ? <div className="ct-detail-row"><span>Delivery zone code</span><strong>{detail.coverage_code}</strong></div> : null}
       </div>
     </section>
   );
@@ -800,8 +805,10 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
 
   const renderAuditTimeline = () => {
     if (!timeline.length) return <p className="muted">No audit history yet.</p>;
+    const sourceReconciliationResolved =
+      !detail.reconciliation_block_reasons.length && timeline.some((event) => event.event_type === "source_reconciliation_resolved");
     return <div className="ct-audit-list">{timeline.map((event, index) => {
-      const note = timelineNote(event);
+      const note = timelineNote(event, { sourceReconciliationResolved });
       return <article className="ct-audit-item" key={`${event.event_type}-${event.occurred_at}-${index}`}><span className="ct-audit-dot" /><div><div className="ct-audit-label">{timelineEventLabels[event.event_type] || titleCase(event.event_type)}</div><div className="ct-audit-meta">{timelineActor(event)} · {dateTime(timelineOccurredAt(event))}{event.from_status && event.to_status ? <> · <span className="audit-transition">{titleCase(event.from_status)} → {titleCase(event.to_status)}</span></> : null}</div>{note ? <p className="audit-note">{note}</p> : null}</div></article>;
     })}</div>;
   };

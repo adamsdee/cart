@@ -18,6 +18,7 @@ describe("Cart Titan route access manifest", () => {
       "/logistics",
       "/productivity",
       "/finance-review",
+      "/finance-review?tab=settlements",
       "/exports",
       "/customer-comms",
       "/settings",

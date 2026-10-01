@@ -4,6 +4,7 @@ from app.api.routes.auth import router as auth_router
 from app.api.routes.diagnostics import router as diagnostics_router
 from app.api.routes.deliveries import router as deliveries_router
 from app.api.routes.exports import router as exports_router
+from app.api.routes.finance import router as finance_router
 from app.api.routes.health import router as health_router
 from app.api.routes.ingest import router as ingest_router
 from app.api.routes.orders import router as orders_router
@@ -29,6 +30,7 @@ router.include_router(quotes_router)
 router.include_router(resolutions_router)
 router.include_router(deliveries_router)
 router.include_router(exports_router)
+router.include_router(finance_router)
 router.include_router(settings_router)
 router.include_router(settlements_router)
 router.include_router(storefront_router)

@@ -11,12 +11,12 @@ import {
   FileSearch,
   Home,
   MessageSquareText,
+  ReceiptText,
   Search,
   Settings,
   ShieldCheck,
   Sidebar,
   Truck,
-  WalletCards,
 } from "lucide-react";
 import { firstAccessibleRoute, routes } from "./access";
 import { useAuth } from "../shared/auth/AuthContext";
@@ -31,18 +31,27 @@ const routeIcons = {
   orders: Boxes,
   logistics: Truck,
   financeReview: ShieldCheck,
+  settlementBatches: ReceiptText,
   exports: Download,
   productivity: BarChart3,
   customerComms: MessageSquareText,
   settings: Settings,
   diagnostics: FileSearch,
-  settlementReview: WalletCards,
 };
 
 const routeSections = {
   main: ["overview", "orders", "logistics", "productivity"],
-  admin: ["financeReview", "settlementReview", "exports", "settings", "diagnostics"],
+  admin: ["financeReview", "settlementBatches", "exports", "settings", "diagnostics"],
 } as const;
+
+const routeUrl = (path: string) => new URL(path, "http://cart-titan.local");
+
+const routeMatchesLocation = (routePath: string, pathname: string, search: string) => {
+  const url = routeUrl(routePath);
+  if (url.pathname !== pathname) return false;
+  if (url.search) return url.search === search;
+  return search === "";
+};
 
 const breadcrumbsForPath = (pathname: string, businessName: string) => {
   if (pathname === "/") return [businessName, "Overview"];
@@ -53,7 +62,6 @@ const breadcrumbsForPath = (pathname: string, businessName: string) => {
   if (pathname === "/productivity") return [businessName, "Productivity"];
   if (pathname.startsWith("/finance-review/")) return [businessName, "Finance review", "Order"];
   if (pathname === "/finance-review") return [businessName, "Finance review"];
-  if (pathname === "/settlement-review") return [businessName, "Settlement review"];
   if (pathname === "/exports") return [businessName, "Exports"];
   if (pathname === "/customer-comms") return [businessName, "Customer comms"];
   if (pathname === "/settings") return [businessName, "Settings"];
@@ -145,8 +153,11 @@ export const AppShell = () => {
   if (!user) return <LoginPage />;
 
   const currentRoute =
-    routes.find((route) => route.path === location.pathname) ||
-    routes.find((route) => route.path !== "/" && location.pathname.startsWith(`${route.path}/`)) ||
+    routes.find((route) => routeMatchesLocation(route.path, location.pathname, location.search)) ||
+    routes.find((route) => {
+      const url = routeUrl(route.path);
+      return !url.search && url.pathname !== "/" && location.pathname.startsWith(`${url.pathname}/`);
+    }) ||
     firstAccessibleRoute(user);
   const canAccessCurrentRoute = currentRoute.canAccess(user);
   const visibleRoutes = routes.filter((route) => route.nav && route.canAccess(user));
@@ -159,7 +170,7 @@ export const AppShell = () => {
     logistics: overviewQuery.data?.ready,
     productivity: undefined,
     financeReview: overviewQuery.data?.needs_attention,
-    settlementReview: undefined,
+    settlementBatches: undefined,
     exports: undefined,
     customerComms: overviewQuery.data?.needs_attention,
     settings: undefined,

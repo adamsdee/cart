@@ -164,6 +164,16 @@ export const OverviewPage = () => {
               ]}
             />
             <BreakdownCard
+              title="Pickup and lockers"
+              tone="purple"
+              rows={[
+                ["Lekki pickup", breakdownValue(routeBreakdown, "lekki_pickup"), pathHref("lekki_pickup")],
+                ["Surulere pickup", breakdownValue(routeBreakdown, "surulere_pickup"), pathHref("surulere_pickup")],
+                ["Lekki locker", breakdownValue(routeBreakdown, "lekki_locker"), pathHref("lekki_locker")],
+                ["FEZ locker", breakdownValue(routeBreakdown, "fez_locker"), pathHref("fez_locker")],
+              ]}
+            />
+            <BreakdownCard
               title="Customer care"
               tone="orange"
               rows={[

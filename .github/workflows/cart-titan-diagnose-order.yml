@@ -1,0 +1,209 @@
+name: Cart Titan Diagnose Order
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Environment to inspect
+        required: true
+        default: production
+        type: choice
+        options:
+          - production
+          - staging
+      external_order_ref:
+        description: Woo/external order id
+        required: true
+
+jobs:
+  diagnose:
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
+    timeout-minutes: 10
+    steps:
+      - name: Configure target
+        id: target
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          STAGING_HOST: ${{ secrets.CART_TITAN_STAGING_HOST }}
+          STAGING_USER: ${{ secrets.CART_TITAN_STAGING_USER }}
+        run: |
+          set -euo pipefail
+          if [ "${TARGET}" = "production" ]; then
+            echo "host=10.20.0.3" >> "$GITHUB_OUTPUT"
+            echo "user=root" >> "$GITHUB_OUTPUT"
+            echo "deploy_root=/srv/cart-titan/deploy/hetzner" >> "$GITHUB_OUTPUT"
+          else
+            echo "host=${STAGING_HOST:-10.20.0.2}" >> "$GITHUB_OUTPUT"
+            echo "user=${STAGING_USER:-root}" >> "$GITHUB_OUTPUT"
+            echo "deploy_root=/srv/cart-titan-staging/deploy/hetzner" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure SSH identity
+        id: ssh
+        shell: bash
+        env:
+          TARGET: ${{ inputs.target }}
+          STAGING_SSH_KEY: ${{ secrets.CART_TITAN_STAGING_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          chmod 700 ~/.ssh
+          if [ "${TARGET}" = "staging" ] && [ -n "${STAGING_SSH_KEY}" ]; then
+            install -m 600 /dev/null "${RUNNER_TEMP}/cart_titan_staging_key"
+            printf '%s\n' "${STAGING_SSH_KEY}" > "${RUNNER_TEMP}/cart_titan_staging_key"
+            echo "identity=${RUNNER_TEMP}/cart_titan_staging_key" >> "$GITHUB_OUTPUT"
+          else
+            test -f ~/.ssh/ymir_internal
+            chmod 600 ~/.ssh/ymir_internal
+            echo "identity=$HOME/.ssh/ymir_internal" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Inspect order
+        shell: bash
+        env:
+          TARGET_HOST: ${{ steps.target.outputs.host }}
+          TARGET_USER: ${{ steps.target.outputs.user }}
+          DEPLOY_ROOT: ${{ steps.target.outputs.deploy_root }}
+          SSH_IDENTITY: ${{ steps.ssh.outputs.identity }}
+          EXTERNAL_ORDER_REF: ${{ inputs.external_order_ref }}
+        run: |
+          set -euo pipefail
+          ssh -i "${SSH_IDENTITY}" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=10 \
+            -o ServerAliveCountMax=3 \
+            -o StrictHostKeyChecking=accept-new \
+            "${TARGET_USER}@${TARGET_HOST}" \
+            "env DEPLOY_ROOT='${DEPLOY_ROOT}' EXTERNAL_ORDER_REF='${EXTERNAL_ORDER_REF}' bash -s" <<'REMOTE'
+          set -euo pipefail
+          cd "${DEPLOY_ROOT}"
+          docker compose --env-file stack.env -f docker-compose.cart-titan.runtime.yml exec -T \
+            -e EXTERNAL_ORDER_REF \
+            cart-titan-api python - <<'PY'
+          from __future__ import annotations
+
+          import json
+          import os
+          from decimal import Decimal
+
+          import httpx
+          from sqlalchemy import select
+
+          from app.config import get_settings
+          from app.db.session import SessionLocal
+          from app.models.operations import FulfillmentEvent, OrderOperation, OrderOperationLine
+
+          order_ref = os.environ["EXTERNAL_ORDER_REF"].strip()
+          settings = get_settings()
+
+          def decimal_text(value):
+              if isinstance(value, Decimal):
+                  return str(value)
+              return value
+
+          with SessionLocal() as db:
+              operation = db.scalar(
+                  select(OrderOperation)
+                  .where(OrderOperation.channel_code == "ECOM")
+                  .where(OrderOperation.external_order_ref == order_ref)
+              )
+              if operation is None:
+                  cart = {"found": False, "external_order_ref": order_ref}
+              else:
+                  lines = list(
+                      db.scalars(
+                          select(OrderOperationLine)
+                          .where(OrderOperationLine.order_operation_id == operation.id)
+                          .order_by(OrderOperationLine.external_line_ref.asc())
+                      )
+                  )
+                  events = list(
+                      db.scalars(
+                          select(FulfillmentEvent)
+                          .where(FulfillmentEvent.order_operation_id == operation.id)
+                          .where(FulfillmentEvent.event_type.in_(("source_reconciliation_required", "source_reconciliation_resolved")))
+                          .order_by(FulfillmentEvent.occurred_at.asc())
+                      )
+                  )
+                  cart = {
+                      "found": True,
+                      "id": str(operation.id),
+                      "external_order_ref": operation.external_order_ref,
+                      "current_status": operation.current_status,
+                      "payment_state": operation.payment_state,
+                      "is_actionable": operation.is_actionable,
+                      "order_total_amount": str(operation.order_total_amount),
+                      "checkout_delivery_charge_amount": str(operation.checkout_delivery_charge_amount),
+                      "reconciliation_block_reasons": list(operation.reconciliation_block_reasons or []),
+                      "line_count": len(lines),
+                      "positive_quantity_line_count": sum(1 for line in lines if line.quantity_ordered > 0),
+                      "positive_line_total_count": sum(1 for line in lines if line.line_total_amount > 0),
+                      "lines": [
+                          {
+                              "external_line_ref": line.external_line_ref,
+                              "sku": line.sku,
+                              "name": line.product_name_snapshot,
+                              "quantity_ordered": line.quantity_ordered,
+                              "unit_price_amount": str(line.unit_price_amount),
+                              "line_total_amount": str(line.line_total_amount),
+                          }
+                          for line in lines
+                      ],
+                      "reconciliation_events": [
+                          {
+                              "event_type": event.event_type,
+                              "note": event.note,
+                              "occurred_at": event.occurred_at.isoformat() if event.occurred_at else None,
+                          }
+                          for event in events
+                      ],
+                  }
+
+          source = {"available": False}
+          if settings.ymir_admin_base_url and settings.ymir_api_token:
+              url = f"{settings.ymir_admin_base_url.rstrip('/')}/internal/orders/woo_order:{order_ref}/source-reconciliation"
+              response = httpx.post(
+                  url,
+                  headers={"Authorization": f"Bearer {settings.ymir_api_token}"},
+                  timeout=settings.ymir_request_timeout_seconds,
+              )
+              source = {
+                  "available": response.status_code < 400,
+                  "status_code": response.status_code,
+              }
+              if response.content:
+                  try:
+                      body = response.json()
+                  except ValueError:
+                      body = {"raw": response.text[:500]}
+                  envelope = body.get("envelope") if isinstance(body, dict) else None
+                  payload = envelope.get("payload") if isinstance(envelope, dict) else {}
+                  line_items = payload.get("line_items") if isinstance(payload, dict) else []
+                  if not isinstance(line_items, list):
+                      line_items = []
+                  source.update(
+                      {
+                          "woo_status": body.get("woo_status") if isinstance(body, dict) else None,
+                          "payload_total": payload.get("total") if isinstance(payload, dict) else None,
+                          "payload_delivery_charge": payload.get("checkout_delivery_charge_amount") if isinstance(payload, dict) else None,
+                          "line_item_count": len(line_items),
+                          "line_items": [
+                              {
+                                  "id": row.get("id"),
+                                  "sku": row.get("sku"),
+                                  "name": row.get("name"),
+                                  "quantity": row.get("quantity"),
+                                  "unit_price": row.get("unit_price"),
+                                  "product_ref": row.get("product_ref"),
+                                  "variation_ref": row.get("variation_ref"),
+                              }
+                              for row in line_items[:20]
+                              if isinstance(row, dict)
+                          ],
+                      }
+                  )
+
+          print(json.dumps({"cart": cart, "source": source}, indent=2, sort_keys=True, default=decimal_text))
+          PY
+          REMOTE

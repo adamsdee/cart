@@ -15,7 +15,8 @@ def test_alembic_upgrade_head_creates_phase1_schema(tmp_path: Path, monkeypatch)
 
     command.upgrade(config, "head")
 
-    inspector = inspect(create_engine(f"sqlite:///{db_path}"))
+    engine = create_engine(f"sqlite:///{db_path}")
+    inspector = inspect(engine)
     table_names = set(inspector.get_table_names())
 
     assert "auth_user" in table_names
@@ -53,6 +54,40 @@ def test_alembic_upgrade_head_creates_phase1_schema(tmp_path: Path, monkeypatch)
     assert "state_code" in order_operation_columns
     assert "same_day_policy_version_used" in order_operation_columns
     assert "geopolitical_zone_code" in fallback_columns
+
+    with engine.connect() as conn:
+        okota_prices = conn.execute(
+            text(
+                """
+                SELECT service_level_code, customer_charge_amount
+                  FROM delivery_price_rule
+                 WHERE store_code = 'trr'
+                   AND delivery_area_code = 'okota'
+                   AND is_active = 1
+                 ORDER BY service_level_code
+                """
+            )
+        ).all()
+        aliases = {
+            row[0]
+            for row in conn.execute(
+                text(
+                    """
+                    SELECT alias_text
+                      FROM delivery_area_alias
+                     WHERE store_code = 'trr'
+                       AND delivery_area_code IN ('ikeja', 'okota', 'surulere')
+                       AND is_active = 1
+                    """
+                )
+            )
+        }
+
+    assert [(row[0], float(row[1])) for row in okota_prices] == [
+        ("same_day", 4500.0),
+        ("standard", 4000.0),
+    ]
+    assert {"Ikeja GRA", "Ago Palace", "Ojuelegba"}.issubset(aliases)
 
     productivity_columns = {column["name"] for column in inspector.get_columns("productivity_kpi")}
     assert "team_code" in productivity_columns
@@ -168,10 +203,18 @@ def test_alembic_upgrade_renames_extreme_service_levels_to_extended(tmp_path: Pa
 
     with engine.connect() as conn:
         fulfillment_codes = conn.execute(text("SELECT service_level_codes FROM fulfillment_logic_rule")).scalar_one()
-        pricing_code = conn.execute(text("SELECT service_level_code FROM delivery_pricing_rule")).scalar_one()
-        eligibility_code = conn.execute(text("SELECT service_level_code FROM delivery_route_eligibility")).scalar_one()
-        fallback_code = conn.execute(text("SELECT service_level_code FROM delivery_fallback_rule")).scalar_one()
-        price_rule_code = conn.execute(text("SELECT service_level_code FROM delivery_price_rule")).scalar_one()
+        pricing_code = conn.execute(
+            text("SELECT service_level_code FROM delivery_pricing_rule WHERE id = '00000000-0000-0000-0000-000000000102'")
+        ).scalar_one()
+        eligibility_code = conn.execute(
+            text("SELECT service_level_code FROM delivery_route_eligibility WHERE id = '00000000-0000-0000-0000-000000000103'")
+        ).scalar_one()
+        fallback_code = conn.execute(
+            text("SELECT service_level_code FROM delivery_fallback_rule WHERE id = '00000000-0000-0000-0000-000000000104'")
+        ).scalar_one()
+        price_rule_code = conn.execute(
+            text("SELECT service_level_code FROM delivery_price_rule WHERE id = '00000000-0000-0000-0000-000000000105'")
+        ).scalar_one()
         audit_code = conn.execute(text("SELECT service_level_code FROM delivery_quote_audit")).scalar_one()
 
     assert '"extended"' in fulfillment_codes
