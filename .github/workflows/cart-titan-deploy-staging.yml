@@ -43,10 +43,58 @@ jobs:
           cd cart-titan-api
           python -m pytest tests/test_interstate_storefront_quote_regression.py
 
+      - name: Run Cart Titan packing slip regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd cart-titan-api
+          python -m pytest tests/test_api_workflow.py -q -k 'packing_slip'
+
+      - name: Run Cart Titan finance settlement regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd cart-titan-api
+          python -m pytest tests/test_finance_settlements_api.py tests/test_settlement_review.py -q
+
+  test-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install Cart Titan web deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd cart-titan-web
+          corepack enable
+          pnpm install --frozen-lockfile
+
+      - name: Run Cart Titan order detail route tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd cart-titan-web
+          pnpm test -- src/routes/route-render.test.tsx
+
+      - name: Build Cart Titan web
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd cart-titan-web
+          pnpm build
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: test-api
+    needs: [test-api, test-web]
     permissions:
       contents: read
       packages: write

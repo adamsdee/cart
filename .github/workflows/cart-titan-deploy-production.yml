@@ -42,10 +42,58 @@ jobs:
           cd cart-titan-api
           python -m pytest tests/test_interstate_storefront_quote_regression.py
 
+      - name: Run Cart Titan packing slip regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd cart-titan-api
+          python -m pytest tests/test_api_workflow.py -q -k 'packing_slip'
+
+      - name: Run Cart Titan finance settlement regression tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd cart-titan-api
+          python -m pytest tests/test_finance_settlements_api.py tests/test_settlement_review.py -q
+
+  test-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install Cart Titan web deps
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd cart-titan-web
+          corepack enable
+          pnpm install --frozen-lockfile
+
+      - name: Run Cart Titan order detail route tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd cart-titan-web
+          pnpm test -- src/routes/route-render.test.tsx
+
+      - name: Build Cart Titan web
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd cart-titan-web
+          pnpm build
+
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: test-api
+    needs: [test-api, test-web]
     permissions:
       contents: read
       packages: write
@@ -112,6 +160,8 @@ jobs:
       WEB_DIGEST: ${{ needs.build.outputs.web_digest }}
       CART_TITAN_HOST: 10.20.0.3
       CART_TITAN_USER: root
+      DEPLOY_ROOT: /srv/cart-titan/deploy/hetzner
+      PUBLIC_API_BASE_URL: https://orders.buybetter.ng/api
 
     steps:
       - name: Checkout
@@ -197,7 +247,7 @@ jobs:
           wait_for_api() {
             local attempt
             for attempt in $(seq 1 12); do
-              if curl -fsS "https://orders.buybetter.ng/api/health" | grep -q '"status"'; then
+              if curl -fsS "${PUBLIC_API_BASE_URL}/health" | grep -q '"status"'; then
                 return 0
               fi
               sleep 5
@@ -233,3 +283,10 @@ jobs:
           wait_for_api
           wait_for_web
           assert_web_bundle_uses_same_origin_api
+
+      - name: Remote Cart Titan healthcheck
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/ymir_internal -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
+            "env PUBLIC_API_BASE_URL='${PUBLIC_API_BASE_URL}' EXPECTED_GIT_SHA='${BUILD_GIT_SHA}' bash '${DEPLOY_ROOT}/scripts/remote_healthcheck.sh' '${DEPLOY_ROOT}'"
