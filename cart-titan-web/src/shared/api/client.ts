@@ -1,3 +1,5 @@
+import { notifyToast } from "../ui/toastEvents";
+
 const API_BASE_URL = import.meta.env.VITE_CART_TITAN_API_URL || "/api";
 export const AUTH_UNAUTHORIZED_EVENT = "cart-titan:unauthorized";
 
@@ -61,8 +63,11 @@ export const api = async <T>(path: string, options: RequestOptions = {}): Promis
       typeof body === "object" && body && "detail" in body
         ? String((body as { detail?: unknown }).detail || "Request failed")
         : typeof body === "string" && body
-          ? body
-          : "Request failed";
+        ? body
+        : "Request failed";
+    if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+      notifyToast({ title: "Action failed", message, tone: "error" });
+    }
     throw new ApiError(message, response.status);
   }
 
@@ -104,6 +109,9 @@ export const apiBlob = async (path: string, options: RequestOptions = {}) => {
         : typeof body === "string" && body
           ? body
           : "Download failed";
+    if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+      notifyToast({ title: "Action failed", message, tone: "error" });
+    }
     throw new ApiError(message, response.status);
   }
 

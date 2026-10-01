@@ -115,35 +115,7 @@ const orderDetail: OrderDetail = {
   assignments: [{ id: "assignment-1", provider_code: "fez", provider_name: "FEZ", provider_mode: "sheet_update", assignment_status: "assigned", provider_reference: null, estimated_delivery_cost_amount: null, actual_delivery_cost_amount: null, assigned_at: "2026-08-26T12:00:00Z", note: null }],
   resolutions: [],
   payment_snapshots: [],
-  print_batch_ids: [],
-};
-
-const assignmentOptions = {
-  required_fulfillment_method_code: "provider_delivery",
-  required_service_code: "same_day",
-  required_coverage_code: "lagos_mainland",
-  items: [
-    {
-      provider_code: "abc",
-      provider_name: "ABC",
-      provider_mode: "sheet_update",
-      service_codes: ["same_day"],
-      coverage_codes: ["lagos_mainland"],
-      supports_api: false,
-      requires_manual_update: true,
-      integration_enabled: true,
-    },
-    {
-      provider_code: "fez",
-      provider_name: "FEZ",
-      provider_mode: "provider_form",
-      service_codes: ["same_day"],
-      coverage_codes: ["lagos_mainland"],
-      supports_api: false,
-      requires_manual_update: false,
-      integration_enabled: true,
-    },
-  ],
+  print_batch_ids: [] as string[],
 };
 
 const settlementList = {
@@ -279,7 +251,6 @@ const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueRe
         notes: [],
       });
       if (path === `/orders/${orderId}/customer-comms`) return response({ status: "ok", summary: { total_notifications: 0, sent: 0, pending: 0, processing: 0, failed: 0, suppressed: 0, retryable: 0 }, items: [] });
-      if (path === `/deliveries/${orderId}/assignment-options`) return response(assignmentOptions);
       if (path === `/orders/${orderId}/delivery-mapping-options`) return response({ items: [{ delivery_area_code: "ikeja", delivery_area_label: "Ikeja", coverage_code: "lagos_mainland", coverage_label: "Lagos Mainland", state_code: "LA" }] });
       if (path === "/orders/packing-slips/pdf" && (init?.method === "POST" || (input && typeof input !== "string"))) return new Response("pdf", { status: 200, headers: { "Content-Type": "application/pdf" } });
       if (path.endsWith("/mark-ready") || path.endsWith("/handover") || path.endsWith("/mark-picked")) return response({ status: "ok", order_operation_id: orderId });
@@ -579,60 +550,51 @@ describe("route-owned Cart Titan frontend", () => {
     expect(screen.queryByRole("heading", { name: "Daily targets" })).not.toBeInTheDocument();
   });
 
-  it("keeps print, QC, and handover action flows wired to backend routes", async () => {
-    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, current_status: "picked", print_batch_ids: ["batch-1"] });
-    const pickedRoute = renderRoute("/orders");
+  it("keeps the header print action wired to the backend route", async () => {
+    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, current_status: "needs_printing" });
+    renderRoute("/orders");
 
     fireEvent.click(await screen.findByText("BB-100"));
-    expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
+    expect((await screen.findAllByText("Ada Buyer")).length).toBeGreaterThanOrEqual(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Reprint slip" }));
-    fireEvent.click(screen.getByRole("button", { name: "Mark ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "Print slip" }));
 
     await waitFor(() => {
       const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
       expect(calls.some((url) => url.endsWith("/orders/packing-slips/pdf"))).toBe(true);
-      expect(calls.some((url) => url.endsWith(`/orders/${orderId}/mark-ready`))).toBe(true);
-    });
-
-    pickedRoute.unmount();
-
-    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, current_status: "ready" });
-    renderRoute("/orders");
-
-    fireEvent.click(await screen.findByText("BB-100"));
-    expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Start delivery" }));
-
-    await waitFor(() => {
-      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
-      expect(calls.some((url) => url.endsWith(`/deliveries/${orderId}/handover`))).toBe(true);
     });
   });
 
-  it("uses backend provider election instead of hardcoded FEZ assignment", async () => {
+  it("keeps the header QC action wired to the backend route", async () => {
+    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, current_status: "picked", print_batch_ids: ["print-batch-1"] });
+    renderRoute("/orders");
+
+    fireEvent.click(await screen.findByText("BB-100"));
+    expect((await screen.findAllByText("Ada Buyer")).length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Mark as QC" }));
+
+    await waitFor(() => {
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
+      expect(calls.some((url) => url.endsWith(`/orders/${orderId}/mark-ready`))).toBe(true);
+    });
+  });
+
+  it("renders fulfillment as summary-only without dispatch controls", async () => {
     const unassignedDetail = { ...orderDetail, current_status: "ready", assignments: [] };
     installFetchMock(fullAccessUser, queueWithItem, unassignedDetail);
     renderRoute(`/orders/${orderId}`);
 
-    expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
+    expect((await screen.findAllByText("Ada Buyer")).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("heading", { name: "Fulfillment" })).toBeInTheDocument();
+    expect(screen.getByText("Service")).toBeInTheDocument();
+    expect(screen.getByText("Zone code")).toBeInTheDocument();
+    expect(screen.queryByText("Fulfillment path")).not.toBeInTheDocument();
+    expect(screen.queryByText("Delivery option")).not.toBeInTheDocument();
+    expect(screen.queryByText("Logistics dispatch")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Assign FEZ" })).not.toBeInTheDocument();
-    expect(await screen.findByText(/ABC · Sheet Update/)).toBeInTheDocument();
-
-    fireEvent.change(screen.getAllByLabelText("Approved provider")[0], { target: { value: "abc" } });
-    fireEvent.change(screen.getByLabelText("Estimated delivery cost"), { target: { value: "3400" } });
-    fireEvent.click(screen.getByRole("button", { name: "Assign provider" }));
-
-    await waitFor(() => {
-      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
-      const assignCall = calls.find(([input]) => String(input).endsWith(`/deliveries/${orderId}/assign-provider`));
-      expect(assignCall).toBeTruthy();
-      expect(JSON.parse(String(assignCall?.[1]?.body))).toMatchObject({
-        provider_code: "abc",
-        provider_mode: "sheet_update",
-        estimated_delivery_cost_amount: "3400",
-      });
-    });
+    expect(screen.queryByRole("button", { name: "Assign provider" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start delivery" })).not.toBeInTheDocument();
   });
 
   it("keeps queue date, service-level, order export, and quick-pick controls available", async () => {
@@ -804,15 +766,37 @@ describe("route-owned Cart Titan frontend", () => {
     fireEvent.click(await screen.findByText("BB-100"));
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/orders/11111111-1111-1111-1111-111111111111"));
-    expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
+    expect((await screen.findAllByText("Ada Buyer")).length).toBeGreaterThanOrEqual(1);
     expect(container.querySelector(".ct-order-detail-page")).toBeInTheDocument();
     expect(container.querySelector(".ct-order-detail-page-body")).toBeInTheDocument();
     expect(container.querySelector(".ct-order-detail-side")).toBeInTheDocument();
     expect(screen.getByText("Workflow state")).toBeInTheDocument();
     expect(screen.getByText("Payment evidence")).toBeInTheDocument();
     expect(screen.getAllByText("Packing slip").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("Fulfillment")).toBeInTheDocument();
+    expect(screen.getAllByText("Fulfillment").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("Customer").length).toBeGreaterThanOrEqual(1);
+    expect(container.querySelector(".ct-id-title-row .order-detail-copy-btn")).toBeInTheDocument();
+    expect(container.querySelector(".ct-id-meta .order-detail-copy-btn")).not.toBeInTheDocument();
+    const main = container.querySelector(".ct-order-detail-main");
+    const side = container.querySelector(".ct-order-detail-side");
+    const sectionOrder = Array.from(main?.children || []).map((node) => (node as HTMLElement).id).filter(Boolean);
+    expect(sectionOrder.slice(0, 6)).toEqual(["sec-workflow", "sec-items", "sec-payment", "sec-comms", "sec-feedback", "sec-finance"]);
+    expect(main?.querySelector("#sec-comms")).toBeInTheDocument();
+    expect(side?.querySelector("#sec-fulfillment")).toBeInTheDocument();
     expect(container.querySelector(".ct-order-drawer")).not.toBeInTheDocument();
+  });
+
+  it("keeps order actions focused on direct operational actions", async () => {
+    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, print_batch_ids: ["print-batch-1"] });
+    renderRoute(`/orders/${orderId}`);
+
+    expect((await screen.findAllByText("Ada Buyer")).length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getByLabelText("Order actions"));
+
+    expect(screen.getByRole("button", { name: "Reprint slip" })).toBeInTheDocument();
+    expect(screen.queryByText("Packing slip tools")).not.toBeInTheDocument();
+    expect(screen.queryByText("Finance note")).not.toBeInTheDocument();
+    expect(screen.queryByText("Manual payment review exception")).not.toBeInTheDocument();
   });
 
   it("renders source reconciliation timeline reasons as plain English", async () => {

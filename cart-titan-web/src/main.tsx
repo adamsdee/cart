@@ -5,6 +5,7 @@ import { RouterProvider } from "react-router-dom";
 import "./styles.css";
 import { detectWorkspaceSurface, mountSpecialSurface } from "./special-surfaces.js";
 import { AuthProvider } from "./shared/auth/AuthContext";
+import { ToastProvider } from "./shared/ui/ToastProvider";
 import { router } from "./app/router";
 
 const app = document.querySelector("#app");
@@ -31,9 +32,11 @@ if (specialSurface) {
   createRoot(app).render(
     <React.StrictMode>
       <QueryClientProvider client={queryClient}>
-        <AuthProvider>
-          <RouterProvider router={router} />
-        </AuthProvider>
+        <ToastProvider>
+          <AuthProvider>
+            <RouterProvider router={router} />
+          </AuthProvider>
+        </ToastProvider>
       </QueryClientProvider>
     </React.StrictMode>,
   );
