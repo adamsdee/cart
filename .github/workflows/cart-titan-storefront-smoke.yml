@@ -150,7 +150,7 @@ jobs:
                   "channel": "woocommerce",
                   "store_code": "uby",
                   "currency": "NGN",
-                  "requested_at": "2026-08-27T10:30:00+01:00",
+                  "requested_at": "2026-10-06T10:00:00+01:00",
                   "cart": {"subtotal_amount": 35500, "lines": []},
                   "customer_context": {"country_code": "NG", "state_name": "Federal Capital Territory", "city_name": "Unmapped Abuja district"},
                   "fulfillment_intent": {"mode": "locker_pickup"},
@@ -221,7 +221,7 @@ jobs:
               and option.get("checkout_delivery_charge_amount") == 0
           ]
           if not free_options:
-              raise SystemExit("free delivery threshold mismatch: no zero-charge delivery option at NGN 120000 discounted subtotal")
+              raise SystemExit("free delivery threshold mismatch: no zero-charge delivery option at NGN 120000 discounted subtotal during Oct 5-10 campaign")
           print(
               "FREE_DELIVERY_120000: "
               + json.dumps(
