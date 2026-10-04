@@ -238,5 +238,56 @@ jobs:
                   sort_keys=True,
               )
           )
+
+          for subtotal, should_be_free in ((99999, False), (100000, True), (120000, True)):
+              threshold_body = post_quote(
+                  {
+                      "channel": "woocommerce",
+                      "store_code": "uby",
+                      "currency": "NGN",
+                      "requested_at": "2026-10-06T10:00:00+01:00",
+                      "cart": {"subtotal_amount": subtotal, "discounted_subtotal_amount": subtotal, "lines": []},
+                      "customer_context": {
+                          "country_code": "NG",
+                          "state_code": "LA",
+                          "city_name": "Agungi",
+                          "delivery_area_code": "agungi",
+                      },
+                      "fulfillment_intent": {"mode": "delivery"},
+                  }
+              )
+              threshold_options = [
+                  option
+                  for option in threshold_body["options"]
+                  if option.get("mode") == "delivery"
+              ]
+              free_count = sum(
+                  1
+                  for option in threshold_options
+                  if option.get("checkout_delivery_charge_amount") == 0
+                  and option.get("metadata", {}).get("free_delivery_applied") is True
+                  and option.get("metadata", {}).get("free_delivery_threshold_amount") == "100000.00"
+              )
+              if should_be_free and free_count == 0:
+                  raise SystemExit(f"free delivery threshold mismatch: no zero-charge Lagos delivery option at NGN {subtotal}")
+              if not should_be_free and free_count:
+                  raise SystemExit(f"free delivery threshold mismatch: Lagos delivery became free below threshold at NGN {subtotal}")
+              print(
+                  f"FREE_DELIVERY_100000_CHECK subtotal={subtotal}: "
+                  + json.dumps(
+                      [
+                          {
+                              "option_code": option.get("option_code"),
+                              "charge": option.get("checkout_delivery_charge_amount"),
+                              "free_delivery_applied": option.get("metadata", {}).get("free_delivery_applied"),
+                              "threshold": option.get("metadata", {}).get("free_delivery_threshold_amount"),
+                              "inactive_reason": option.get("metadata", {}).get("free_delivery_inactive_reason"),
+                              "original_charge": option.get("metadata", {}).get("original_customer_charge_amount"),
+                          }
+                          for option in threshold_options
+                      ],
+                      sort_keys=True,
+                  )
+              )
           PY
           REMOTE
