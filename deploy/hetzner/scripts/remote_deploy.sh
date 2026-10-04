@@ -26,6 +26,17 @@ compose() {
   )
 }
 
+clear_storefront_config_cache() {
+  echo "==> clearing storefront config cache"
+  compose exec -T cart-titan-redis sh -lc '
+    keys="$(redis-cli --scan --pattern "storefront_config:*")"
+    if [ -n "$keys" ]; then
+      printf "%s\n" "$keys" | xargs redis-cli del >/dev/null
+    fi
+  '
+  echo "==> storefront config cache cleared"
+}
+
 pull_app_images() {
   (
     cd "$DEPLOY_ROOT"
@@ -60,6 +71,8 @@ echo "==> standard delivery coverage seeded"
 echo "==> backfilling printable order delivery mappings"
 compose run --rm --no-deps cart-titan-api sh -lc "cd /app && cart-titan-backfill-order-delivery-mappings --apply"
 echo "==> printable order delivery mappings backfilled"
+
+clear_storefront_config_cache
 
 echo "==> applying cart titan runtime stack"
 compose up -d --remove-orphans --pull never
