@@ -152,11 +152,16 @@ def _seed_trr_state_fallback(session: Session, *, amount: str = "3500.00") -> No
 
 def _seed_quote_foundation(session: Session) -> None:
     ensure_seeded_settings_workspace(session)
+    _seed_lagos_agungi_quote_rules(session, store_code="trr")
+    session.commit()
+
+
+def _seed_lagos_agungi_quote_rules(session: Session, *, store_code: str) -> None:
     create_delivery_area(
         session,
         DeliveryArea(
             delivery_area_code="agungi",
-            store_code="trr",
+            store_code=store_code,
             state_code="LA",
             city_label="Agungi",
             zone_group_code="dual_option",
@@ -166,7 +171,7 @@ def _seed_quote_foundation(session: Session) -> None:
     create_delivery_route_eligibility(
         session,
         DeliveryRouteEligibility(
-            store_code="trr",
+            store_code=store_code,
             delivery_area_code="agungi",
             fulfillment_method_code="delivery",
             service_level_code="same_day",
@@ -177,7 +182,7 @@ def _seed_quote_foundation(session: Session) -> None:
     create_delivery_route_eligibility(
         session,
         DeliveryRouteEligibility(
-            store_code="trr",
+            store_code=store_code,
             delivery_area_code="agungi",
             fulfillment_method_code="delivery",
             service_level_code="standard",
@@ -188,7 +193,7 @@ def _seed_quote_foundation(session: Session) -> None:
     create_delivery_price_rule(
         session,
         DeliveryPriceRule(
-            store_code="trr",
+            store_code=store_code,
             delivery_area_code="agungi",
             fulfillment_method_code="delivery",
             service_level_code="same_day",
@@ -201,7 +206,7 @@ def _seed_quote_foundation(session: Session) -> None:
     create_delivery_price_rule(
         session,
         DeliveryPriceRule(
-            store_code="trr",
+            store_code=store_code,
             delivery_area_code="agungi",
             fulfillment_method_code="delivery",
             service_level_code="standard",
@@ -214,7 +219,7 @@ def _seed_quote_foundation(session: Session) -> None:
     create_same_day_eligibility_policy(
         session,
         SameDayEligibilityPolicy(
-            store_code="trr",
+            store_code=store_code,
             service_level_code="same_day",
             timezone_name="Africa/Lagos",
             weekday_numbers=[1, 2, 3, 4, 5, 6],
@@ -223,7 +228,6 @@ def _seed_quote_foundation(session: Session) -> None:
             is_active=True,
         ),
     )
-    session.commit()
 
 
 def _seed_free_delivery_policy(
@@ -431,6 +435,45 @@ def test_storefront_woo_quotes_prefers_active_campaign_over_done_free_delivery_p
             json={
                 "channel": "woocommerce",
                 "store_code": "trr",
+                "currency": "NGN",
+                "requested_at": "2026-10-06T10:00:00+01:00",
+                "cart": {"subtotal_amount": 100000, "discounted_subtotal_amount": 100000, "lines": []},
+                "customer_context": {"country_code": "NG", "state_code": "LA", "city_name": "Agungi"},
+                "fulfillment_intent": {"mode": "delivery"},
+            },
+        )
+
+        assert response.status_code == 200
+        standard = next(option for option in response.json()["options"] if option["option_code"] == "delivery.standard.agungi")
+        assert standard["checkout_delivery_charge_amount"] == 0
+        assert standard["metadata"]["free_delivery_applied"] is True
+        assert standard["metadata"]["free_delivery_threshold_amount"] == "100000.00"
+        assert standard["metadata"]["free_delivery_policy_id"] == str(active_policy.id)
+        assert standard["metadata"]["free_delivery_inactive_reason"] is None
+
+
+def test_storefront_woo_quotes_applies_october_campaign_for_live_uby_store() -> None:
+    with _build_session() as session:
+        ensure_seeded_settings_workspace(session)
+        _seed_lagos_agungi_quote_rules(session, store_code="uby")
+        active_policy = _seed_free_delivery_policy(
+            session,
+            is_enabled=True,
+            threshold_amount="100000.00",
+            policy_name="Lagos free delivery campaign",
+            effective_from="2026-10-05T00:00:00+01:00",
+            effective_to="2026-10-10T23:59:59+01:00",
+        )
+        active_policy.store_code = "uby"
+        session.commit()
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.post(
+            "/api/v1/storefront/woo/quotes",
+            json={
+                "channel": "woocommerce",
+                "store_code": "uby",
                 "currency": "NGN",
                 "requested_at": "2026-10-06T10:00:00+01:00",
                 "cart": {"subtotal_amount": 100000, "discounted_subtotal_amount": 100000, "lines": []},

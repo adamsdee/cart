@@ -416,6 +416,30 @@ def test_alembic_upgrade_marks_legacy_free_delivery_policy_done_and_creates_octo
                 """
             )
         )
+        conn.execute(
+            text(
+                """
+                INSERT INTO free_delivery_policy (
+                    id, created_at, updated_at, store_code, channel_code, policy_name, is_enabled,
+                    threshold_amount, currency_code, effective_from, effective_to, updated_by, notes
+                ) VALUES (
+                    '00000000-0000-0000-0000-000000000302',
+                    '2026-08-27T12:00:00+00:00',
+                    '2026-08-27T12:00:00+00:00',
+                    'uby',
+                    'woocommerce',
+                    'Disabled UBY 120k free delivery',
+                    0,
+                    120000.00,
+                    'NGN',
+                    NULL,
+                    NULL,
+                    'ops',
+                    NULL
+                )
+                """
+            )
+        )
 
     command.upgrade(config, "head")
 
@@ -435,6 +459,17 @@ def test_alembic_upgrade_marks_legacy_free_delivery_policy_done_and_creates_octo
                 """
             )
         ).all()
+        uby_rows = conn.execute(
+            text(
+                """
+                SELECT policy_name, is_enabled, threshold_amount, effective_from, effective_to
+                  FROM free_delivery_policy
+                 WHERE store_code = 'uby'
+                   AND channel_code = 'woocommerce'
+                 ORDER BY threshold_amount
+                """
+            )
+        ).all()
 
     assert rows == [
         (
@@ -449,6 +484,22 @@ def test_alembic_upgrade_marks_legacy_free_delivery_policy_done_and_creates_octo
             0,
             120000,
             None,
+            "2026-10-05 00:00:00.000000",
+        ),
+    ]
+    assert uby_rows == [
+        (
+            "Lagos free delivery Oct 5-10",
+            1,
+            100000,
+            "2026-10-05 00:00:00.000000",
+            "2026-10-10 23:59:59.000000",
+        ),
+        (
+            "Disabled UBY 120k free delivery",
+            0,
+            120000,
+            "2026-08-31T23:00:00+00:00",
             "2026-10-05 00:00:00.000000",
         ),
     ]
