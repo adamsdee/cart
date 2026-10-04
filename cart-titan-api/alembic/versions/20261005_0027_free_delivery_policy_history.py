@@ -1,7 +1,7 @@
-"""allow historical free delivery policies
+"""create October free delivery campaign
 
 Revision ID: 20261005_0027
-Revises: 20260928_0026
+Revises: 20261004_0027
 Create Date: 2026-10-05 12:00:00.000000
 """
 
@@ -18,7 +18,7 @@ from sqlalchemy import inspect
 
 
 revision: str = "20261005_0027"
-down_revision: str | Sequence[str] | None = "20260928_0026"
+down_revision: str | Sequence[str] | None = "20261004_0027"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
