@@ -26,7 +26,7 @@ jobs:
           set -euo pipefail
           cd "${DEPLOY_ROOT}"
           COMPOSE_FILE="docker-compose.cart-titan.runtime.yml"
-          SQL="select 'total_orders', count(*) from order_operation; select 'orders_by_status', current_status, count(*) from order_operation group by current_status order by current_status; select 'orders_by_channel', channel_code, count(*) from order_operation group by channel_code order by channel_code; select 'orders_by_storefront', storefront_code, count(*) from order_operation group by storefront_code order by storefront_code;"
+          SQL="select 'alembic_version', version_num from alembic_version; select 'free_delivery_policy', store_code, channel_code, policy_name, is_enabled, threshold_amount, effective_from, effective_to from free_delivery_policy where store_code = 'uby' order by created_at; select 'total_orders', count(*) from order_operation; select 'orders_by_status', current_status, count(*) from order_operation group by current_status order by current_status; select 'orders_by_channel', channel_code, count(*) from order_operation group by channel_code order by channel_code; select 'orders_by_storefront', storefront_code, count(*) from order_operation group by storefront_code order by storefront_code;"
           docker compose --env-file stack.env -f "${COMPOSE_FILE}" exec -T cart-titan-postgres \
             sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -Atc "$1"' sh "${SQL}" \
             | sed "s/^/${LABEL}|/"
