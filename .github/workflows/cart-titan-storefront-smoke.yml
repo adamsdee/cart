@@ -202,7 +202,7 @@ jobs:
                   "channel": "woocommerce",
                   "store_code": "uby",
                   "currency": "NGN",
-                  "requested_at": "2026-08-27T10:30:00+01:00",
+                  "requested_at": "2026-10-06T10:00:00+01:00",
                   "cart": {"subtotal_amount": 140000, "discounted_subtotal_amount": 120000, "lines": []},
                   "customer_context": {
                       "country_code": "NG",
