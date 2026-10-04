@@ -377,3 +377,78 @@ def test_alembic_upgrade_canonicalizes_store_scope_and_clears_rule_table_channel
     assert price_rule_row == ("buybetter_shopify", None)
     assert audit_row == ("buybetter_shopify", "shopify")
     assert trr_row == ("trr", None)
+
+
+def test_alembic_upgrade_marks_legacy_free_delivery_policy_done_and_creates_october_campaign(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    db_path = tmp_path / "cart_titan_free_delivery.db"
+    monkeypatch.setenv("CART_TITAN_DATABASE_URL", f"sqlite:///{db_path}")
+    config = Config("alembic.ini")
+    config.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
+
+    command.upgrade(config, "20260827_0020")
+
+    engine = create_engine(f"sqlite:///{db_path}")
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                """
+                INSERT INTO free_delivery_policy (
+                    id, created_at, updated_at, store_code, channel_code, policy_name, is_enabled,
+                    threshold_amount, currency_code, effective_from, effective_to, updated_by, notes
+                ) VALUES (
+                    '00000000-0000-0000-0000-000000000301',
+                    '2026-08-27T12:00:00+00:00',
+                    '2026-08-27T12:00:00+00:00',
+                    'trr',
+                    'woocommerce',
+                    'Legacy 120k free delivery',
+                    1,
+                    120000.00,
+                    'NGN',
+                    NULL,
+                    NULL,
+                    'ops',
+                    NULL
+                )
+                """
+            )
+        )
+
+    command.upgrade(config, "head")
+
+    inspector = inspect(engine)
+    assert "uq_free_delivery_policy_store_channel" not in {
+        constraint["name"] for constraint in inspector.get_unique_constraints("free_delivery_policy")
+    }
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                """
+                SELECT policy_name, is_enabled, threshold_amount, effective_from, effective_to
+                  FROM free_delivery_policy
+                 WHERE store_code = 'trr'
+                   AND channel_code = 'woocommerce'
+                 ORDER BY threshold_amount
+                """
+            )
+        ).all()
+
+    assert rows == [
+        (
+            "Lagos free delivery Oct 5-10",
+            1,
+            100000,
+            "2026-10-05 00:00:00.000000",
+            "2026-10-10 23:59:59.000000",
+        ),
+        (
+            "Legacy 120k free delivery",
+            0,
+            120000,
+            None,
+            "2026-10-05 00:00:00.000000",
+        ),
+    ]

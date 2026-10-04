@@ -361,10 +361,38 @@ def test_settings_admin_can_save_free_delivery_policy() -> None:
         assert saved.json()["threshold_amount"] == "120000.00"
         assert saved.json()["updated_by"] == "ops1@buybetter.ng"
 
+        campaign = client.patch(
+            "/settings/free-delivery-policy",
+            json={
+                "policy_name": "Lagos free delivery campaign",
+                "store_code": "trr",
+                "channel_code": "woocommerce",
+                "is_enabled": True,
+                "threshold_amount": "100000.00",
+                "currency_code": "NGN",
+                "effective_from": "2026-10-05T00:00:00+01:00",
+                "effective_to": "2026-10-10T23:59:59+01:00",
+                "notes": "Free delivery in Lagos from Monday 5 to Saturday 10 October.",
+            },
+        )
+
+        assert campaign.status_code == 200
+        assert campaign.json()["policy_name"] == "Lagos free delivery campaign"
+        assert campaign.json()["is_enabled"] is True
+        assert campaign.json()["threshold_amount"] == "100000.00"
+
         listed = client.get("/settings/free-delivery-policy")
         assert listed.status_code == 200
-        assert listed.json()["total"] == 1
-        assert listed.json()["items"][0]["channel_code"] == "woocommerce"
+        assert listed.json()["total"] == 2
+        items = listed.json()["items"]
+        old_policy = next(item for item in items if item["policy_name"] == "TRR free delivery")
+        new_policy = next(item for item in items if item["policy_name"] == "Lagos free delivery campaign")
+        assert old_policy["is_enabled"] is False
+        assert old_policy["threshold_amount"] == "120000.00"
+        assert old_policy["effective_to"].startswith("2026-10-05T00:00:00")
+        assert old_policy["lifecycle_status"] == "done"
+        assert new_policy["is_enabled"] is True
+        assert new_policy["threshold_amount"] == "100000.00"
 
 
 def test_pricing_rule_create_canonicalizes_legacy_extreme_to_extended() -> None:

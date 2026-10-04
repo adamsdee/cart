@@ -422,7 +422,7 @@ def _apply_free_delivery_threshold(
 
 
 def _resolve_free_delivery_decision(snapshot, *, requested_at: datetime) -> FreeDeliveryDecision:
-    policy = _preferred_free_delivery_policy(snapshot.free_delivery_policies, channel_code=snapshot.channel_code)
+    policy = _preferred_free_delivery_policy(snapshot.free_delivery_policies, channel_code=snapshot.channel_code, requested_at=requested_at)
     if policy is not None:
         inactive_reason = _free_delivery_policy_inactive_reason(policy, requested_at)
         return FreeDeliveryDecision(
@@ -444,14 +444,28 @@ def _resolve_free_delivery_decision(snapshot, *, requested_at: datetime) -> Free
     )
 
 
-def _preferred_free_delivery_policy(policies: tuple[FreeDeliveryPolicy, ...], *, channel_code: str | None) -> FreeDeliveryPolicy | None:
+def _preferred_free_delivery_policy(
+    policies: tuple[FreeDeliveryPolicy, ...],
+    *,
+    channel_code: str | None,
+    requested_at: datetime,
+) -> FreeDeliveryPolicy | None:
     if not policies:
         return None
     normalized_channel = str(channel_code or "").strip().lower() or None
+    scoped_policies = [
+        policy
+        for policy in policies
+        if policy.channel_code is None or (normalized_channel is not None and policy.channel_code == normalized_channel)
+    ]
+    if not scoped_policies:
+        return None
     sorted_policies = sorted(
-        policies,
+        scoped_policies,
         key=lambda policy: (
             0 if normalized_channel and policy.channel_code == normalized_channel else 1,
+            0 if _free_delivery_policy_inactive_reason(policy, requested_at) is None else 1,
+            -_datetime_timestamp(policy.effective_from),
             -_datetime_timestamp(policy.updated_at),
             -_datetime_timestamp(policy.created_at),
         ),

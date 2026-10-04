@@ -315,7 +315,7 @@ ABUJA_FEZ_LOCKER_PRICING_RULES: tuple[dict, ...] = tuple(
         "area_label": spec["area_label"],
         "fulfillment_method_code": "locker_pickup",
         "service_level_code": None,
-        "customer_charge_amount": Decimal("3500.00"),
+        "customer_charge_amount": Decimal("2500.00"),
         "currency_code": "NGN",
         "priority": 100,
         "approval_status": "approved",

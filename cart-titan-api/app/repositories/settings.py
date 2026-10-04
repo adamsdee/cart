@@ -45,15 +45,21 @@ def list_free_delivery_policies(db: Session) -> list[FreeDeliveryPolicy]:
     stmt: Select[tuple[FreeDeliveryPolicy]] = select(FreeDeliveryPolicy).order_by(
         FreeDeliveryPolicy.store_code.asc(),
         FreeDeliveryPolicy.channel_code.asc().nulls_first(),
+        FreeDeliveryPolicy.effective_from.desc().nulls_last(),
+        FreeDeliveryPolicy.created_at.desc(),
     )
     return list(db.scalars(stmt))
+
+
+def get_free_delivery_policy_by_id(db: Session, policy_id: UUID) -> FreeDeliveryPolicy | None:
+    return db.get(FreeDeliveryPolicy, policy_id)
 
 
 def get_free_delivery_policy(db: Session, *, store_code: str, channel_code: str | None) -> FreeDeliveryPolicy | None:
     stmt: Select[tuple[FreeDeliveryPolicy]] = select(FreeDeliveryPolicy).where(
         FreeDeliveryPolicy.store_code == store_code,
         FreeDeliveryPolicy.channel_code.is_(None) if channel_code is None else FreeDeliveryPolicy.channel_code == channel_code,
-    )
+    ).order_by(FreeDeliveryPolicy.effective_from.desc().nulls_last(), FreeDeliveryPolicy.created_at.desc())
     return db.scalar(stmt)
 
 
