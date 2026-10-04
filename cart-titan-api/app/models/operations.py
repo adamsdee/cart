@@ -313,7 +313,6 @@ class DeliveryPriceRule(TimestampMixin, UUIDPrimaryKeyMixin, Base):
 
 class FreeDeliveryPolicy(TimestampMixin, UUIDPrimaryKeyMixin, Base):
     __tablename__ = "free_delivery_policy"
-    __table_args__ = (UniqueConstraint("store_code", "channel_code", name="uq_free_delivery_policy_store_channel"),)
 
     store_code: Mapped[str] = mapped_column(String(80), nullable=False)
     channel_code: Mapped[str | None] = mapped_column(String(80), nullable=True)

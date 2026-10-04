@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import datetime
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
@@ -225,19 +226,29 @@ def _seed_quote_foundation(session: Session) -> None:
     session.commit()
 
 
-def _seed_free_delivery_policy(session: Session, *, is_enabled: bool = True, threshold_amount: str = "120000.00") -> None:
-    session.add(
-        FreeDeliveryPolicy(
-            store_code="trr",
-            channel_code="woocommerce",
-            policy_name="TRR free delivery threshold",
-            is_enabled=is_enabled,
-            threshold_amount=Decimal(threshold_amount),
-            currency_code="NGN",
-            updated_by="test",
-        ),
+def _seed_free_delivery_policy(
+    session: Session,
+    *,
+    is_enabled: bool = True,
+    threshold_amount: str = "120000.00",
+    policy_name: str = "TRR free delivery threshold",
+    effective_from: str | None = None,
+    effective_to: str | None = None,
+) -> FreeDeliveryPolicy:
+    policy = FreeDeliveryPolicy(
+        store_code="trr",
+        channel_code="woocommerce",
+        policy_name=policy_name,
+        is_enabled=is_enabled,
+        threshold_amount=Decimal(threshold_amount),
+        currency_code="NGN",
+        effective_from=datetime.fromisoformat(effective_from) if effective_from else None,
+        effective_to=datetime.fromisoformat(effective_to) if effective_to else None,
+        updated_by="test",
     )
+    session.add(policy)
     session.commit()
+    return policy
 
 
 def test_storefront_woo_quotes_requires_storefront_secret() -> None:
@@ -391,6 +402,49 @@ def test_storefront_woo_quotes_applies_free_delivery_at_settings_threshold() -> 
         assert standard["metadata"]["delivery_discount_reason"] == "order_subtotal_threshold"
         assert standard["metadata"]["free_delivery_policy_source"] == "settings"
         assert standard["metadata"]["free_delivery_policy_enabled"] is True
+        assert standard["metadata"]["free_delivery_inactive_reason"] is None
+
+
+def test_storefront_woo_quotes_prefers_active_campaign_over_done_free_delivery_policy() -> None:
+    with _build_session() as session:
+        _seed_quote_foundation(session)
+        _seed_free_delivery_policy(
+            session,
+            is_enabled=False,
+            threshold_amount="120000.00",
+            policy_name="Done 120k threshold",
+            effective_to="2026-10-05T00:00:00+01:00",
+        )
+        active_policy = _seed_free_delivery_policy(
+            session,
+            is_enabled=True,
+            threshold_amount="100000.00",
+            policy_name="Lagos free delivery campaign",
+            effective_from="2026-10-05T00:00:00+01:00",
+            effective_to="2026-10-10T23:59:59+01:00",
+        )
+        client = _client(session)
+        client.headers.update({"Authorization": "Bearer storefront-secret"})
+
+        response = client.post(
+            "/api/v1/storefront/woo/quotes",
+            json={
+                "channel": "woocommerce",
+                "store_code": "trr",
+                "currency": "NGN",
+                "requested_at": "2026-10-06T10:00:00+01:00",
+                "cart": {"subtotal_amount": 100000, "discounted_subtotal_amount": 100000, "lines": []},
+                "customer_context": {"country_code": "NG", "state_code": "LA", "city_name": "Agungi"},
+                "fulfillment_intent": {"mode": "delivery"},
+            },
+        )
+
+        assert response.status_code == 200
+        standard = next(option for option in response.json()["options"] if option["option_code"] == "delivery.standard.agungi")
+        assert standard["checkout_delivery_charge_amount"] == 0
+        assert standard["metadata"]["free_delivery_applied"] is True
+        assert standard["metadata"]["free_delivery_threshold_amount"] == "100000.00"
+        assert standard["metadata"]["free_delivery_policy_id"] == str(active_policy.id)
         assert standard["metadata"]["free_delivery_inactive_reason"] is None
 
 

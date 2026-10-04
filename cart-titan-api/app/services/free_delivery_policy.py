@@ -1,13 +1,14 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
+from uuid import UUID
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.models.operations import FreeDeliveryPolicy
-from app.repositories.settings import create_free_delivery_policy, get_free_delivery_policy, list_free_delivery_policies
+from app.repositories.settings import create_free_delivery_policy, get_free_delivery_policy_by_id, list_free_delivery_policies
 from app.services.storefront_config_cache import invalidate_storefront_config_cache
 from app.services.storefront_scope import STORE_OPTIONS, STORE_VALUES
 from app.services.token_auth import AuthContext
@@ -52,7 +53,7 @@ def upsert_free_delivery_policy(db: Session, *, auth: AuthContext, payload: dict
     if threshold_amount <= Decimal("0"):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="threshold_amount must be greater than zero")
 
-    policy = get_free_delivery_policy(db, store_code=store_code, channel_code=channel_code)
+    policy = _policy_from_payload_id(db, payload)
     if policy is None:
         policy = create_free_delivery_policy(
             db,
@@ -61,6 +62,11 @@ def upsert_free_delivery_policy(db: Session, *, auth: AuthContext, payload: dict
                 channel_code=channel_code,
                 threshold_amount=threshold_amount,
             ),
+        )
+    elif policy.store_code != store_code or policy.channel_code != channel_code:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="policy id does not match store_code/channel_code",
         )
 
     policy.policy_name = _optional_text(payload.get("policy_name")) or "Free delivery threshold"
@@ -73,6 +79,8 @@ def upsert_free_delivery_policy(db: Session, *, auth: AuthContext, payload: dict
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="effective_to must be after effective_from")
     policy.updated_by = auth.email
     policy.notes = _optional_text(payload.get("notes"))
+    if policy.is_enabled:
+        _retire_superseded_enabled_policies(db, policy=policy, auth=auth)
 
     db.commit()
     db.refresh(policy)
@@ -93,7 +101,57 @@ def _serialize_policy(policy: FreeDeliveryPolicy) -> dict:
         "effective_to": policy.effective_to.isoformat() if policy.effective_to else None,
         "updated_by": policy.updated_by,
         "notes": policy.notes,
+        "lifecycle_status": _policy_lifecycle_status(policy),
     }
+
+
+def _policy_from_payload_id(db: Session, payload: dict) -> FreeDeliveryPolicy | None:
+    raw_policy_id = payload.get("policy_id") or payload.get("id")
+    if raw_policy_id in (None, ""):
+        return None
+    try:
+        policy_id = UUID(str(raw_policy_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="policy_id must be a valid UUID") from exc
+    policy = get_free_delivery_policy_by_id(db, policy_id)
+    if policy is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="free delivery policy not found")
+    return policy
+
+
+def _retire_superseded_enabled_policies(db: Session, *, policy: FreeDeliveryPolicy, auth: AuthContext) -> None:
+    now = datetime.now(UTC)
+    retired_at = policy.effective_from or now
+    for candidate in list_free_delivery_policies(db):
+        if candidate.id == policy.id:
+            continue
+        if candidate.store_code != policy.store_code or candidate.channel_code != policy.channel_code:
+            continue
+        if not candidate.is_enabled:
+            continue
+        candidate.is_enabled = False
+        if candidate.effective_to is None or _aware_datetime(candidate.effective_to) > _aware_datetime(retired_at):
+            candidate.effective_to = retired_at
+        candidate.updated_by = auth.email
+
+
+def _policy_lifecycle_status(policy: FreeDeliveryPolicy) -> str:
+    now = datetime.now(UTC)
+    if policy.is_enabled:
+        if policy.effective_from and now < _aware_datetime(policy.effective_from):
+            return "scheduled"
+        if policy.effective_to and now > _aware_datetime(policy.effective_to):
+            return "expired"
+        return "active"
+    if policy.effective_to is not None:
+        return "done"
+    return "disabled"
+
+
+def _aware_datetime(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value
 
 
 def _required_slug(value, field_name: str) -> str:
