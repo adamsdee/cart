@@ -27,7 +27,7 @@ import { dateTime, money, titleCase } from "../../shared/formatting/format";
 import { ErrorState, LoadingState } from "../../shared/ui/StateViews";
 import { canFinanceLane, hasPermission } from "../../app/access";
 import { useAuth } from "../../shared/auth/AuthContext";
-import { getPrintBlockReason, getPrintReadiness, openPackingSlipPdf } from "../../shared/orders/packingSlips";
+import { getPrintBlockReason, getPrintReadiness, openPackingSlipPdf, type PackingSlipFormat } from "../../shared/orders/packingSlips";
 import { CloseableDetails } from "../../shared/ui/CloseableDetails";
 
 type Props = {
@@ -319,10 +319,10 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     },
   });
   const printMutation = useMutation({
-    mutationFn: async (detail: OrderDetail) => {
+    mutationFn: async ({ detail, packingSlipFormat = "letter" }: { detail: OrderDetail; packingSlipFormat?: PackingSlipFormat }) => {
       const blockedReason = getPrintBlockReason(detail);
       if (blockedReason) throw new Error(`${detail.external_order_ref} cannot be printed: ${blockedReason}`);
-      await openPackingSlipPdf([detail.id], "Single slip printed");
+      await openPackingSlipPdf([detail.id], "Single slip printed", packingSlipFormat);
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["orders", orderId] });
@@ -379,6 +379,16 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const Wrapper = variant === "page" ? "section" : "aside";
 
   const workflowActions = [
+    can("print_batch.create") && !getPrintBlockReason(detail) ? (
+      <button
+        key="print-thermal"
+        className="dub-button dub-button-outline order-detail-menu-action"
+        type="button"
+        onClick={() => printMutation.mutate({ detail, packingSlipFormat: "thermal_4x6" })}
+      >
+        Print 4x6 label
+      </button>
+    ) : null,
     detail.current_status === "ready_to_pack" && can("order.pack.mark") ? (
       <button key="mark-picked" className="dub-button dub-button-primary order-detail-menu-action" type="button" onClick={() => postAction(`/orders/${detail.id}/mark-picked`, { note: "Packed by picker and sent for QC" })}>
         Mark picked
@@ -459,7 +469,8 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
             <div className="order-detail-menu-group">
               <p className="order-detail-menu-label">Packing slip</p>
               <div className="order-detail-menu-stack">
-                <button className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => printMutation.mutate(detail)}>Reprint slip</button>
+                <button className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => printMutation.mutate({ detail })}>Reprint slip</button>
+                <button className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => printMutation.mutate({ detail, packingSlipFormat: "thermal_4x6" })}>Reprint 4x6 label</button>
               </div>
             </div>
           ) : null}
@@ -774,7 +785,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
         title: printReadiness.reason || undefined,
         disabled: printMutation.isPending || printReadiness.state === "blocked",
         icon: Printer,
-        onClick: () => printMutation.mutate(detail),
+        onClick: () => printMutation.mutate({ detail }),
       };
     }
     if (detail.current_status === "ready_to_pack" && can("order.pack.mark")) {

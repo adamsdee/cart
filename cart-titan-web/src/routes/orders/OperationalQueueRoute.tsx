@@ -10,7 +10,7 @@ import { DataTable } from "../../shared/ui/DataTable";
 import { ErrorState, LoadingState } from "../../shared/ui/StateViews";
 import { hasPermission } from "../../app/access";
 import { useAuth } from "../../shared/auth/AuthContext";
-import { getPrintBlockReason, openPackingSlipPdf } from "../../shared/orders/packingSlips";
+import { getPrintBlockReason, openPackingSlipPdf, type PackingSlipFormat } from "../../shared/orders/packingSlips";
 import { CloseableDetails, closeContainingDetails } from "../../shared/ui/CloseableDetails";
 
 type QueueKind = "orders" | "logistics" | "finance";
@@ -296,7 +296,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   }, [params, search, searchDraft, setParams]);
 
   const printMutation = useMutation({
-    mutationFn: async (ids: string[]) => {
+    mutationFn: async ({ ids, packingSlipFormat = "letter" }: { ids: string[]; packingSlipFormat?: PackingSlipFormat }) => {
       const blocked = ids
         .map((id) => visibleRows.find((row) => row.id === id))
         .map((order) => ({ order, reason: getPrintBlockReason(order) }))
@@ -304,7 +304,11 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
       if (blocked) {
         throw new Error(`${blocked.order?.external_order_ref || "Order"} cannot be printed: ${blocked.reason}`);
       }
-      await openPackingSlipPdf(ids, ids.length === 1 ? "Single slip printed" : "Batch printed from Cart Titan");
+      await openPackingSlipPdf(
+        ids,
+        ids.length === 1 ? "Single slip printed" : "Batch printed from Cart Titan",
+        packingSlipFormat,
+      );
     },
     onSuccess: async () => {
       setSelected(new Set());
@@ -386,7 +390,18 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
         disabled,
         onRun: (target) => {
           closeContainingDetails(target);
-          printMutation.mutate(selectedRows.map((row) => row.id));
+          printMutation.mutate({ ids: selectedRows.map((row) => row.id) });
+        },
+      });
+      actions.push({
+        label: "Print 4x6 labels",
+        disabled,
+        onRun: (target) => {
+          closeContainingDetails(target);
+          printMutation.mutate({
+            ids: selectedRows.map((row) => row.id),
+            packingSlipFormat: "thermal_4x6",
+          });
         },
       });
     }

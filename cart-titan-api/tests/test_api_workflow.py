@@ -29,7 +29,13 @@ from app.models import (
 from app.repositories.operations import create_handover_record as repo_create_handover_record
 from app.services.auth_bootstrap import bootstrap_auth
 from app.services.passwords import hash_password
-from app.services.packing_slips import _qr_payload_for_order, _service_label, _ship_to_lines, _wrap_text
+from app.services.packing_slips import (
+    _page_size_for_format,
+    _qr_payload_for_order,
+    _service_label,
+    _ship_to_lines,
+    _wrap_text,
+)
 from app.services.source_reconciliation import SourceReconciliationResult
 
 
@@ -955,6 +961,7 @@ def test_packing_slip_pdf_view_does_not_advance_workflow() -> None:
         assert response.status_code == 200
         assert response.headers["content-type"] == "application/pdf"
         assert response.headers["x-cart-titan-packing-slip-count"] == "1"
+        assert response.headers["x-cart-titan-packing-slip-format"] == "letter"
         assert float(response.headers["x-cart-titan-packing-slip-generation-ms"]) >= 0
         assert response.content.startswith(b"%PDF")
 
@@ -1012,13 +1019,17 @@ def test_packing_slip_ship_to_lines_use_pickup_location_address_for_pickup_order
         assert "Customer Home Address" not in lines
 
 
-def test_packing_slip_qr_payload_is_external_order_ref_for_search_scanners() -> None:
+def test_packing_slip_qr_payload_is_protected_order_detail_url() -> None:
     with _build_session() as session:
         operation = _seed_foundation(session)
         operation.external_order_ref = "526679"
         session.commit()
 
-        assert _qr_payload_for_order(operation) == "526679"
+        payload = _qr_payload_for_order(operation, app_base_url="https://orders.example.test/")
+
+        assert payload == f"https://orders.example.test/orders/{operation.id}"
+        assert "526679" not in payload
+        assert "token" not in payload.lower()
 
 
 def test_packing_slip_item_names_are_wrapped_inside_item_column() -> None:
@@ -1055,6 +1066,29 @@ def test_packing_slip_pdf_print_can_record_batch_and_advance_workflow() -> None:
         assert detail.status_code == 200
         assert detail.json()["current_status"] == "ready_to_pack"
         assert len(detail.json()["print_batch_ids"]) == 1
+
+
+def test_packing_slip_pdf_can_render_brother_4x6_format() -> None:
+    assert tuple(round(value, 2) for value in _page_size_for_format("thermal_4x6")) == (288.0, 432.0)
+
+    with _build_session() as session:
+        operation = _seed_foundation(session)
+        processor = _client_with_seed(session)
+        _login(processor, "processor@buybetter.ng")
+
+        response = processor.post(
+            "/orders/packing-slips/pdf",
+            json={
+                "order_operation_ids": [str(operation.id)],
+                "record_print_batch": False,
+                "packing_slip_format": "thermal_4x6",
+            },
+        )
+
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/pdf"
+        assert response.headers["x-cart-titan-packing-slip-format"] == "thermal_4x6"
+        assert response.content.startswith(b"%PDF")
 
 
 def test_packing_slip_pdf_print_allows_progressed_ready_order_without_existing_batch() -> None:

@@ -560,8 +560,33 @@ describe("route-owned Cart Titan frontend", () => {
     fireEvent.click(screen.getByRole("button", { name: "Print slip" }));
 
     await waitFor(() => {
-      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
-      expect(calls.some((url) => url.endsWith("/orders/packing-slips/pdf"))).toBe(true);
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
+      const packingSlipCall = calls.find(([input]) => String(input).endsWith("/orders/packing-slips/pdf"));
+      expect(packingSlipCall).toBeTruthy();
+      expect(JSON.parse(String((packingSlipCall?.[1] as RequestInit).body))).toMatchObject({
+        order_operation_ids: [orderId],
+        packing_slip_format: "letter",
+      });
+    });
+  });
+
+  it("keeps the 4x6 packing label action wired to the backend route", async () => {
+    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, current_status: "needs_printing" });
+    renderRoute("/orders");
+
+    fireEvent.click(await screen.findByText("BB-100"));
+    expect((await screen.findAllByText("Ada Buyer")).length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Print 4x6 label" }));
+
+    await waitFor(() => {
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
+      const packingSlipCall = calls.find(([input]) => String(input).endsWith("/orders/packing-slips/pdf"));
+      expect(packingSlipCall).toBeTruthy();
+      expect(JSON.parse(String((packingSlipCall?.[1] as RequestInit).body))).toMatchObject({
+        order_operation_ids: [orderId],
+        packing_slip_format: "thermal_4x6",
+      });
     });
   });
 
@@ -610,6 +635,7 @@ describe("route-owned Cart Titan frontend", () => {
     fireEvent.click(screen.getByLabelText("Select all visible rows"));
     fireEvent.click(screen.getByText("More actions"));
     expect(screen.getByRole("button", { name: /Print selected/i })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /Print 4x6 labels/i })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
 
     fireEvent.click(screen.getByRole("button", { name: /Quick pick scan/i }));

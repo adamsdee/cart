@@ -11,18 +11,21 @@ from reportlab.graphics.barcode.qr import QrCodeWidget
 from reportlab.graphics.shapes import Drawing
 from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import letter
-from reportlab.lib.units import mm
+from reportlab.lib.units import inch, mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.models.operations import OrderOperation
 from app.repositories.operations import get_order_operation_context
 from app.services.service_levels import canonical_service_level_code
 
 
-PAGE_WIDTH, PAGE_HEIGHT = letter
+LETTER_PAGE_SIZE = letter
+THERMAL_4X6_PAGE_SIZE = (4 * inch, 6 * inch)
+PAGE_WIDTH, PAGE_HEIGHT = LETTER_PAGE_SIZE
 PAGE_MARGIN_X = 13 * mm
 PAGE_MARGIN_Y = 11 * mm
 CONTENT_WIDTH = PAGE_WIDTH - (PAGE_MARGIN_X * 2)
@@ -71,6 +74,8 @@ QR_INSTRUCTION_LINES = (
 def generate_packing_slips_pdf(
     db: Session,
     order_operation_ids: list[UUID],
+    *,
+    packing_slip_format: str = "letter",
 ) -> bytes:
     order_ids = [
         order_id
@@ -98,10 +103,11 @@ def generate_packing_slips_pdf(
         contexts.append(context)
 
     buffer = BytesIO()
+    page_size = _page_size_for_format(packing_slip_format)
 
     pdf = canvas.Canvas(
         buffer,
-        pagesize=(PAGE_WIDTH, PAGE_HEIGHT),
+        pagesize=page_size,
     )
 
     pdf.setTitle("Cart Titan Packing Slips")
@@ -109,11 +115,10 @@ def generate_packing_slips_pdf(
     pdf.setSubject("Packing slips")
 
     for index, context in enumerate(contexts):
-        _draw_order(
-            pdf,
-            context.operation,
-            context.lines,
-        )
+        if packing_slip_format == "thermal_4x6":
+            _draw_order_thermal_4x6(pdf, context.operation, context.lines)
+        else:
+            _draw_order(pdf, context.operation, context.lines)
 
         if index < len(contexts) - 1:
             pdf.showPage()
@@ -121,6 +126,14 @@ def generate_packing_slips_pdf(
     pdf.save()
 
     return buffer.getvalue()
+
+
+def _page_size_for_format(
+    packing_slip_format: str,
+) -> tuple[float, float]:
+    if packing_slip_format == "thermal_4x6":
+        return THERMAL_4X6_PAGE_SIZE
+    return LETTER_PAGE_SIZE
 
 
 def _draw_order(
@@ -244,6 +257,157 @@ def _draw_order(
         operation=operation,
         lines=lines,
     )
+
+
+def _draw_order_thermal_4x6(
+    pdf: canvas.Canvas,
+    operation: OrderOperation,
+    lines,
+) -> None:
+    page_width, page_height = THERMAL_4X6_PAGE_SIZE
+    margin_x = 5 * mm
+    margin_y = 5 * mm
+    content_width = page_width - (margin_x * 2)
+    top = page_height - margin_y
+    bottom_limit = margin_y + 12 * mm
+
+    order_date = _format_date(_as_lagos_datetime(operation.placed_at or operation.created_at))
+    service_label = _service_label(
+        operation.service_level_code,
+        operation.route_code,
+        coverage_code=operation.coverage_code,
+        state_code=operation.state_code,
+        pickup_location_code=operation.pickup_location_code,
+        pickup_location_label=operation.pickup_location_label,
+    )
+    item_count = sum(int(line.quantity_ordered or 0) for line in lines)
+
+    def draw_page_header(page_label: str | None = None) -> float:
+        pdf.setFillColor(TEXT_COLOR)
+        pdf.setFont("Helvetica-Bold", 11)
+        pdf.drawString(margin_x, top - 3 * mm, "BuyBetter")
+        pdf.setFont("Helvetica-Bold", 9.5)
+        pdf.drawString(margin_x, top - 9 * mm, "PACKING SLIP")
+
+        external_ref = _clean_text(operation.external_order_ref) or str(operation.id)
+        pdf.setFont("Helvetica-Bold", 14)
+        _draw_fit_text(
+            pdf,
+            f"#{external_ref}",
+            x=margin_x,
+            y=top - 18 * mm,
+            max_width=content_width - 35 * mm,
+            font_name="Helvetica-Bold",
+            font_size=14,
+            min_font_size=9,
+        )
+
+        _draw_qr(
+            pdf,
+            _qr_payload_for_order(operation),
+            page_width - margin_x - 27 * mm,
+            top - 28 * mm,
+            27 * mm,
+        )
+
+        details = [
+            service_label,
+            order_date,
+            f"{item_count} item{'s' if item_count != 1 else ''}",
+        ]
+        if page_label:
+            details.append(page_label)
+        pdf.setFillColor(MUTED_TEXT_COLOR)
+        pdf.setFont("Helvetica", 7.8)
+        detail_y = top - 25 * mm
+        for detail in details:
+            _draw_fit_text(
+                pdf,
+                detail,
+                x=margin_x,
+                y=detail_y,
+                max_width=content_width - 34 * mm,
+                font_name="Helvetica",
+                font_size=7.8,
+                min_font_size=6.4,
+            )
+            detail_y -= 4 * mm
+
+        pdf.setStrokeColor(HEADER_BLOCK_BORDER)
+        pdf.setLineWidth(0.8)
+        pdf.line(margin_x, top - 33 * mm, page_width - margin_x, top - 33 * mm)
+        return top - 39 * mm
+
+    def draw_table_header(y: float) -> float:
+        pdf.setFillColor(LIGHT_FILL)
+        pdf.rect(margin_x, y - 7 * mm, content_width, 7 * mm, stroke=0, fill=1)
+        pdf.setFillColor(TEXT_COLOR)
+        pdf.setFont("Helvetica-Bold", 7.2)
+        pdf.drawString(margin_x + 2 * mm, y - 4.8 * mm, "Item")
+        pdf.drawRightString(page_width - margin_x - 2 * mm, y - 4.8 * mm, "Qty")
+        return y - 9 * mm
+
+    y = draw_page_header()
+    ship_to_lines = _ship_to_lines(operation)
+    pdf.setFillColor(TEXT_COLOR)
+    pdf.setFont("Helvetica-Bold", 8)
+    pdf.drawString(margin_x, y, "Ship To")
+    y -= 4.5 * mm
+    for line in ship_to_lines[:5]:
+        wrapped = _wrap_text(line, max_width=content_width, font_name="Helvetica", font_size=7.3, max_lines=2)
+        pdf.setFillColor(TEXT_COLOR)
+        pdf.setFont("Helvetica", 7.3)
+        for text in wrapped:
+            pdf.drawString(margin_x, y, text)
+            y -= 3.6 * mm
+    y -= 1.5 * mm
+
+    pdf.setStrokeColor(LIGHT_BORDER)
+    pdf.setLineWidth(0.5)
+    pdf.line(margin_x, y, page_width - margin_x, y)
+    y -= 4 * mm
+    y = draw_table_header(y)
+
+    for row_index, line in enumerate(lines, start=1):
+        row_height = 11 * mm
+        name = line.product_name_snapshot or "Unnamed item"
+        variant = _clean_text(line.variant_name_snapshot)
+        sku = _clean_text(line.sku)
+        item_lines = _wrap_text(
+            f"{name} {variant or ''}".strip(),
+            max_width=content_width - 18 * mm,
+            font_name="Helvetica-Bold",
+            font_size=7.1,
+            max_lines=2,
+        )
+
+        if y - row_height < bottom_limit:
+            pdf.showPage()
+            y = draw_page_header(page_label="continued")
+            y = draw_table_header(y)
+
+        pdf.setFillColor(TEXT_COLOR)
+        pdf.setFont("Helvetica-Bold", 7.1)
+        for text_index, text in enumerate(item_lines):
+            pdf.drawString(margin_x + 2 * mm, y - (text_index * 3.7 * mm), text)
+
+        pdf.setFillColor(MUTED_TEXT_COLOR)
+        pdf.setFont("Helvetica", 6.8)
+        if sku:
+            pdf.drawString(margin_x + 2 * mm, y - 7.4 * mm, sku)
+
+        pdf.setFillColor(TEXT_COLOR)
+        pdf.setFont("Helvetica-Bold", 9)
+        pdf.drawRightString(page_width - margin_x - 2 * mm, y - 2.4 * mm, str(int(line.quantity_ordered or 0)))
+
+        pdf.setStrokeColor(LIGHT_BORDER)
+        pdf.setLineWidth(0.4)
+        pdf.line(margin_x, y - row_height + 1.5 * mm, page_width - margin_x, y - row_height + 1.5 * mm)
+        y -= row_height
+
+    pdf.setFillColor(MUTED_TEXT_COLOR)
+    pdf.setFont("Helvetica", 6.8)
+    pdf.drawString(margin_x, margin_y + 4 * mm, "Scan QR to open the protected Cart Titan order detail.")
 
 
 def _draw_header(
@@ -1005,11 +1169,11 @@ def _draw_qr(
 
 def _qr_payload_for_order(
     operation: OrderOperation,
+    *,
+    app_base_url: str | None = None,
 ) -> str:
-    external_ref = _clean_text(
-        operation.external_order_ref
-    )
-    return external_ref or str(operation.id)
+    base_url = _clean_text(app_base_url) or _clean_text(get_settings().app_base_url) or "https://orders.buybetter.ng"
+    return f"{base_url.rstrip('/')}/orders/{operation.id}"
 
 
 def _draw_logo(

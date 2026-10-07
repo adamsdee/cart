@@ -203,6 +203,16 @@ Child tickets:
 - [CT-017.6 Repair customer comms retry and replay bridge](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-017.6-repair-customer-comms-retry-and-replay-bridge.md:1)
 - [CT-017.7 Add customer-service order summary surface](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-017.7-add-customer-service-order-summary-surface.md:1)
 
+### `CT-018` Cart Titan operational handover hardening
+
+- status: implemented locally on `2026-10-08`; packing-slip QR now targets protected Cart Titan order detail URLs and the existing PDF endpoint supports explicit Letter or Brother QL-1110NWB 4x6 output
+- [Cart Titan Packing Slip QR And Thermal Label Wayfinder](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/roadmap/Cart_Titan_Packing_Slip_QR_And_Thermal_Label_Wayfinder_2026-10-07.md:1)
+- [CT-018 Cart Titan operational handover hardening](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-018-cart-titan-operational-handover-hardening.md:1)
+- [CT-018.7 Lock packing-slip QR order-detail contract](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-018.7-lock-packing-slip-qr-order-detail-contract.md:1)
+- [CT-018.8 Generate protected order-detail QR URLs on packing slips](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-018.8-generate-protected-order-detail-qr-urls-on-packing-slips.md:1)
+- [CT-018.9 Add Brother QL-1110NWB 4x6 packing-slip mode](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-018.9-add-brother-ql-1110nwb-4x6-packing-slip-mode.md:1)
+- [CT-018.10 Prove QR scan auth and thermal print fit](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-018.10-prove-qr-scan-auth-and-thermal-print-fit.md:1)
+
 ### `CT-019` Cart Titan settlement review workspace
 
 - status: implemented locally on `2026-09-14`; Ymir APIs, Cart Titan Finance workspace, audited exception resolution, clean post-to-Odoo trigger, audit/report views, and Finance operating docs pass focused tests/builds

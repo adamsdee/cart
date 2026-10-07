@@ -127,7 +127,11 @@ def create_packing_slips_pdf(
 
     started_at = perf_counter()
     try:
-        pdf_bytes = generate_packing_slips_pdf(db, payload.order_operation_ids)
+        pdf_bytes = generate_packing_slips_pdf(
+            db,
+            payload.order_operation_ids,
+            packing_slip_format=payload.packing_slip_format,
+        )
         if payload.record_print_batch:
             create_print_batch_for_orders(db, auth=auth, order_operation_ids=payload.order_operation_ids, note=payload.note)
     except Exception:
@@ -152,6 +156,7 @@ def create_packing_slips_pdf(
             "requested_by": auth.email,
             "generation_ms": elapsed_ms,
             "pdf_bytes": len(pdf_bytes),
+            "packing_slip_format": payload.packing_slip_format,
         },
     )
 
@@ -160,6 +165,7 @@ def create_packing_slips_pdf(
         "Content-Disposition": f'inline; filename="{filename}"',
         "X-Cart-Titan-Packing-Slip-Count": str(order_count),
         "X-Cart-Titan-Packing-Slip-Generation-Ms": str(elapsed_ms),
+        "X-Cart-Titan-Packing-Slip-Format": payload.packing_slip_format,
     }
     return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)
 
