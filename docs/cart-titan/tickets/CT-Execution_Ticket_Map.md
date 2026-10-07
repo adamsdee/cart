@@ -203,6 +203,22 @@ Child tickets:
 - [CT-017.6 Repair customer comms retry and replay bridge](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-017.6-repair-customer-comms-retry-and-replay-bridge.md:1)
 - [CT-017.7 Add customer-service order summary surface](/Users/kamsi/Downloads/odoo1/cart-titan/docs/cart-titan/tickets/CT-017.7-add-customer-service-order-summary-surface.md:1)
 
+### `CT-019` Cart Titan settlement review workspace
+
+- status: implemented locally on `2026-09-14`; Ymir APIs, Cart Titan Finance workspace, audited exception resolution, clean post-to-Odoo trigger, audit/report views, and Finance operating docs pass focused tests/builds
+- [Cart Titan Settlement Review Workspace Wayfinder](/Users/kamsi/Downloads/odoo1/cart-titan-live-local/docs/cart-titan/roadmap/Cart_Titan_Settlement_Review_Workspace_Wayfinder_2026-09-13.md:1)
+- [CT-019 Cart Titan settlement review workspace](/Users/kamsi/Downloads/odoo1/cart-titan-live-local/docs/cart-titan/tickets/CT-019-cart-titan-settlement-review-workspace.md:1)
+- [CT-019.1 Add Ymir-backed settlement review read workspace](/Users/kamsi/Downloads/odoo1/cart-titan-live-local/docs/cart-titan/tickets/CT-019.1-add-ymir-backed-settlement-review-read-workspace.md:1)
+  - status: implemented locally on `2026-09-13`; API bridge, Finance route, payout list, detail panel, exception drawer, RBAC, and regression tests pass locally
+- [CT-019.2 Add audited settlement exception resolution actions](/Users/kamsi/Downloads/odoo1/cart-titan-live-local/docs/cart-titan/tickets/CT-019.2-add-audited-settlement-exception-resolution-actions.md:1)
+  - status: implemented locally on `2026-09-13`; Finance can choose a resolution action, enter a required note, and Cart Titan relays it to Ymir for audited exception closure
+- [CT-019.3 Add clean settlement close and post-to-Odoo action](/Users/kamsi/Downloads/odoo1/cart-titan-live-local/docs/cart-titan/tickets/CT-019.3-add-clean-settlement-close-and-post-to-odoo-action.md:1)
+  - status: implemented locally on `2026-09-14`; clean settlements can trigger Ymir close-control/posting through Cart Titan, while open-exception settlements remain blocked
+- [CT-019.4 Add settlement audit log and reports](/Users/kamsi/Downloads/odoo1/cart-titan-live-local/docs/cart-titan/tickets/CT-019.4-add-settlement-audit-log-and-reports.md:1)
+  - status: implemented locally on `2026-09-14`; settlement detail shows audit history and the workspace has a provider/status report drawer from loaded Ymir data
+- [CT-019.5 Add Finance operating docs and screenshots](/Users/kamsi/Downloads/odoo1/cart-titan-live-local/docs/cart-titan/tickets/CT-019.5-add-finance-operating-docs-and-screenshots.md:1)
+  - status: implemented locally on `2026-09-14`; Docusaurus Finance docs now include a settlement review operating tutorial and build successfully, with production screenshots left for deployment verification
+
 Important Phase 1 resolution posture:
 
 - customer cancellation/exchange requests start outside the system and are opened internally by staff

@@ -7,6 +7,80 @@ export type AuthUser = {
   permissions: string[];
 };
 
+export type SettlementReviewStatus = "ready_for_odoo" | "in_review" | "action_needed" | "posted";
+
+export type SettlementReviewBatch = {
+  id?: string;
+  provider_code: string;
+  settlement_reference: string;
+  settlement_date?: string | null;
+  currency?: string | null;
+  gross_amount: string | number;
+  fee_amount: string | number;
+  adjustment_amount?: string | number | null;
+  net_amount: string | number;
+  matched_count: number;
+  open_exception_count: number;
+  transaction_count: number;
+  status: SettlementReviewStatus | string;
+  odoo_move_name?: string | null;
+  posted_at?: string | null;
+  closed_at?: string | null;
+  closed_by?: string | null;
+};
+
+export type SettlementReviewException = {
+  id: string;
+  exception_code?: string | null;
+  severity?: string | null;
+  status: string;
+  summary: string;
+  required_action?: string | null;
+  raw_context?: Record<string, unknown>;
+  created_at?: string | null;
+  resolved_at?: string | null;
+  resolved_by?: string | null;
+  resolution_action?: string | null;
+  resolution_note?: string | null;
+};
+
+export type SettlementReviewTransaction = {
+  id: string;
+  provider_code?: string | null;
+  settlement_reference?: string | null;
+  transaction_reference: string;
+  alternate_references?: string[];
+  settlement_status?: string | null;
+  currency?: string | null;
+  gross_amount: string | number;
+  fee_amount?: string | number | null;
+  net_amount?: string | number | null;
+  settled_at?: string | null;
+  match?: {
+    match_status?: string | null;
+    match_tier?: string | null;
+    match_reference_tier?: string | null;
+    auto_accepted?: boolean;
+    match_reason?: string | null;
+    amount_delta?: string | number | null;
+    blocking_reasons?: string[];
+  } | null;
+  exceptions?: SettlementReviewException[];
+  status: "matched" | "exception" | "review" | string;
+};
+
+export type SettlementReviewListResponse = {
+  items: SettlementReviewBatch[];
+  total: number;
+  limit: number;
+  offset: number;
+  summary?: Record<string, number>;
+};
+
+export type SettlementReviewDetail = SettlementReviewBatch & {
+  transactions: SettlementReviewTransaction[];
+};
+
 export type BucketSummary = {
   key: string;
   label: string;

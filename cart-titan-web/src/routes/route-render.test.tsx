@@ -13,6 +13,7 @@ import { OrderDetailPage } from "./orders/OrderDetailPage";
 import { OrdersPage } from "./orders/OrdersPage";
 import { OverviewPage } from "./overview/OverviewPage";
 import { ProductivityPage } from "./productivity/ProductivityPage";
+import { SettlementReviewPage } from "./settlement-review/SettlementReviewPage";
 import { SettingsPage } from "./settings/SettingsPage";
 import type { AuthUser, OrderDetail, QueueResponse, TimelineEntry } from "../shared/api/types";
 import { getPrintBlockReason } from "../shared/orders/packingSlips";
@@ -36,6 +37,7 @@ const fullAccessUser: AuthUser = {
     "pickup.notification.send",
     "pickup.collection.record",
     "payment_verification.review",
+    "settlement_status.read",
     "refund.initiate",
     "refund.approve",
     "order.reconciliation.retry",
@@ -113,33 +115,94 @@ const orderDetail: OrderDetail = {
   assignments: [{ id: "assignment-1", provider_code: "fez", provider_name: "FEZ", provider_mode: "sheet_update", assignment_status: "assigned", provider_reference: null, estimated_delivery_cost_amount: null, actual_delivery_cost_amount: null, assigned_at: "2026-08-26T12:00:00Z", note: null }],
   resolutions: [],
   payment_snapshots: [],
-  print_batch_ids: [],
+  print_batch_ids: [] as string[],
 };
 
-const assignmentOptions = {
-  required_fulfillment_method_code: "provider_delivery",
-  required_service_code: "same_day",
-  required_coverage_code: "lagos_mainland",
+const settlementList = {
   items: [
     {
-      provider_code: "abc",
-      provider_name: "ABC",
-      provider_mode: "sheet_update",
-      service_codes: ["same_day"],
-      coverage_codes: ["lagos_mainland"],
-      supports_api: false,
-      requires_manual_update: true,
-      integration_enabled: true,
+      id: "batch-paystack-1",
+      provider_code: "paystack",
+      settlement_reference: "11700253",
+      settlement_date: "2026-09-11",
+      gross_amount: "6532453.83",
+      fee_amount: "80669.81",
+      net_amount: "6451784.02",
+      transaction_count: 93,
+      matched_count: 88,
+      open_exception_count: 5,
+      status: "action_needed",
     },
     {
-      provider_code: "fez",
-      provider_name: "FEZ",
-      provider_mode: "provider_form",
-      service_codes: ["same_day"],
-      coverage_codes: ["lagos_mainland"],
-      supports_api: false,
-      requires_manual_update: false,
-      integration_enabled: true,
+      id: "batch-opay-1",
+      provider_code: "opay",
+      settlement_reference: "11699871",
+      settlement_date: "2026-09-12",
+      gross_amount: "4221009.00",
+      fee_amount: "62315.40",
+      net_amount: "4158693.60",
+      transaction_count: 72,
+      matched_count: 72,
+      open_exception_count: 0,
+      status: "ready_for_odoo",
+    },
+  ],
+  total: 2,
+  limit: 50,
+  offset: 0,
+};
+
+const settlementDetail = {
+  ...settlementList.items[0],
+  transactions: [
+    {
+      id: "transaction-1",
+      provider_code: "paystack",
+      settlement_reference: "11700253",
+      transaction_reference: "504750_1786096804",
+      alternate_references: ["504750"],
+      settlement_status: "settled",
+      status: "exception",
+      currency: "NGN",
+      gross_amount: "29332.00",
+      fee_amount: "539.98",
+      net_amount: "28792.02",
+      settled_at: "2026-08-07T10:04:00Z",
+      match: { match_status: "unmatched", match_reason: "No matching Woo payment verification record." },
+      exceptions: [
+        {
+          id: "exception-1",
+          exception_code: "missing_payment_verification",
+          severity: "warning",
+          status: "open",
+          summary: "No matching Woo order payment found.",
+          required_action: "Review Paystack evidence before closing.",
+          raw_context: { commerce_context: { woo_order_id: "504750", woo_status: "cancelled" } },
+          created_at: "2026-09-13T12:00:00Z",
+        },
+      ],
+    },
+  ],
+};
+
+const cleanSettlementDetail = {
+  ...settlementList.items[1],
+  transactions: [
+    {
+      id: "transaction-2",
+      provider_code: "opay",
+      settlement_reference: "11699871",
+      transaction_reference: "OPAY-REF-1",
+      alternate_references: ["504900"],
+      settlement_status: "settled",
+      status: "matched",
+      currency: "NGN",
+      gross_amount: "12000.00",
+      fee_amount: "180.00",
+      net_amount: "11820.00",
+      settled_at: "2026-09-12T10:00:00Z",
+      match: { match_status: "matched", match_reason: "Exact provider reference match." },
+      exceptions: [],
     },
   ],
 };
@@ -166,6 +229,11 @@ const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueRe
       const path = url.pathname.startsWith("/api/") ? url.pathname.slice(4) : url.pathname;
       if (path === "/auth/me") return user ? response(user) : response({ detail: "unauthorized" }, 401);
       if (path === "/overview") return response({ ready_to_pack: 0, picked: 0, ready: 0, in_progress: 0, needs_attention: 0, overdue_summary: { total: 0, items: [] } });
+      if (path === "/settlements") return response(settlementList);
+      if (path === "/settlements/paystack/11700253") return response(settlementDetail);
+      if (path === "/settlements/opay/11699871") return response(cleanSettlementDetail);
+      if (path === "/settlements/exceptions/exception-1/resolve" && init?.method === "POST") return response({ status: "resolved", exception_id: "exception-1", resolution_action: "mark_external" });
+      if (path === "/settlements/opay/11699871/post-to-odoo" && init?.method === "POST") return response({ status: "posted", odoo_move_name: "MISC/2026/0001" });
       if (path === "/orders" || path === "/deliveries") return response(queue);
       if (path === `/orders/${orderId}`) return response(detail);
       if (path === `/orders/${orderId}/timeline`) return response(timeline);
@@ -183,7 +251,6 @@ const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueRe
         notes: [],
       });
       if (path === `/orders/${orderId}/customer-comms`) return response({ status: "ok", summary: { total_notifications: 0, sent: 0, pending: 0, processing: 0, failed: 0, suppressed: 0, retryable: 0 }, items: [] });
-      if (path === `/deliveries/${orderId}/assignment-options`) return response(assignmentOptions);
       if (path === `/orders/${orderId}/delivery-mapping-options`) return response({ items: [{ delivery_area_code: "ikeja", delivery_area_label: "Ikeja", coverage_code: "lagos_mainland", coverage_label: "Lagos Mainland", state_code: "LA" }] });
       if (path === "/orders/packing-slips/pdf" && (init?.method === "POST" || (input && typeof input !== "string"))) return new Response("pdf", { status: 200, headers: { "Content-Type": "application/pdf" } });
       if (path.endsWith("/mark-ready") || path.endsWith("/handover") || path.endsWith("/mark-picked")) return response({ status: "ok", order_operation_id: orderId });
@@ -279,6 +346,7 @@ const renderRoute = (path: string) => {
           { path: "productivity", element: <ProductivityPage /> },
           { path: "finance-review", element: <FinanceReviewPage /> },
           { path: "finance-review/:orderId", element: <OrderDetailPage routeKind="finance" /> },
+          { path: "settlement-review", element: <SettlementReviewPage /> },
           { path: "exports", element: <ExportsPage /> },
           { path: "customer-comms", element: <CustomerCommsPage /> },
           { path: "settings", element: <SettingsPage /> },
@@ -319,6 +387,7 @@ describe("route-owned Cart Titan frontend", () => {
     ["/logistics", "Logistics"],
     ["/productivity", "Productivity"],
     ["/finance-review", "Finance review"],
+    ["/settlement-review", "Settlement Review"],
     ["/exports", "Operational packets"],
     ["/customer-comms", "Notification trace"],
     ["/settings", "Operational settings and routing control."],
@@ -369,6 +438,70 @@ describe("route-owned Cart Titan frontend", () => {
     await waitFor(() => expect(screen.queryByText("Quote and integration audits")).not.toBeInTheDocument());
   });
 
+  it("renders settlement review data and opens transaction exception detail", async () => {
+    const { container } = renderRoute("/settlement-review");
+
+    expect(await screen.findByRole("heading", { name: "Settlement Review", level: 1 })).toBeInTheDocument();
+    expect(container.querySelector('[data-route="settlement-review"].route-stack')).toBeInTheDocument();
+    expect(container.querySelector(".settlement-panel.table-card")).toBeInTheDocument();
+    expect(container.querySelector(".settlement-table-wrap.dub-table-wrap")).toBeInTheDocument();
+    expect(container.querySelector(".settlement-table.dub-table")).toBeInTheDocument();
+    expect(await screen.findByText("11700253")).toBeInTheDocument();
+    expect(await screen.findByText("Not ready for Odoo")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Review settlement 11700253" }));
+
+    expect(await screen.findByRole("heading", { name: "Paystack settlement 11700253" })).toBeInTheDocument();
+    expect(await screen.findByText("504750_1786096804")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resolve exceptions before Odoo" })).toBeDisabled();
+    expect(screen.getByText("Audit history")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Review exception for 504750_1786096804" }));
+
+    expect(await screen.findByRole("dialog", { name: "Review settlement exception" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Mark as external/ }));
+    fireEvent.change(screen.getByPlaceholderText("Explain your decision or add context..."), { target: { value: "Confirmed this is a walk-in settlement." } });
+    fireEvent.click(screen.getByRole("button", { name: "Save and resolve" }));
+
+    await waitFor(() => {
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
+      const resolveCall = calls.find(([input, init]) => String(input).endsWith("/settlements/exceptions/exception-1/resolve") && init?.method === "POST");
+      expect(resolveCall).toBeTruthy();
+      expect(JSON.parse(String(resolveCall?.[1]?.body))).toEqual({
+        action: "mark_external",
+        note: "Confirmed this is a walk-in settlement.",
+      });
+    });
+  });
+
+  it("opens settlement reports from the review workspace", async () => {
+    renderRoute("/settlement-review");
+
+    fireEvent.click(await screen.findByRole("button", { name: "View reports" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Settlement reports" });
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getByText("Settlements in view")).toBeInTheDocument();
+  });
+
+  it("posts a clean settlement to Odoo through Cart Titan", async () => {
+    renderRoute("/settlement-review");
+
+    fireEvent.click(await screen.findByRole("button", { name: "Review settlement 11699871" }));
+
+    expect(await screen.findByRole("heading", { name: "OPay settlement 11699871" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Re-check & Post to Odoo" }));
+
+    await waitFor(() => {
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
+      const postCall = calls.find(([input, init]) => String(input).endsWith("/settlements/opay/11699871/post-to-odoo") && init?.method === "POST");
+      expect(postCall).toBeTruthy();
+      expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({
+        closure_note: "Closed from Cart Titan Settlement Review.",
+      });
+    });
+  });
+
   it("lets admins configure free delivery without code changes", async () => {
     renderRoute("/settings");
 
@@ -417,60 +550,51 @@ describe("route-owned Cart Titan frontend", () => {
     expect(screen.queryByRole("heading", { name: "Daily targets" })).not.toBeInTheDocument();
   });
 
-  it("keeps print, QC, and handover action flows wired to backend routes", async () => {
-    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, current_status: "picked", print_batch_ids: ["batch-1"] });
-    const pickedRoute = renderRoute("/orders");
+  it("keeps the header print action wired to the backend route", async () => {
+    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, current_status: "needs_printing" });
+    renderRoute("/orders");
 
     fireEvent.click(await screen.findByText("BB-100"));
-    expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
+    expect((await screen.findAllByText("Ada Buyer")).length).toBeGreaterThanOrEqual(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "Reprint slip" }));
-    fireEvent.click(screen.getByRole("button", { name: "Mark ready" }));
+    fireEvent.click(screen.getByRole("button", { name: "Print slip" }));
 
     await waitFor(() => {
       const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
       expect(calls.some((url) => url.endsWith("/orders/packing-slips/pdf"))).toBe(true);
-      expect(calls.some((url) => url.endsWith(`/orders/${orderId}/mark-ready`))).toBe(true);
-    });
-
-    pickedRoute.unmount();
-
-    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, current_status: "ready" });
-    renderRoute("/orders");
-
-    fireEvent.click(await screen.findByText("BB-100"));
-    expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Start delivery" }));
-
-    await waitFor(() => {
-      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
-      expect(calls.some((url) => url.endsWith(`/deliveries/${orderId}/handover`))).toBe(true);
     });
   });
 
-  it("uses backend provider election instead of hardcoded FEZ assignment", async () => {
+  it("keeps the header QC action wired to the backend route", async () => {
+    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, current_status: "picked", print_batch_ids: ["print-batch-1"] });
+    renderRoute("/orders");
+
+    fireEvent.click(await screen.findByText("BB-100"));
+    expect((await screen.findAllByText("Ada Buyer")).length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Mark as QC" }));
+
+    await waitFor(() => {
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
+      expect(calls.some((url) => url.endsWith(`/orders/${orderId}/mark-ready`))).toBe(true);
+    });
+  });
+
+  it("renders fulfillment as summary-only without dispatch controls", async () => {
     const unassignedDetail = { ...orderDetail, current_status: "ready", assignments: [] };
     installFetchMock(fullAccessUser, queueWithItem, unassignedDetail);
     renderRoute(`/orders/${orderId}`);
 
-    expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
+    expect((await screen.findAllByText("Ada Buyer")).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole("heading", { name: "Fulfillment" })).toBeInTheDocument();
+    expect(screen.getByText("Service")).toBeInTheDocument();
+    expect(screen.getByText("Zone code")).toBeInTheDocument();
+    expect(screen.queryByText("Fulfillment path")).not.toBeInTheDocument();
+    expect(screen.queryByText("Delivery option")).not.toBeInTheDocument();
+    expect(screen.queryByText("Logistics dispatch")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Assign FEZ" })).not.toBeInTheDocument();
-    expect(await screen.findByText(/ABC · Sheet Update/)).toBeInTheDocument();
-
-    fireEvent.change(screen.getAllByLabelText("Approved provider")[0], { target: { value: "abc" } });
-    fireEvent.change(screen.getByLabelText("Estimated delivery cost"), { target: { value: "3400" } });
-    fireEvent.click(screen.getByRole("button", { name: "Assign provider" }));
-
-    await waitFor(() => {
-      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
-      const assignCall = calls.find(([input]) => String(input).endsWith(`/deliveries/${orderId}/assign-provider`));
-      expect(assignCall).toBeTruthy();
-      expect(JSON.parse(String(assignCall?.[1]?.body))).toMatchObject({
-        provider_code: "abc",
-        provider_mode: "sheet_update",
-        estimated_delivery_cost_amount: "3400",
-      });
-    });
+    expect(screen.queryByRole("button", { name: "Assign provider" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Start delivery" })).not.toBeInTheDocument();
   });
 
   it("keeps queue date, service-level, order export, and quick-pick controls available", async () => {
@@ -642,15 +766,37 @@ describe("route-owned Cart Titan frontend", () => {
     fireEvent.click(await screen.findByText("BB-100"));
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/orders/11111111-1111-1111-1111-111111111111"));
-    expect(await screen.findByText("Ada Buyer")).toBeInTheDocument();
+    expect((await screen.findAllByText("Ada Buyer")).length).toBeGreaterThanOrEqual(1);
     expect(container.querySelector(".ct-order-detail-page")).toBeInTheDocument();
     expect(container.querySelector(".ct-order-detail-page-body")).toBeInTheDocument();
     expect(container.querySelector(".ct-order-detail-side")).toBeInTheDocument();
     expect(screen.getByText("Workflow state")).toBeInTheDocument();
     expect(screen.getByText("Payment evidence")).toBeInTheDocument();
     expect(screen.getAllByText("Packing slip").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText("Fulfillment")).toBeInTheDocument();
+    expect(screen.getAllByText("Fulfillment").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("Customer").length).toBeGreaterThanOrEqual(1);
+    expect(container.querySelector(".ct-id-title-row .order-detail-copy-btn")).toBeInTheDocument();
+    expect(container.querySelector(".ct-id-meta .order-detail-copy-btn")).not.toBeInTheDocument();
+    const main = container.querySelector(".ct-order-detail-main");
+    const side = container.querySelector(".ct-order-detail-side");
+    const sectionOrder = Array.from(main?.children || []).map((node) => (node as HTMLElement).id).filter(Boolean);
+    expect(sectionOrder.slice(0, 6)).toEqual(["sec-workflow", "sec-items", "sec-payment", "sec-comms", "sec-feedback", "sec-finance"]);
+    expect(main?.querySelector("#sec-comms")).toBeInTheDocument();
+    expect(side?.querySelector("#sec-fulfillment")).toBeInTheDocument();
     expect(container.querySelector(".ct-order-drawer")).not.toBeInTheDocument();
+  });
+
+  it("keeps order actions focused on direct operational actions", async () => {
+    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, print_batch_ids: ["print-batch-1"] });
+    renderRoute(`/orders/${orderId}`);
+
+    expect((await screen.findAllByText("Ada Buyer")).length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(screen.getByLabelText("Order actions"));
+
+    expect(screen.getByRole("button", { name: "Reprint slip" })).toBeInTheDocument();
+    expect(screen.queryByText("Packing slip tools")).not.toBeInTheDocument();
+    expect(screen.queryByText("Finance note")).not.toBeInTheDocument();
+    expect(screen.queryByText("Manual payment review exception")).not.toBeInTheDocument();
   });
 
   it("renders source reconciliation timeline reasons as plain English", async () => {

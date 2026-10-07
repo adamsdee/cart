@@ -54,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           cd cart-titan-api
-          python -m pytest tests/test_finance_settlements_api.py -q
+          python -m pytest tests/test_finance_settlements_api.py tests/test_settlement_review.py -q
 
   test-web:
     runs-on: ubuntu-latest

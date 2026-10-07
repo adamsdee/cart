@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   ArrowLeft,
+  CheckCircle2,
   Copy,
   CreditCard,
   FileText,
@@ -15,13 +16,13 @@ import {
   Route,
   ShieldCheck,
   Truck,
+  UserRound,
   Wrench,
   X,
 } from "lucide-react";
-import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, postJson } from "../../shared/api/client";
-import type { Assignment, CustomerComms, OrderDetail, OrderSourceTruth, TimelineEntry } from "../../shared/api/types";
+import type { CustomerComms, OrderDetail, OrderSourceTruth, TimelineEntry } from "../../shared/api/types";
 import { dateTime, money, titleCase } from "../../shared/formatting/format";
 import { ErrorState, LoadingState } from "../../shared/ui/StateViews";
 import { canFinanceLane, hasPermission } from "../../app/access";
@@ -34,24 +35,6 @@ type Props = {
   routeKind: "orders" | "logistics" | "finance";
   onClose: () => void;
   variant?: "drawer" | "page";
-};
-
-type AssignmentOption = {
-  provider_code: string;
-  provider_name: string;
-  provider_mode: string;
-  service_codes?: string[];
-  coverage_codes?: string[];
-  supports_api?: boolean;
-  requires_manual_update?: boolean;
-  integration_enabled?: boolean;
-};
-
-type AssignmentOptionsResponse = {
-  items: AssignmentOption[];
-  required_service_code?: string | null;
-  required_coverage_code?: string | null;
-  required_fulfillment_method_code?: string | null;
 };
 
 type MappingOption = {
@@ -148,29 +131,6 @@ const timelineNote = (event: TimelineEntry, options: { sourceReconciliationResol
     : note;
 };
 
-const financePaymentStatusOptions = [
-  { value: "success", label: "Success" },
-  { value: "paid", label: "Paid" },
-  { value: "manual_review", label: "Manual review" },
-  { value: "failed", label: "Failed" },
-];
-
-const financeSettlementStatusOptions = [
-  { value: "", label: "Not captured yet" },
-  { value: "settled", label: "Settled" },
-  { value: "pending_settlement", label: "Pending settlement" },
-  { value: "settlement_exception", label: "Settlement exception" },
-];
-
-const financePaymentMethodOptions = [
-  { value: "card", label: "Card" },
-  { value: "transfer", label: "Transfer" },
-  { value: "ussd", label: "USSD" },
-  { value: "bank", label: "Bank" },
-];
-
-const financeCurrencyOptions = ["NGN", "USD", "GBP"];
-
 const commsFallback = (detail?: OrderDetail): CustomerComms => ({
   status: "unavailable",
   customer_name: detail?.customer_name_snapshot,
@@ -199,13 +159,36 @@ const isStorePickup = (detail: OrderDetail) => detail.fulfillment_method_code ==
 const needsDeliveryMapping = (detail?: OrderDetail) =>
   Boolean(detail) && fulfillmentGroup(detail?.fulfillment_method_code) === "delivery" && (!detail?.delivery_area_code || !detail?.state_code || !detail?.coverage_code);
 
-const providerModeLabel = (provider?: AssignmentOption | Assignment | null) => {
-  if (!provider) return "Not set";
-  if ("supports_api" in provider && provider.supports_api && provider.integration_enabled) return "API-connected";
-  if (provider.provider_mode === "provider_form") return "Provider form";
-  if (provider.provider_mode === "sheet_update") return "Sheet-assisted";
-  if (provider.provider_mode === "manual_update") return "Manual follow-up";
-  return titleCase(provider.provider_mode);
+const paymentProviderDisplayName = (providerCode?: string | null) => {
+  const normalized = String(providerCode || "").toLowerCase();
+  if (normalized.includes("paystack")) return "Paystack";
+  if (normalized.includes("opay")) return "OPay";
+  if (normalized.includes("seerbit")) return "SeerBit";
+  if (normalized.includes("manual")) return "Manual review";
+  return titleCase(providerCode || "Payment provider");
+};
+
+const paymentProviderLogoTone = (providerCode?: string | null) => {
+  const normalized = String(providerCode || "").toLowerCase();
+  if (normalized.includes("paystack")) return "paystack";
+  if (normalized.includes("opay")) return "opay";
+  if (normalized.includes("seerbit")) return "seerbit";
+  return "manual";
+};
+
+const paymentProviderLogoText = (providerCode?: string | null) => {
+  const normalized = String(providerCode || "").toLowerCase();
+  if (normalized.includes("paystack")) return "PS";
+  if (normalized.includes("opay")) return "OP";
+  if (normalized.includes("seerbit")) return "SB";
+  return "BB";
+};
+
+const paymentStatusTone = (value?: string | null) => {
+  const normalized = String(value || "").toLowerCase();
+  if (["verified", "success", "paid", "settled", "cleared"].includes(normalized)) return "teal";
+  if (["mismatch", "failed", "settlement_exception", "missing_reference"].includes(normalized)) return "coral";
+  return "amber";
 };
 
 const fulfillmentLabel = (detail: OrderDetail) => detail.fulfillment_option_label || detail.fulfillment_label || detail.route_name || titleCase(detail.route_code);
@@ -266,15 +249,6 @@ const workflowFlag = (detail: OrderDetail) => {
   return "";
 };
 
-const needsManualFinancePaymentReview = (detail: OrderDetail) => {
-  const latestPayment = detail.payment_snapshots?.[0] || null;
-  if (detail.current_status === "finance_review") return true;
-  if (!latestPayment) return true;
-  if (["mismatch", "missing_reference"].includes(latestPayment.verification_status || "")) return true;
-  if (["pending_settlement", "settlement_exception"].includes(latestPayment.settlement_status || "")) return true;
-  return false;
-};
-
 const financeRefundReadinessCopy = (detail: OrderDetail) => {
   const latestPayment = detail.payment_snapshots?.[0] || null;
   const latestResolution = detail.resolutions?.[0] || null;
@@ -299,7 +273,6 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const { user } = useAuth();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [selectedAssignmentProviderCode, setSelectedAssignmentProviderCode] = useState("");
   const detailQuery = useQuery({
     queryKey: ["orders", orderId, "detail"],
     queryFn: () => api<OrderDetail>(`/orders/${orderId}`),
@@ -321,17 +294,6 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const sourceTruthQuery = useQuery({
     queryKey: ["orders", orderId, "source-truth"],
     queryFn: () => api<OrderSourceTruth>(`/orders/${orderId}/source-truth`),
-  });
-  const assignmentOptionsQuery = useQuery({
-    queryKey: ["deliveries", orderId, "assignment-options"],
-    enabled: Boolean(orderId) && (hasPermission(user, "provider.assign") || hasPermission(user, "handover.record") || routeKind === "logistics"),
-    queryFn: async () => {
-      try {
-        return await api<AssignmentOptionsResponse>(`/deliveries/${orderId}/assignment-options`);
-      } catch {
-        return { items: [] };
-      }
-    },
   });
   const mappingOptionsQuery = useQuery({
     queryKey: ["orders", orderId, "delivery-mapping-options"],
@@ -391,24 +353,29 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const canFinance = can("payment_verification.review") || can("refund.approve");
   const canUseFinanceLane = canFinanceLane(user);
   const postAction = (path: string, payload?: unknown) => actionMutation.mutate({ path, payload });
-  const latestAssignment = detail.assignments[0] || null;
   const latestPayment = detail.payment_snapshots?.[0] || null;
   const timeline = timelineQuery.data || [];
   const comms = commsQuery.data;
   const sourceTruth = sourceTruthQuery.data;
-  const assignmentOptions = assignmentOptionsQuery.data?.items || [];
-  const selectedAssignmentOption = assignmentOptions.find((item) => item.provider_code === selectedAssignmentProviderCode) || assignmentOptions[0] || null;
   const mappingOptions = mappingOptionsQuery.data?.items || [];
   const isDeliveryOrder = fulfillmentGroup(detail.fulfillment_method_code) === "delivery";
   const isPickupOrder = isStorePickup(detail);
   const printReadiness = getPrintReadiness(detail);
   const printCount = detail.print_batch_ids?.length || 0;
   const caseId = detail.resolutions?.[0]?.id;
-  const showManualReview = canUseFinanceLane && needsManualFinancePaymentReview(detail);
   const placedAt = detail.placed_at || orderCreatedAt(detail, timeline);
   const lineSubtotal = detail.lines.reduce((sum, line) => sum + Number(line.line_total_amount || 0), 0);
   const fulfillmentKind = fulfillmentGroup(detail.fulfillment_method_code);
   const destination = fulfillmentDestinationLabel(detail);
+  const sourceMismatchReasons = sourceTruth?.status === "available" ? sourceTruth.mismatch_reasons || [] : [];
+  const sourceHealth =
+    sourceTruthQuery.isLoading
+      ? { label: "Checking source", tone: "muted" }
+      : !sourceTruth || sourceTruth.status !== "available"
+        ? { label: "Source unavailable", tone: "warning" }
+        : sourceMismatchReasons.length
+          ? { label: "Source mismatch", tone: "warning" }
+          : { label: "Source synced", tone: "success" };
   const Wrapper = variant === "page" ? "section" : "aside";
 
   const workflowActions = [
@@ -466,7 +433,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     ) : null,
   ].filter(Boolean);
 
-  const actionMenuVisible = workflowActions.length || secondaryActions.length || (can("print_batch.create") && printCount) || canUseFinanceLane || showManualReview;
+  const actionMenuVisible = workflowActions.length || secondaryActions.length || (can("print_batch.create") && printCount);
 
   const renderActionMenu = () =>
     actionMenuVisible ? (
@@ -489,64 +456,12 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
             </div>
           ) : null}
           {can("print_batch.create") && printCount ? (
-            <details className="order-detail-menu-disclosure" data-slip-tools>
-              <summary>Packing slip tools</summary>
-              <div className="order-detail-menu-copy">View the latest printed slip from here.</div>
+            <div className="order-detail-menu-group">
+              <p className="order-detail-menu-label">Packing slip</p>
               <div className="order-detail-menu-stack">
-                <button className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => printMutation.mutate(detail)}>View slip</button>
+                <button className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => printMutation.mutate(detail)}>Reprint slip</button>
               </div>
-            </details>
-          ) : null}
-          {canUseFinanceLane ? (
-            <details className="order-detail-menu-disclosure" data-finance-note-panel>
-              <summary>Finance note</summary>
-              <form
-                className="detail-note-form order-detail-note-form order-detail-menu-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const form = new FormData(event.currentTarget);
-                  postAction(`/orders/${detail.id}/finance-notes`, { note: String(form.get("note") || "") });
-                  event.currentTarget.reset();
-                }}
-              >
-                <label>Finance note<textarea name="note" rows={4} maxLength={500} placeholder="Add a note explaining this finance step..." /></label>
-                <div className="detail-note-meta"><span className="detail-note-counter">0 / 500</span></div>
-                <div className="detail-form-actions"><button className="dub-button dub-button-outline" type="submit">Save finance note</button></div>
-              </form>
-            </details>
-          ) : null}
-          {showManualReview ? (
-            <details className="order-detail-menu-disclosure" data-finance-tools>
-              <summary>Manual payment review exception</summary>
-              <div className="order-detail-menu-copy">Use this only when Ymir or the payment relay has not yet populated the right payment or settlement truth.</div>
-              <form
-                className="detail-form-grid order-detail-menu-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const form = new FormData(event.currentTarget);
-                  postAction(`/orders/${detail.id}/payment-snapshots`, {
-                    payment_provider_code: latestPayment?.payment_provider_code || "manual_review",
-                    payment_method_code: String(form.get("payment_method_code") || "card"),
-                    provider_transaction_ref: String(form.get("provider_transaction_ref") || "") || null,
-                    amount_captured: Number(form.get("amount_captured") || 0),
-                    currency_code: String(form.get("currency_code") || detail.currency_code || "NGN"),
-                    payment_status: String(form.get("payment_status") || "success"),
-                    verification_status: String(form.get("verification_status") || "verified"),
-                    settlement_status: String(form.get("settlement_status") || "") || null,
-                    verification_source: "cart_titan_finance_review",
-                  });
-                }}
-              >
-                <div className="detail-system-copy detail-form-span"><strong>Provider source</strong><span>Manual review is inferred by Cart Titan for this tool. Provider code is not operator-editable here.</span></div>
-                <label>Payment method<select name="payment_method_code" defaultValue={latestPayment?.payment_method_code || "card"}>{financePaymentMethodOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-                <label>Provider reference<input name="provider_transaction_ref" defaultValue={latestPayment?.provider_transaction_ref || ""} /></label>
-                <label className="detail-form-span">Captured amount<div className="money-input-row"><select name="currency_code" defaultValue={detail.currency_code || latestPayment?.currency_code || "NGN"}>{financeCurrencyOptions.map((value) => <option key={value} value={value}>{value}</option>)}</select><input name="amount_captured" type="number" inputMode="decimal" min="0" step="0.01" defaultValue={latestPayment?.amount_captured || ""} placeholder="0.00" /></div></label>
-                <label>Verification<select name="verification_status" defaultValue={latestPayment?.verification_status || "verified"}><option value="verified">Verified</option><option value="mismatch">Mismatch</option><option value="missing_reference">Missing reference</option></select></label>
-                <label>Payment state<select name="payment_status" defaultValue={latestPayment?.payment_status || "success"}>{financePaymentStatusOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-                <label>Settlement state<select name="settlement_status" defaultValue={latestPayment?.settlement_status || ""}>{financeSettlementStatusOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-                <div className="detail-form-actions"><button className="dub-button dub-button-primary" type="submit">Record payment review</button></div>
-              </form>
-            </details>
+            </div>
           ) : null}
         </div>
       </CloseableDetails>
@@ -574,99 +489,127 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const renderItemsCard = () => (
     <section className="order-detail-card">
       <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Package} tone="purple" /><h3>Items</h3></div><span className="card-title-count">{detail.lines.length} item{detail.lines.length === 1 ? "" : "s"}</span></div>
-      <div className="ct-item-list">
-        {detail.lines.map((line) => (
-          <div key={line.id} className="ct-item-row">
-            <div><div className="ct-item-name">{line.product_name_snapshot || line.sku || line.id || "Item"}</div><div className="ct-item-variant">{line.variant_name_snapshot || "No variant captured"}</div></div>
-            <div className="ct-item-metrics"><span className="ct-item-qty">Qty {line.quantity_ordered}</span><span className="ct-item-total">{money(line.line_total_amount)}</span></div>
-          </div>
-        ))}
+      <div className="ct-item-table-wrap">
+        <table className="ct-item-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Product</th>
+              <th>SKU</th>
+              <th>Qty</th>
+              <th>Unit price</th>
+              <th>Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {detail.lines.map((line, index) => {
+              const quantity = Number(line.quantity_ordered || 0);
+              const lineTotal = Number(line.line_total_amount || 0);
+              const unitPrice = quantity > 0 ? lineTotal / quantity : 0;
+              return (
+                <tr key={line.id}>
+                  <td>{index + 1}</td>
+                  <td>
+                    <div className="ct-item-product">
+                      <div className="ct-item-thumb"><Package size={15} /></div>
+                      <div>
+                        <div className="ct-item-name">{line.product_name_snapshot || line.sku || line.id || "Item"}</div>
+                        <div className="ct-item-variant">{line.variant_name_snapshot || "No variant captured"}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td className="ct-mono">{line.sku || "-"}</td>
+                  <td>{line.quantity_ordered}</td>
+                  <td>{money(unitPrice)}</td>
+                  <td><strong>{money(line.line_total_amount)}</strong></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
       </div>
-      <div className="ct-subtotal-row"><span>Items subtotal</span><strong>{money(lineSubtotal)}</strong></div>
-      <div className="ct-subtotal-row"><span>Delivery charge</span><strong>{money(detail.checkout_delivery_charge_amount || 0)}</strong></div>
-      <div className="ct-subtotal-row is-grand"><span>Order total</span><strong>{money(detail.order_total_amount)}</strong></div>
+      <div className="ct-order-totals">
+        <div className="ct-subtotal-row"><span>Items subtotal</span><strong>{money(lineSubtotal)}</strong></div>
+        <div className="ct-subtotal-row"><span>Delivery charge</span><strong>{money(detail.checkout_delivery_charge_amount || 0)}</strong></div>
+        <div className="ct-subtotal-row is-grand"><span>Order total</span><strong>{money(detail.order_total_amount)}</strong></div>
+      </div>
     </section>
   );
 
   const renderEvidenceTile = (label: string, value: string | number, className = "") => <article className="ct-evidence-tile"><span className="ct-evidence-key">{label}</span><strong className={className}>{value}</strong></article>;
 
+  const renderPaymentMilestone = (label: string, value: string, state: "done" | "current" | "muted") => (
+    <div className={`ct-payment-milestone ct-payment-milestone-${state}`}>
+      <span className="ct-payment-step-dot">{state === "done" ? "✓" : ""}</span>
+      <div>
+        <strong>{label}</strong>
+        <span>{value}</span>
+      </div>
+    </div>
+  );
+
   const renderPaymentEvidenceCard = () => (
-    <section className="order-detail-card">
-      <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={CreditCard} tone="amber" /><h3>Payment evidence</h3></div></div>
+    <section className="order-detail-card ct-payment-evidence-card">
+      <div className="order-detail-card-head">
+        <div className="order-detail-title-row"><DetailIcon icon={CreditCard} tone="amber" /><h3>Payment evidence</h3></div>
+        {latestPayment ? <span className={`ct-card-state-pill ct-pill-${paymentStatusTone(latestPayment.verification_status)}`}>{titleCase(latestPayment.verification_status || "Verified")}</span> : null}
+      </div>
       {latestPayment ? (
-        <div className="ct-evidence-grid">
-          {renderEvidenceTile("Provider", titleCase(latestPayment.payment_provider_code || "manual review"))}
-          {renderEvidenceTile("Verification", titleCase(latestPayment.verification_status || "verified"))}
-          {renderEvidenceTile("Payment state", titleCase(latestPayment.payment_status || detail.payment_state || "unknown"))}
-          {renderEvidenceTile("Settlement", titleCase(latestPayment.settlement_status || "not_captured_yet"))}
-          {renderEvidenceTile("Reference", latestPayment.provider_transaction_ref || "No reference captured", "ct-mono")}
-          {renderEvidenceTile("Captured amount", money(latestPayment.amount_captured || detail.order_total_amount))}
+        <div className="ct-evidence-shell">
+          <div className="ct-evidence-hero">
+            <div className={`ct-payment-provider-logo ct-payment-provider-logo-${paymentProviderLogoTone(latestPayment.payment_provider_code)}`} aria-label={`${paymentProviderDisplayName(latestPayment.payment_provider_code)} logo`}>
+              <span>{paymentProviderLogoText(latestPayment.payment_provider_code)}</span>
+            </div>
+            <div className="ct-evidence-primary">
+              <strong>{paymentProviderDisplayName(latestPayment.payment_provider_code)}</strong>
+              <span className="ct-mono">{latestPayment.provider_transaction_ref || "No transaction reference captured"}</span>
+            </div>
+            <div className="ct-evidence-amount">
+              <strong>{money(latestPayment.amount_captured || detail.order_total_amount)}</strong>
+              <span>Amount paid</span>
+            </div>
+          </div>
+          <div className="ct-payment-steps" aria-label="Payment verification steps">
+            {renderPaymentMilestone("Captured", latestPayment.verified_at ? dateTime(latestPayment.verified_at) : titleCase(latestPayment.payment_status || detail.payment_state || "Paid"), ["success", "paid", "cleared"].includes(String(latestPayment.payment_status || detail.payment_state).toLowerCase()) ? "done" : "current")}
+            {renderPaymentMilestone("Verified", latestPayment.verified_at ? dateTime(latestPayment.verified_at) : titleCase(latestPayment.verification_status || "Verified"), latestPayment.verification_status === "verified" ? "done" : "current")}
+            {renderPaymentMilestone(titleCase(latestPayment.settlement_status || "Not settled"), latestPayment.settlement_status ? titleCase(latestPayment.settlement_status) : "—", latestPayment.settlement_status === "settled" ? "done" : latestPayment.settlement_status ? "current" : "muted")}
+          </div>
         </div>
       ) : <div className="ct-detail-note"><strong>No payment evidence captured yet</strong><span>Use the finance tools in the top-right menu only if Ymir or the payment relay has not yet written the payment truth.</span></div>}
     </section>
   );
 
-  const renderDeliveryWorkspace = () => {
-    if (isPickupOrder) {
-      const canSendPickupEmail = detail.current_status === "ready" && can("pickup.notification.send");
-      const canMarkCollected = detail.current_status === "ready" && can("pickup.collection.record");
-      return (
-        <section className="order-detail-card">
-          <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={MapPin} tone="green" /><h3>Pickup collection</h3></div></div>
-          <div className="ct-detail-rows"><div className="ct-detail-row"><span>Pickup point</span><strong>{detail.pickup_location_label || detail.route_name || "Store pickup"}</strong></div><div className="ct-detail-row"><span>Collection state</span><strong>{detail.current_status === "ready" ? "Ready for customer collection" : "Pickup route active"}</strong></div></div>
-          {canSendPickupEmail ? (
-            <form className="detail-form-grid" onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget); postAction(`/deliveries/${detail.id}/pickup-notification`, { note: String(form.get("note") || "") || `Pickup ready for collection at ${detail.pickup_location_label || detail.route_name || "store"}` }); }}>
-              <label>Pickup note<input name="note" placeholder={`Pickup ready for collection at ${detail.pickup_location_label || detail.route_name || "store"}`} /></label>
-              <div className="detail-form-actions detail-form-actions-span"><button className="dub-button dub-button-outline" type="submit">Send pickup email</button></div>
-            </form>
-          ) : null}
-          {canMarkCollected ? <div className="detail-form-actions"><button className="dub-button dub-button-primary" type="button" disabled={actionMutation.isPending} onClick={() => postAction(`/deliveries/${detail.id}/pickup-complete`, { note: "Pickup completed by operator." })}>Complete pickup</button></div> : null}
-        </section>
-      );
-    }
-
-    const requiredMethod = assignmentOptionsQuery.data?.required_fulfillment_method_code;
-    const canAssignProvider = detail.current_status === "ready" && can("provider.assign");
-    const canRecordHandover = detail.current_status === "ready" && can("handover.record");
-    const canRecordDeliveryUpdate = ["in_progress", "delivery_exception"].includes(detail.current_status) && (can("provider_status.update") || can("delivery_cost.record"));
-    const selectedProvider = latestAssignment ? assignmentOptions.find((item) => item.provider_code === latestAssignment.provider_code) || latestAssignment : selectedAssignmentOption;
-    if (!canAssignProvider && !canRecordHandover && !canRecordDeliveryUpdate && !latestAssignment) return null;
-
+  const renderFulfillmentSummary = () => {
+    const destination = isDeliveryOrder ? deliveryAddressLabel(detail) : detail.pickup_location_label || detail.route_name || "";
+    const destinationMeta = isDeliveryOrder
+      ? [detail.delivery_area_label || detail.delivery_area_code, detail.coverage_code].filter(Boolean).join(" · ")
+      : detail.pickup_location_label || "Store pickup";
     return (
-      <section className="order-detail-card">
-        <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Truck} tone="green" /><h3>Logistics dispatch</h3></div></div>
-        {latestAssignment ? <div className="ct-detail-rows"><div className="ct-detail-row"><span>Provider</span><strong>{latestAssignment.provider_name || titleCase(latestAssignment.provider_code)}</strong></div><div className="ct-detail-row"><span>Mode</span><strong>{providerModeLabel(selectedProvider)}</strong></div><div className="ct-detail-row"><span>Estimated cost</span><strong>{latestAssignment.estimated_delivery_cost_amount ? money(latestAssignment.estimated_delivery_cost_amount) : "No estimate yet"}</strong></div><div className="ct-detail-row"><span>Final cost</span><strong>{latestAssignment.actual_delivery_cost_amount ? money(latestAssignment.actual_delivery_cost_amount) : "Not recorded yet"}</strong></div></div> : null}
-        {canAssignProvider && !latestAssignment ? (
-          <form className="detail-form-grid" onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget); const providerCode = String(form.get("provider_code") || ""); const selected = assignmentOptions.find((option) => option.provider_code === providerCode); if (!selected) return; postAction(`/deliveries/${detail.id}/assign-provider`, { provider_code: selected.provider_code, provider_mode: selected.provider_mode, estimated_delivery_cost_amount: String(form.get("estimated_delivery_cost_amount") || "") || null, note: String(form.get("note") || "") || null }); }}>
-            <label>Approved provider<select name="provider_code" disabled={!assignmentOptions.length} required value={selectedAssignmentOption?.provider_code || ""} onChange={(event) => setSelectedAssignmentProviderCode(event.target.value)}>{assignmentOptions.length ? assignmentOptions.map((item) => <option key={item.provider_code} value={item.provider_code}>{item.provider_name} · {titleCase(item.provider_mode)}</option>) : <option value="">No approved providers available</option>}</select></label>
-            <label>Provider mode<input name="provider_mode" value={selectedAssignmentOption?.provider_mode || ""} readOnly /></label>
-            <label>Estimated delivery cost<input name="estimated_delivery_cost_amount" type="number" min="0" step="0.01" placeholder="3200.00" /></label>
-            <label>Dispatch note<input name="note" placeholder="Assign based on approved route and availability" /></label>
-            <div className="detail-form-actions detail-form-actions-span"><button className="dub-button dub-button-primary" type="submit" disabled={!assignmentOptions.length || actionMutation.isPending}>Assign provider</button></div>
-          </form>
-        ) : null}
-        {canRecordHandover && latestAssignment ? (
-          <form className="detail-form-grid" onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget); postAction(`/deliveries/${detail.id}/handover`, { handover_mode: "provider_dispatch", handover_party_type: "provider", handover_party_ref: String(form.get("handover_party_ref") || latestAssignment.provider_code), note: String(form.get("note") || "") || null }); }}>
-            <input type="hidden" name="handover_mode" value="provider_dispatch" /><input type="hidden" name="handover_party_type" value="provider" />
-            <label>Handover reference<input name="handover_party_ref" defaultValue={latestAssignment.provider_code || ""} placeholder="Provider rider or desk ref" /></label>
-            <label>Handover note<input name="note" placeholder="Bag handed to provider and customer dispatch update queued" /></label>
-            <div className="detail-form-actions detail-form-actions-span"><button className="dub-button dub-button-outline" type="submit" disabled={actionMutation.isPending}>Start delivery</button></div>
-          </form>
-        ) : null}
-        {canRecordDeliveryUpdate && latestAssignment ? (
-          <form className="detail-form-grid" onSubmit={(event) => { event.preventDefault(); const form = new FormData(event.currentTarget); const submitter = (event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null; const mappedInternalStatus = submitter?.value === "delivery_exception" ? "delivery_exception" : "delivered"; postAction(`/deliveries/${detail.id}/status-updates`, { provider_code: latestAssignment.provider_code, provider_assignment_id: latestAssignment.id, update_source_type: "internal_manual", provider_status_code: mappedInternalStatus === "delivered" ? "delivered" : "issue_reported", mapped_internal_status: mappedInternalStatus, submitted_by_ref: user?.email || "", submitted_by_display: user?.name || "", status_note: String(form.get("status_note") || "") || (mappedInternalStatus === "delivered" ? "Marked delivered by operator" : "Delivery exception recorded"), actual_delivery_cost_amount: String(form.get("actual_delivery_cost_amount") || "") || null }); }}>
-            <input type="hidden" name="provider_code" value={latestAssignment.provider_code} /><input type="hidden" name="provider_assignment_id" value={latestAssignment.id} />
-            <label>Final provider cost<input name="actual_delivery_cost_amount" type="number" min="0" step="0.01" placeholder="3200.00" defaultValue={latestAssignment.actual_delivery_cost_amount || ""} /></label>
-            <label>Update note<input name="status_note" placeholder="Delivered to customer or explain the issue reported" /></label>
-            <div className="detail-form-actions detail-form-actions-span"><button className="dub-button dub-button-primary" type="submit" name="intent" value="delivered" disabled={actionMutation.isPending}>Mark delivered</button><button className="dub-button dub-button-outline" type="submit" name="intent" value="delivery_exception" disabled={actionMutation.isPending}>Report issue</button></div>
-          </form>
-        ) : null}
-        {canAssignProvider && !assignmentOptions.length ? <p className="muted order-detail-footnote">No approved and compatible providers are available for this route yet. Approve or complete a provider record first.</p> : null}
-        {requiredMethod ? <p className="muted order-detail-footnote">Required fulfillment method: {titleCase(requiredMethod)}</p> : null}
-        <p className="muted order-detail-footnote">Starting delivery automatically queues the delivery-side customer dispatch update for provider-delivery routes.</p>
-      </section>
+      <div className="ct-fulfillment-shell">
+        <div className="ct-fulfillment-hero">
+          <div className="ct-fulfillment-logo" aria-hidden="true"><MapPin size={20} strokeWidth={2.1} /></div>
+          <div className="ct-fulfillment-address">
+            <strong>{destination || (isDeliveryOrder ? "No delivery address captured" : "Pickup point not captured")}</strong>
+            <span>{destinationMeta || fulfillmentDestinationLabel(detail) || "No route metadata captured"}</span>
+          </div>
+        </div>
+        <div className="ct-fulfillment-facts">
+          <div><span>Service</span><strong>{fulfillmentOptionLabel(detail) || fulfillmentLabel(detail)}</strong></div>
+          <div><span>{isDeliveryOrder ? "Zone code" : "Pickup point"}</span><strong>{isDeliveryOrder ? detail.coverage_code || "No zone code" : detail.pickup_location_label || detail.route_name || "Not captured"}</strong></div>
+        </div>
+      </div>
     );
   };
+
+  const renderFulfillmentCard = () => (
+    <section className="order-detail-card ct-fulfillment-evidence-card">
+      <div className="order-detail-card-head">
+        <div className="order-detail-title-row"><DetailIcon icon={MapPin} tone="green" /><h3>Fulfillment</h3></div>
+        <span className="ct-card-state-pill ct-pill-blue">{statusLabel(detail.current_status)}</span>
+      </div>
+      {renderFulfillmentSummary()}
+    </section>
+  );
 
   const renderMappingRepair = () =>
     needsDeliveryMapping(detail) && can("order.reconciliation.retry") ? (
@@ -690,25 +633,32 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     }
     const mismatchReasons = sourceTruth.mismatch_reasons || [];
     return (
-      <section className="order-detail-card">
-        <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Route} tone="blue" /><h3>Source truth</h3></div>{mismatchReasons.length ? <span className="order-feedback-status coral">Mismatch</span> : <span className="order-feedback-status teal">Matched</span>}</div>
-        <div className="ct-evidence-grid">
-          {renderEvidenceTile("Woo status", statusLabel(sourceTruth.source_status || "unknown"))}
-          {renderEvidenceTile("Woo total", sourceTruth.source_total_amount != null ? money(sourceTruth.source_total_amount) : "Not captured")}
-          {renderEvidenceTile("Cart total", money(sourceTruth.cart_total_amount))}
-          {renderEvidenceTile("Woo lines", sourceTruth.source_line_count)}
-          {renderEvidenceTile("Cart lines", sourceTruth.cart_line_count)}
-          {renderEvidenceTile("Woo modified", dateTime(sourceTruth.source_modified_at))}
-        </div>
-        {mismatchReasons.length ? <div className="ct-detail-note coral"><strong>Mismatch found</strong><span>{mismatchReasons.map((reason) => sourceReconciliationReasonLabels[reason] || titleCase(reason)).join(" ")}</span></div> : null}
-        {sourceTruth.source_paid_at ? <p className="muted order-detail-footnote">Woo paid at {dateTime(sourceTruth.source_paid_at)}.</p> : null}
-        {sourceTruth.notes.length ? (
-          <div className="ct-audit-list ct-source-note-list">
-            {sourceTruth.notes.slice(0, 5).map((note, index) => (
-              <article className="ct-audit-item" key={`${note.occurred_at || "source"}-${index}`}><span className="ct-audit-dot" /><div><div className="ct-audit-label">{note.author || "WooCommerce"}</div><div className="ct-audit-meta">{dateTime(note.occurred_at)}</div><p className="audit-note">{note.note}</p></div></article>
-            ))}
+      <section className="order-detail-card ct-source-truth-card">
+        <details open={Boolean(mismatchReasons.length)}>
+          <summary>
+            <div className="order-detail-title-row"><DetailIcon icon={Route} tone="blue" /><h3>Source truth</h3></div>
+            {mismatchReasons.length ? <span className="order-feedback-status coral">Mismatch</span> : <span className="order-feedback-status teal">Matched</span>}
+          </summary>
+          <div className="ct-source-truth-body">
+            <div className="ct-evidence-grid">
+              {renderEvidenceTile("Woo status", statusLabel(sourceTruth.source_status || "unknown"))}
+              {renderEvidenceTile("Woo total", sourceTruth.source_total_amount != null ? money(sourceTruth.source_total_amount) : "Not captured")}
+              {renderEvidenceTile("Cart total", money(sourceTruth.cart_total_amount))}
+              {renderEvidenceTile("Woo lines", sourceTruth.source_line_count)}
+              {renderEvidenceTile("Cart lines", sourceTruth.cart_line_count)}
+              {renderEvidenceTile("Woo modified", dateTime(sourceTruth.source_modified_at))}
+            </div>
+            {mismatchReasons.length ? <div className="ct-detail-note coral"><strong>Mismatch found</strong><span>{mismatchReasons.map((reason) => sourceReconciliationReasonLabels[reason] || titleCase(reason)).join(" ")}</span></div> : null}
+            {sourceTruth.source_paid_at ? <p className="muted order-detail-footnote">Woo paid at {dateTime(sourceTruth.source_paid_at)}.</p> : null}
+            {sourceTruth.notes.length ? (
+              <div className="ct-audit-list ct-source-note-list">
+                {sourceTruth.notes.slice(0, 5).map((note, index) => (
+                  <article className="ct-audit-item" key={`${note.occurred_at || "source"}-${index}`}><span className="ct-audit-dot" /><div><div className="ct-audit-label">{note.author || "WooCommerce"}</div><div className="ct-audit-meta">{dateTime(note.occurred_at)}</div><p className="audit-note">{note.note}</p></div></article>
+                ))}
+              </div>
+            ) : null}
           </div>
-        ) : null}
+        </details>
       </section>
     );
   };
@@ -771,19 +721,6 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     return <section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={FileText} tone="blue" /><h3>Packing slip</h3></div></div><div className="ct-detail-rows"><div className={`ct-detail-row ct-detail-row-print-${printReadiness.state}`}><span>Slip status</span><strong>{printReadiness.state === "printed" ? `Printed ${printCount} time${printCount === 1 ? "" : "s"}` : printReadiness.label}</strong></div><div className="ct-detail-row"><span>Last print</span><strong>{latestPrintEvent ? dateTime(timelineOccurredAt(latestPrintEvent)) : printReadiness.state === "blocked" ? "Printing is blocked until the issue below is resolved." : "Use the top-right actions menu to print the first slip."}</strong></div></div>{printReadiness.reason ? <div className="ct-detail-note ct-detail-note-print-blocked"><strong>Printing blocked</strong><span>{printReadiness.reason}</span></div> : null}</section>;
   };
 
-  const renderFulfillmentCard = () => (
-    <section className="order-detail-card">
-      <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Route} tone="green" /><h3>Fulfillment</h3></div></div>
-      <div className="ct-detail-rows">
-        <div className="ct-detail-row"><span>Fulfillment path</span><strong>{fulfillmentLabel(detail)}</strong></div>
-        <div className="ct-detail-row"><span>{isDeliveryOrder ? "Delivery option" : "Collection option"}</span><strong>{fulfillmentOptionLabel(detail)}</strong></div>
-        <div className="ct-detail-row"><span>{isDeliveryOrder ? "Delivery area" : "Pickup point"}</span><strong>{isDeliveryOrder ? detail.delivery_area_label || detail.delivery_area_code || "No delivery area captured" : detail.pickup_location_label || detail.route_name || "Pickup point not captured"}</strong></div>
-        {isDeliveryOrder ? <div className="ct-detail-row"><span>Delivery address</span><strong>{deliveryAddressLabel(detail) || "No address captured"}</strong></div> : null}
-        {isDeliveryOrder && detail.coverage_code ? <div className="ct-detail-row"><span>Delivery zone code</span><strong>{detail.coverage_code}</strong></div> : null}
-      </div>
-    </section>
-  );
-
   const renderPickupProofCard = () => {
     if (!isPickupOrder) return null;
     const collectionEvent = latestPickupCollectionEvent(timeline);
@@ -803,6 +740,94 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     );
   };
 
+  const renderCustomerCard = () => {
+    const customerEmail = comms?.customer_email || (detail.customer_ref && detail.customer_ref.includes("@") ? detail.customer_ref : "");
+    const customerReference = detail.customer_ref && detail.customer_ref !== customerEmail ? detail.customer_ref : "";
+    const customerAddress = deliveryAddressLabel(detail) || destination || "No delivery address captured";
+    return (
+      <section className="order-detail-card ct-customer-card">
+        <div className="order-detail-card-head">
+          <div className="order-detail-title-row"><DetailIcon icon={UserRound} tone="purple" /><h3>Customer</h3></div>
+          <button className="dub-button dub-button-outline compact-btn" type="button" onClick={() => navigate(`/customer-comms?order=${detail.id}`)}>View customer</button>
+        </div>
+        <div className="ct-customer-profile">
+          <div className="ct-customer-avatar" aria-hidden="true">{detail.customer_name_snapshot.trim().slice(0, 2).toUpperCase() || "CU"}</div>
+          <div>
+            <strong>{detail.customer_name_snapshot || "Customer not captured"}</strong>
+            <span>{customerEmail || customerReference || "No customer contact captured"}</span>
+          </div>
+        </div>
+        <div className="ct-customer-contact-grid">
+          <div><Mail size={14} /><span>{customerEmail || "No email captured"}</span></div>
+          <div><MapPin size={14} /><span>{customerAddress}</span></div>
+          {customerReference ? <div><UserRound size={14} /><span>{customerReference}</span></div> : null}
+        </div>
+      </section>
+    );
+  };
+
+  const latestAssignment = detail.assignments?.[0] || null;
+  const primaryOrderAction = (() => {
+    if (detail.current_status === "needs_printing" && can("print_batch.create")) {
+      return {
+        label: printReadiness.state === "blocked" ? "Printing blocked" : "Print slip",
+        title: printReadiness.reason || undefined,
+        disabled: printMutation.isPending || printReadiness.state === "blocked",
+        icon: Printer,
+        onClick: () => printMutation.mutate(detail),
+      };
+    }
+    if (detail.current_status === "ready_to_pack" && can("order.pack.mark")) {
+      return {
+        label: "Mark as picked",
+        disabled: actionMutation.isPending,
+        icon: Package,
+        onClick: () => postAction(`/orders/${detail.id}/mark-picked`, { note: "Packed by picker and sent for QC" }),
+      };
+    }
+    if (detail.current_status === "picked" && can("qc.perform")) {
+      return {
+        label: "Mark as QC",
+        disabled: actionMutation.isPending,
+        icon: ShieldCheck,
+        onClick: () => postAction(`/orders/${detail.id}/mark-ready`, { qc_note: "QC passed" }),
+      };
+    }
+    if (detail.current_status === "ready" && isDeliveryOrder && can("handover.record")) {
+      return {
+        label: "Mark as handed over",
+        disabled: actionMutation.isPending,
+        icon: Truck,
+        onClick: () => postAction(`/deliveries/${detail.id}/handover`, {
+          handover_mode: "provider_dispatch",
+          handover_party_type: "provider",
+          handover_party_ref: latestAssignment?.provider_code || "provider",
+          note: "Provider handover recorded from order detail",
+        }),
+      };
+    }
+    if (detail.current_status === "in_progress" && isDeliveryOrder && can("provider_status.update")) {
+      return {
+        label: "Mark as delivered",
+        title: latestAssignment ? undefined : "Assign a provider before marking delivery complete.",
+        disabled: actionMutation.isPending || !latestAssignment,
+        icon: CheckCircle2,
+        onClick: () => latestAssignment ? postAction(`/deliveries/${detail.id}/status-updates`, {
+          provider_code: latestAssignment.provider_code,
+          provider_assignment_id: latestAssignment.id,
+          update_source_type: "internal_manual",
+          provider_status_code: "delivered",
+          mapped_internal_status: "delivered",
+          submitted_by_ref: user?.email || null,
+          submitted_by_display: user?.name || null,
+          status_note: "Marked delivered from order detail.",
+          actual_delivery_cost_amount: null,
+        }) : undefined,
+      };
+    }
+    return null;
+  })();
+
   const renderAuditTimeline = () => {
     if (!timeline.length) return <p className="muted">No audit history yet.</p>;
     const sourceReconciliationResolved =
@@ -818,37 +843,43 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
       {variant === "page" ? <div className="ct-order-detail-topbar"><button className="ct-back-link" type="button" onClick={onClose}><ArrowLeft size={15} />Back to {routeKind === "logistics" ? "logistics" : routeKind === "finance" ? "finance review" : "orders"}</button><div className="ct-detail-crumb">Order / <b>{detail.external_order_ref}</b></div></div> : null}
       <div className="ct-id-band">
         <div className="ct-id-top">
-          <div className="ct-chip-strip"><span className="ct-chip ct-chip-muted">{detail.external_order_ref}</span><span className="ct-chip ct-chip-status">{statusLabel(detail.current_status)}</span><span className={`ct-chip ct-chip-${fulfillmentKind}`}>{fulfillmentLabel(detail)}</span></div>
+          <div className="ct-chip-strip"><span className="ct-chip ct-chip-muted">{detail.external_order_ref}</span><span className="ct-chip ct-chip-status">{statusLabel(detail.current_status)}</span><span className={`ct-chip ct-chip-${fulfillmentKind}`}>{fulfillmentLabel(detail)}</span><span className={`ct-chip ct-chip-source ct-chip-source-${sourceHealth.tone}`}>{sourceHealth.tone === "success" ? "✓ " : ""}{sourceHealth.label}</span></div>
           <div className="ct-id-actions">
-            {can("print_batch.create") ? <button className={`dub-button dub-button-outline compact-btn ct-id-print-btn ${printReadiness.state === "blocked" ? "ct-id-print-btn-blocked" : ""}`} disabled={printMutation.isPending || printReadiness.state === "blocked"} title={printReadiness.reason || undefined} onClick={() => printMutation.mutate(detail)}><Printer size={14} />{printReadiness.state === "blocked" ? "Printing blocked" : printCount ? "Reprint slip" : "Print slip"}</button> : null}
+            {primaryOrderAction ? <button className={`dub-button dub-button-primary compact-btn ct-id-primary-action ${primaryOrderAction.label === "Printing blocked" ? "ct-id-print-btn-blocked" : ""}`} disabled={primaryOrderAction.disabled} title={primaryOrderAction.title} onClick={primaryOrderAction.onClick}><primaryOrderAction.icon size={14} />{primaryOrderAction.label}</button> : null}
             {renderActionMenu()}
             <button className="icon-btn" type="button" onClick={onClose} aria-label="Close order detail"><X size={15} /></button>
           </div>
         </div>
+        <div className="ct-id-title-row">
+          <div className="ct-id-order-title">#{detail.external_order_ref}</div>
+          <button className="icon-btn order-detail-copy-btn ct-id-title-copy-btn" type="button" onClick={() => navigator.clipboard?.writeText(detail.id)} aria-label="Copy Cart Titan ID"><Copy size={13} /></button>
+        </div>
         <div className="ct-id-customer">{detail.customer_name_snapshot}</div>
-        <div className="ct-id-meta"><span><b>Total</b> {money(detail.order_total_amount)}</span><span><b>Placed</b> {dateTime(placedAt)}</span><span><b>Channel</b> {titleCase(detail.channel_code)}</span>{destination ? <span><b>{fulfillmentKind === "delivery" ? "Destination" : "Pickup point"}</b> {destination}</span> : null}{detail.odoo_sale_order_ref ? <span><b>Odoo sale</b> {detail.odoo_sale_order_ref}</span> : null}<span><b>Cart Titan ID</b> <span className="ct-mono">{detail.id}</span></span><button className="icon-btn order-detail-copy-btn" type="button" onClick={() => navigator.clipboard?.writeText(detail.id)} aria-label="Copy Cart Titan ID"><Copy size={13} /></button></div>
+        <div className="ct-id-meta">
+          <span><b>Total</b>{money(detail.order_total_amount)}</span>
+          <span><b>Placed</b>{dateTime(placedAt)}</span>
+          <span><b>Channel</b>{titleCase(detail.channel_code)}</span>
+          {destination ? <span><b>{fulfillmentKind === "delivery" ? "Destination" : "Pickup point"}</b>{destination}</span> : null}
+          {detail.odoo_sale_order_ref ? <span><b>Odoo sale</b>{detail.odoo_sale_order_ref}</span> : null}
+          <span className="ct-id-meta-long"><b>Cart Titan ID</b><span className="ct-mono">{detail.id}</span></span>
+        </div>
       </div>
-      {variant === "page" ? <nav className="ct-order-detail-tabs" aria-label="Order detail sections"><a href="#sec-workflow">Workflow</a><a href="#sec-source">Source truth</a><a href="#sec-items">Items</a><a href="#sec-payment">Payment</a><a href="#sec-comms">Customer comms</a><a href="#sec-finance">Finance review</a><a href="#sec-feedback">Feedback</a><a href="#sec-slip">Packing slip</a><a href="#sec-audit">Audit history</a></nav> : null}
+      {variant === "page" ? <nav className="ct-order-detail-tabs" aria-label="Order detail sections"><a className="is-active" href="#sec-workflow"><Activity size={14} />Workflow</a><a href="#sec-items"><Package size={14} />Items</a><a href="#sec-payment"><CreditCard size={14} />Payment</a><a href="#sec-comms"><Mail size={14} />Customer comms</a><a href="#sec-feedback"><MessageSquare size={14} />Feedback</a><a href="#sec-finance"><ShieldCheck size={14} />Finance review</a><a href="#sec-customer"><UserRound size={14} />Customer</a><a href="#sec-slip"><FileText size={14} />Packing slip</a><a href="#sec-fulfillment"><MapPin size={14} />Fulfillment</a><a href="#sec-audit"><History size={14} />Audit history</a></nav> : null}
       <div className={variant === "page" ? "ct-order-detail-page-body" : "ct-order-drawer-scroll"}>
         <main className="ct-order-detail-main">
-          {actionMutation.isError ? <p className="form-error">{actionMutation.error.message}</p> : null}
-          {printMutation.isError ? <p className="form-error">{printMutation.error.message}</p> : null}
-          {replayMutation.isError ? <p className="form-error">{replayMutation.error.message}</p> : null}
-          {feedbackMutation.isError ? <p className="form-error">{feedbackMutation.error.message}</p> : null}
           <div id="sec-workflow">{renderWorkflowCard()}</div>
-          <div id="sec-source">{renderSourceTruthSection()}</div>
           <div id="sec-items">{renderItemsCard()}</div>
           <div id="sec-payment">{renderPaymentEvidenceCard()}</div>
-          {renderDeliveryWorkspace()}
-          {renderMappingRepair()}
           <div id="sec-comms">{renderCustomerCommsSection()}</div>
+          {renderMappingRepair()}
           <div id="sec-feedback">{renderOrderFeedbackSection()}</div>
           <div id="sec-finance">{renderFinanceWorkspace()}</div>
         </main>
         <aside className="ct-order-detail-side">
+          <div id="sec-customer">{renderCustomerCard()}</div>
           <div id="sec-slip">{renderSlipWorkspace()}</div>
-          {renderFulfillmentCard()}
           {renderPickupProofCard()}
+          <div id="sec-fulfillment">{renderFulfillmentCard()}</div>
           <div id="sec-audit"><section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={History} tone="blue" /><h3>Audit history</h3></div></div>{renderAuditTimeline()}</section></div>
         </aside>
       </div>
