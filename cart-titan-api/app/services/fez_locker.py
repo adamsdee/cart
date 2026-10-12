@@ -37,16 +37,16 @@ class FezLockerSubmissionResult:
     failure_reason: str | None = None
 
 
-def auto_submit_fez_locker_order(db: Session, *, operation: OrderOperation, actor_ref: str) -> FezLockerSubmissionResult | None:
+def auto_submit_fez_locker_order(db: Session, *, operation: OrderOperation, actor_ref: str, commit: bool = True) -> FezLockerSubmissionResult | None:
     settings = get_settings()
     if not settings.fez_auto_submit_enabled:
         return None
     if not _is_eligible_fez_locker_operation(operation):
         return None
-    return submit_fez_locker_order(db, order_operation_id=operation.id, actor_ref=actor_ref)
+    return submit_fez_locker_order(db, order_operation_id=operation.id, actor_ref=actor_ref, commit=commit)
 
 
-def submit_fez_locker_order(db: Session, *, order_operation_id: UUID, actor_ref: str) -> FezLockerSubmissionResult:
+def submit_fez_locker_order(db: Session, *, order_operation_id: UUID, actor_ref: str, commit: bool = True) -> FezLockerSubmissionResult:
     operation = db.get(OrderOperation, order_operation_id)
     if operation is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="order operation not found")
@@ -59,13 +59,13 @@ def submit_fez_locker_order(db: Session, *, order_operation_id: UUID, actor_ref:
     rule = _approved_fez_locker_rule(db, operation)
     if rule is None or not rule.provider_location_id:
         failure = "approved FEZ locker mapping is missing a provider lockerID"
-        _mark_submission_failed(db, submission, failure_reason=failure)
+        _mark_submission_failed(db, submission, failure_reason=failure, commit=commit)
         return _result_from_submission(submission)
 
     settings = get_settings()
     config_error = _settings_error(settings)
     if config_error is not None:
-        _mark_submission_failed(db, submission, failure_reason=config_error, provider_location_id=rule.provider_location_id)
+        _mark_submission_failed(db, submission, failure_reason=config_error, provider_location_id=rule.provider_location_id, commit=commit)
         return _result_from_submission(submission)
 
     lines = _operation_lines(db, operation.id)
@@ -84,6 +84,7 @@ def submit_fez_locker_order(db: Session, *, order_operation_id: UUID, actor_ref:
             db,
             submission,
             failure_reason=str(exc),
+            commit=commit,
             provider_location_id=rule.provider_location_id,
         )
         return _result_from_submission(submission)
@@ -103,7 +104,8 @@ def submit_fez_locker_order(db: Session, *, order_operation_id: UUID, actor_ref:
         note=f"Submitted to FEZ locker {rule.provider_location_id}."
         + (f" Ref: {provider_reference}" if provider_reference else ""),
     )
-    db.commit()
+    if commit:
+        db.commit()
     return _result_from_submission(submission)
 
 
@@ -349,6 +351,7 @@ def _mark_submission_failed(
     *,
     failure_reason: str,
     provider_location_id: str | None = None,
+    commit: bool = True,
 ) -> None:
     submission.submission_status = "failed"
     submission.failure_reason = failure_reason
@@ -361,7 +364,8 @@ def _mark_submission_failed(
         actor_ref=submission.submitted_by,
         note=failure_reason,
     )
-    db.commit()
+    if commit:
+        db.commit()
 
 
 def _record_submission_event(

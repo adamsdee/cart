@@ -405,3 +405,7 @@ because before those are done, the system is still missing one or more of:
 - storefront adapter replacement and rollout guardrails
 - safe operator-facing cancellation/refund execution if post-order corrections are in scope
 - finance-visible payment evidence and refund-target identity if money-changing cases are in scope
+
+## Queue-aware bulk workflow (CT-021)
+
+[Parent ticket](CT-021-cart-titan-queue-aware-bulk-workflow.md) — implements normal queue progression with per-order eligibility, outcomes, and guarded retries.

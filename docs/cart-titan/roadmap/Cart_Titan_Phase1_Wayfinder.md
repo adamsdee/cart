@@ -183,3 +183,7 @@ Important queue reading:
 - do not let provider-specific assumptions leak into shared schema
 - do not let Cart Titan become a second ERP
 - do not let Odoo become the queue/workbench
+
+## Queue-aware bulk workflow (CT-021)
+
+[Wayfinder](Cart_Titan_Queue_Aware_Bulk_Workflow_Wayfinder_2026-10-12.md) — implements normal queue progression with per-order eligibility, outcomes, and guarded retries.

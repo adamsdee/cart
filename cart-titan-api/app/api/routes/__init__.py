@@ -18,7 +18,10 @@ from app.api.routes.settlements import router as settlements_router
 from app.api.routes.storefront import router as storefront_router
 from app.api.routes.workspaces import router as workspaces_router
 
+from app.api.routes.bulk_workflow import router as bulk_workflow_router
+
 router = APIRouter()
+router.include_router(bulk_workflow_router)
 router.include_router(auth_router)
 router.include_router(diagnostics_router)
 router.include_router(overview_router)

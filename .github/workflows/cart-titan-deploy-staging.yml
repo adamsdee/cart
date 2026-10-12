@@ -18,6 +18,18 @@ concurrency:
 
 jobs:
   test-api:
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: cart_titan_test
+          POSTGRES_DB: cart_titan_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      CT_TEST_POSTGRES_URL: postgresql+psycopg://postgres:cart_titan_test@localhost:5432/cart_titan_test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -42,6 +54,11 @@ jobs:
           set -euo pipefail
           cd cart-titan-api
           python -m pytest tests/test_interstate_storefront_quote_regression.py
+
+      - name: Run workflow and PostgreSQL concurrency regression tests
+        run: |
+          cd cart-titan-api
+          python -m pytest tests/test_bulk_workflow.py tests/test_api_workflow.py tests/test_fez_locker_submission.py -q
 
       - name: Run Cart Titan packing slip regression tests
         shell: bash
@@ -82,7 +99,7 @@ jobs:
         run: |
           set -euo pipefail
           cd cart-titan-web
-          pnpm test -- src/routes/route-render.test.tsx
+          pnpm test
 
       - name: Build Cart Titan web
         shell: bash

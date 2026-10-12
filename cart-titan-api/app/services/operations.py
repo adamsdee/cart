@@ -1432,6 +1432,7 @@ def get_timeline(db: Session, order_operation_id: UUID) -> list[TimelineEntry]:
             note=row.note,
         )
         for row in list_fulfillment_events(db, order_operation_id)
+        if row.event_type != "bulk_workflow_completed"
     ]
     events = list(workflow_events)
     events.extend(
@@ -1741,17 +1742,19 @@ def create_print_batch_for_orders(db: Session, *, auth: AuthContext, order_opera
     return batch.id
 
 
-def mark_picked(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None) -> None:
-    context = _require_operation_context(db, order_operation_id)
+def mark_picked(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None, commit: bool = True) -> None:
+    context = _require_operation_context(db, order_operation_id, lock=True)
     _require_actionable(context.operation)
     if context.operation.current_status != "ready_to_pack":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="finish printing before marking this order picked")
     _transition_operation(db, context.operation, "picked", "order_picked", auth.email, note)
-    db.commit()
+    if commit:
+        db.commit()
 
 
-def mark_ready(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_reason_code: str | None = None, qc_note: str | None = None) -> None:
-    context = _require_operation_context(db, order_operation_id)
+def mark_ready(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_reason_code: str | None = None, qc_note: str | None = None, commit: bool = True) -> None:
+    context = _require_operation_context(db, order_operation_id, lock=True)
+    _require_actionable(context.operation)
     if context.operation.current_status != "picked":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="this order has not been picked yet")
     _require_independent_qc_actor(db, context=context, auth=auth)
@@ -1767,7 +1770,7 @@ def mark_ready(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_r
         ),
     )
     _transition_operation(db, context.operation, "ready", "qc_passed", auth.email, qc_note)
-    _maybe_auto_submit_ready_fez_locker_order(db, operation=context.operation, actor_ref=auth.email)
+    _maybe_auto_submit_ready_fez_locker_order(db, operation=context.operation, actor_ref=auth.email, commit=commit)
     if _is_pickup_fulfillment_method(_resolve_required_fulfillment_method_code(route)):
         readiness_policy = _pickup_readiness_policy(context.operation, route)
         if readiness_policy == "immediate":
@@ -1778,7 +1781,7 @@ def mark_ready(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_r
                 actor_ref=auth.email,
                 note=qc_note or f"Pickup available at {_pickup_location_label(context.operation, route)}",
             )
-            send_pickup_ready_notification(db, auth=auth, order_operation_id=order_operation_id, note=qc_note)
+            send_pickup_ready_notification(db, auth=auth, order_operation_id=order_operation_id, note=qc_note, commit=commit)
             return
         event_type = "locker_deposit_required" if readiness_policy == "deposit_required" else "pickup_transfer_required"
         _record_pickup_availability_event(
@@ -1788,9 +1791,11 @@ def mark_ready(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_r
             actor_ref=auth.email,
             note=qc_note or _pickup_pending_note(context.operation, route),
         )
-        db.commit()
+        if commit:
+            db.commit()
         return
-    db.commit()
+    if commit:
+        db.commit()
 
 
 def _require_independent_qc_actor(db: Session, *, context: OrderOperationContext, auth: AuthContext) -> None:
@@ -1817,17 +1822,18 @@ def _require_independent_qc_actor(db: Session, *, context: OrderOperationContext
         )
 
 
-def _maybe_auto_submit_ready_fez_locker_order(db: Session, *, operation: OrderOperation, actor_ref: str) -> None:
+def _maybe_auto_submit_ready_fez_locker_order(db: Session, *, operation: OrderOperation, actor_ref: str, commit: bool = True) -> None:
     try:
         from app.services.fez_locker import auto_submit_fez_locker_order
 
-        auto_submit_fez_locker_order(db, operation=operation, actor_ref=actor_ref)
+        auto_submit_fez_locker_order(db, operation=operation, actor_ref=actor_ref, commit=commit)
     except Exception:
         logger.exception("FEZ locker auto-submit failed for operation %s", operation.id)
 
 
-def return_for_rework(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_reason_code: str | None = None, qc_note: str | None = None) -> None:
-    context = _require_operation_context(db, order_operation_id)
+def return_for_rework(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_reason_code: str | None = None, qc_note: str | None = None, commit: bool = True) -> None:
+    context = _require_operation_context(db, order_operation_id, lock=True)
+    _require_actionable(context.operation)
     if context.operation.current_status != "picked":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="this order has not been picked yet")
     create_quality_check(
@@ -1841,7 +1847,8 @@ def return_for_rework(db: Session, *, auth: AuthContext, order_operation_id: UUI
         ),
     )
     _transition_operation(db, context.operation, "ready_to_pack", "qc_rework_requested", auth.email, qc_note)
-    db.commit()
+    if commit:
+        db.commit()
 
 
 def override_order_status(
@@ -2218,10 +2225,14 @@ def assign_provider(
     provider_mode: str | None,
     estimated_delivery_cost_amount: Decimal | None,
     note: str | None,
+    commit: bool = True,
 ) -> UUID:
-    context = _require_operation_context(db, order_operation_id)
+    context = _require_operation_context(db, order_operation_id, lock=True)
+    _require_actionable(context.operation)
     if context.operation.current_status != "ready":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="only ready orders can be assigned")
+    if context.assignments:
+        raise HTTPException(status_code=409, detail="provider already assigned; use controlled reassignment")
     provider = db.get(Provider, provider_code)
     if provider is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="provider not found")
@@ -2261,7 +2272,9 @@ def assign_provider(
             note=note or provider_code,
         ),
     )
-    db.commit()
+    context.operation.latest_operational_event_at = datetime.now(UTC)
+    if commit:
+        db.commit()
     return row.id
 
 
@@ -2274,11 +2287,32 @@ def record_handover(
     handover_party_type: str,
     handover_party_ref: str | None,
     note: str | None,
+    commit: bool = True,
 ) -> UUID:
-    context = _require_operation_context(db, order_operation_id)
+    context = _require_operation_context(db, order_operation_id, lock=True)
+    _require_actionable(context.operation)
     if context.operation.current_status != "ready":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="only ready orders can be handed over")
     route = db.get(FulfillmentRoute, context.operation.route_code)
+    if _resolve_required_fulfillment_method_code(route) != "provider_delivery":
+        raise HTTPException(status_code=409, detail="pickup orders must use the pickup workflow")
+    if handover_mode != "provider_dispatch" or handover_party_type != "provider":
+        raise HTTPException(status_code=409, detail="delivery requires provider dispatch handover")
+    if not context.assignments:
+        raise HTTPException(status_code=409, detail="assign a provider before handover")
+    assignment = context.assignments[0]
+    provider = db.get(Provider, assignment.provider_code)
+    if provider is None:
+        raise HTTPException(status_code=409, detail="assigned provider no longer exists")
+    supported, reason = provider_supports_assignment(
+        provider, required_fulfillment_method_code="provider_delivery",
+        required_service_code=context.operation.service_level_code,
+        required_coverage_code=context.operation.coverage_code,
+    )
+    if not supported:
+        raise HTTPException(status_code=409, detail=reason or "assigned provider is no longer eligible")
+    if not handover_party_ref or not handover_party_ref.strip():
+        raise HTTPException(status_code=409, detail="handover reference is required")
     row = create_handover_record(
         db,
         HandoverRecord(
@@ -2317,7 +2351,8 @@ def record_handover(
             ),
         )
     _transition_operation(db, context.operation, "in_progress", "handover_recorded", auth.email, note)
-    db.commit()
+    if commit:
+        db.commit()
     return row.id
 
 
@@ -2335,11 +2370,21 @@ def add_provider_status_update(
     submitted_by_display: str | None,
     status_note: str | None,
     actual_delivery_cost_amount: Decimal | None,
+    commit: bool = True,
 ) -> UUID:
-    context = _require_operation_context(db, order_operation_id)
+    context = _require_operation_context(db, order_operation_id, lock=True)
     assignment = next((candidate for candidate in context.assignments if candidate.id == provider_assignment_id), None)
     if assignment is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="provider assignment not found")
+    if provider_code != assignment.provider_code or not context.assignments or assignment.id != context.assignments[0].id:
+        raise HTTPException(status_code=409, detail="status update must use the current provider assignment")
+    if mapped_internal_status == "delivered":
+        _require_actionable(context.operation)
+        route = db.get(FulfillmentRoute, context.operation.route_code)
+        if _resolve_required_fulfillment_method_code(route) != "provider_delivery":
+            raise HTTPException(status_code=409, detail="pickup orders must use collection completion")
+        if context.operation.current_status != "in_progress":
+            raise HTTPException(status_code=409, detail="only in-progress deliveries can be completed")
     if actual_delivery_cost_amount is not None:
         assignment.actual_delivery_cost_amount = actual_delivery_cost_amount
         assignment.actual_delivery_cost_confirmed_at = datetime.now(UTC)
@@ -2392,7 +2437,8 @@ def add_provider_status_update(
                 note=status_note or provider_status_code,
             ),
         )
-    db.commit()
+    if commit:
+        db.commit()
     return row.id
 
 
@@ -2426,10 +2472,13 @@ def record_actual_delivery_cost(
     db.commit()
 
 
-def record_pickup_arrival(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None) -> None:
-    context = _require_operation_context(db, order_operation_id)
+def record_pickup_arrival(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None, commit: bool = True) -> None:
+    context = _require_operation_context(db, order_operation_id, lock=True)
+    _require_actionable(context.operation)
     route = db.get(FulfillmentRoute, context.operation.route_code)
     _require_pickup_pending_availability(context.operation, route, expected_policy="arrival_required")
+    if any(event.event_type == "pickup_arrived_at_location" for event in list_fulfillment_events(db, order_operation_id)):
+        raise HTTPException(status_code=409, detail="this readiness step is already recorded")
     _record_pickup_availability_event(
         db,
         context.operation,
@@ -2437,13 +2486,19 @@ def record_pickup_arrival(db: Session, *, auth: AuthContext, order_operation_id:
         actor_ref=auth.email,
         note=note or f"Pickup arrived at {_pickup_location_label(context.operation, route)}",
     )
-    db.commit()
+    if commit:
+        db.commit()
 
 
-def record_locker_deposit(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None) -> None:
-    context = _require_operation_context(db, order_operation_id)
+def record_locker_deposit(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None, commit: bool = True) -> None:
+    context = _require_operation_context(db, order_operation_id, lock=True)
+    _require_actionable(context.operation)
     route = db.get(FulfillmentRoute, context.operation.route_code)
     _require_pickup_pending_availability(context.operation, route, expected_policy="deposit_required")
+    if any(event.event_type == "locker_deposited" for event in list_fulfillment_events(db, order_operation_id)):
+        raise HTTPException(status_code=409, detail="this readiness step is already recorded")
+    if context.operation.route_code == "abuja_fez_locker_pickup":
+        raise HTTPException(status_code=409, detail="FEZ locker deposit is confirmed by the provider")
     _record_pickup_availability_event(
         db,
         context.operation,
@@ -2451,11 +2506,13 @@ def record_locker_deposit(db: Session, *, auth: AuthContext, order_operation_id:
         actor_ref=auth.email,
         note=note or f"Order deposited at {_pickup_location_label(context.operation, route)}",
     )
-    db.commit()
+    if commit:
+        db.commit()
 
 
-def send_pickup_ready_notification(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None) -> None:
-    context = _require_operation_context(db, order_operation_id)
+def send_pickup_ready_notification(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None, commit: bool = True) -> None:
+    context = _require_operation_context(db, order_operation_id, lock=True)
+    _require_actionable(context.operation)
     route = db.get(FulfillmentRoute, context.operation.route_code)
     _require_pickup_available(context.operation, route, db)
     _emit_fulfillment_notification_to_ymir(
@@ -2478,11 +2535,13 @@ def send_pickup_ready_notification(db: Session, *, auth: AuthContext, order_oper
         ),
     )
     context.operation.latest_operational_event_at = datetime.now(UTC)
-    db.commit()
+    if commit:
+        db.commit()
 
 
-def mark_collected(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None) -> None:
-    context = _require_operation_context(db, order_operation_id)
+def mark_collected(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None, commit: bool = True) -> None:
+    context = _require_operation_context(db, order_operation_id, lock=True)
+    _require_actionable(context.operation)
     route = db.get(FulfillmentRoute, context.operation.route_code)
     _require_pickup_available(context.operation, route, db)
     _transition_operation(db, context.operation, "pickup_completed", "pickup_completed", auth.email, note)
@@ -2494,7 +2553,8 @@ def mark_collected(db: Session, *, auth: AuthContext, order_operation_id: UUID, 
         auth=auth,
         provider=None,
     )
-    db.commit()
+    if commit:
+        db.commit()
 
 
 def classify_order_bucket(context: OrderOperationContext) -> ClassifiedOperation:
@@ -3617,7 +3677,11 @@ def _require_operations(db: Session, order_operation_ids: list[UUID]) -> list[Or
     return contexts
 
 
-def _require_operation_context(db: Session, order_operation_id: UUID) -> OrderOperationContext:
+def _require_operation_context(db: Session, order_operation_id: UUID, *, lock: bool = False) -> OrderOperationContext:
+    if lock:
+        # PostgreSQL holds this lock through validation and the final commit.
+        db.scalar(select(OrderOperation).where(OrderOperation.id == order_operation_id)
+                  .with_for_update().execution_options(populate_existing=True))
     context = get_order_operation_context(db, order_operation_id)
     if context is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="order operation not found")

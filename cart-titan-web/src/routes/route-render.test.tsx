@@ -222,11 +222,16 @@ const deferred = <T,>() => {
 };
 
 const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueResponse = emptyQueue, detail: typeof orderDetail = orderDetail, timeline: TimelineEntry[] = []) => {
+  let detailRead = false;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), "http://127.0.0.1:8000");
       const path = url.pathname.startsWith("/api/") ? url.pathname.slice(4) : url.pathname;
+      if (path === "/workflow/eligibility") return response({ items: (detailRead ? [detail] : queue.items).map(row => ({
+        id: row.id, external_order_ref: row.external_order_ref, version: "latest_operational_event_at" in row ? row.latest_operational_event_at : "2026-10-12T00:00:00Z",
+        actions: { picked: row.current_status === "ready_to_pack" ? null : "Requires ready to pack", ready: row.current_status === "picked" ? null : "Requires picked", rework: row.current_status === "picked" ? null : "Requires picked" }, providers: [], assignment_id: null, provider_code: null,
+      })) });
       if (path === "/auth/me") return user ? response(user) : response({ detail: "unauthorized" }, 401);
       if (path === "/overview") return response({ ready_to_pack: 0, picked: 0, ready: 0, in_progress: 0, needs_attention: 0, overdue_summary: { total: 0, items: [] } });
       if (path === "/settlements") return response(settlementList);
@@ -235,7 +240,7 @@ const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueRe
       if (path === "/settlements/exceptions/exception-1/resolve" && init?.method === "POST") return response({ status: "resolved", exception_id: "exception-1", resolution_action: "mark_external" });
       if (path === "/settlements/opay/11699871/post-to-odoo" && init?.method === "POST") return response({ status: "posted", odoo_move_name: "MISC/2026/0001" });
       if (path === "/orders" || path === "/deliveries") return response(queue);
-      if (path === `/orders/${orderId}`) return response(detail);
+      if (path === `/orders/${orderId}`) { detailRead = true; return response(detail); }
       if (path === `/orders/${orderId}/timeline`) return response(timeline);
       if (path === `/orders/${orderId}/source-truth`) return response({
         status: "available",
@@ -597,6 +602,7 @@ describe("route-owned Cart Titan frontend", () => {
     fireEvent.click(await screen.findByText("BB-100"));
     expect((await screen.findAllByText("Ada Buyer")).length).toBeGreaterThanOrEqual(1);
 
+    await waitFor(() => expect(screen.getByRole("button", { name: "Mark as QC" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Mark as QC" }));
 
     await waitFor(() => {
@@ -632,9 +638,9 @@ describe("route-owned Cart Titan frontend", () => {
     expect(screen.getByLabelText("From")).toBeInTheDocument();
     expect(screen.getByLabelText("To")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByLabelText("Select all visible rows"));
+    fireEvent.click(screen.getByLabelText("Select all on this page"));
     fireEvent.click(screen.getByText("More actions"));
-    expect(screen.getByRole("button", { name: /Print selected/i })).toBeEnabled();
+    expect(screen.getAllByRole("button", { name: /Print selected/i }).every(button => !button.hasAttribute("disabled"))).toBe(true);
     expect(screen.getByRole("button", { name: /Print 4x6 labels/i })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Clear selection" }));
 
@@ -665,9 +671,9 @@ describe("route-owned Cart Titan frontend", () => {
     const { unmount } = renderRoute("/orders");
 
     expect(await screen.findByText("BB-100")).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText("Select all visible rows"));
+    fireEvent.click(screen.getByLabelText("Select all on this page"));
     fireEvent.click(screen.getByText("More actions"));
-    expect(screen.getByRole("button", { name: "Mark picked" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Mark picked (1)" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "QC passed" })).not.toBeInTheDocument();
 
     unmount();
@@ -681,11 +687,12 @@ describe("route-owned Cart Titan frontend", () => {
     renderRoute("/orders");
 
     expect(await screen.findByText("BB-100")).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText("Select all visible rows"));
+    fireEvent.click(screen.getByLabelText("Select all on this page"));
     fireEvent.click(screen.getByText("More actions"));
     expect(screen.queryByRole("button", { name: "Mark picked" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "QC passed" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Return for rework" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "QC passed (1)" })).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Other workflow actions"));
+    expect(screen.getByRole("button", { name: "Return for rework (1)" })).toBeInTheDocument();
   });
 
   it("keeps logistics bulk select and export controls available", async () => {
@@ -696,7 +703,7 @@ describe("route-owned Cart Titan frontend", () => {
     expect(await screen.findByText("BB-100")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Export selected/i })).toBeDisabled();
 
-    fireEvent.click(screen.getByLabelText("Select all visible rows"));
+    fireEvent.click(screen.getByLabelText("Select all on this page"));
 
     expect(screen.getByRole("button", { name: /Export selected \(1\)/i })).toBeEnabled();
     expect(screen.getByLabelText("Select BB-100")).toBeChecked();

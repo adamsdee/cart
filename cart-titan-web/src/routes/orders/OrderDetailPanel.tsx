@@ -1,3 +1,4 @@
+import type { Eligibility, WorkflowAction } from "../../shared/orders/bulkWorkflow";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
@@ -276,6 +277,11 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const detailQuery = useQuery({
     queryKey: ["orders", orderId, "detail"],
     queryFn: () => api<OrderDetail>(`/orders/${orderId}`),
+  });
+  const workflowEligibilityQuery = useQuery({
+    queryKey: ["workflow-eligibility", orderId, detailQuery.dataUpdatedAt],
+    queryFn: () => postJson<{ items: Eligibility[] }>("/workflow/eligibility", { order_operation_ids: [orderId] }),
+    enabled: Boolean(detailQuery.data && hasPermission(user, "queue.read")),
   });
   const timelineQuery = useQuery({
     queryKey: ["orders", orderId, "timeline"],
@@ -778,6 +784,13 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   };
 
   const latestAssignment = detail.assignments?.[0] || null;
+  const workflowBlock = (action: WorkflowAction) => {
+    if (workflowEligibilityQuery.isFetching) return "Checking current eligibility…";
+    if (workflowEligibilityQuery.error) return "Could not check eligibility. Refresh before continuing.";
+    const actions = workflowEligibilityQuery.data?.items[0]?.actions;
+    if (!actions || !Object.hasOwn(actions, action)) return "This action is not permitted.";
+    return actions[action] || undefined;
+  };
   const primaryOrderAction = (() => {
     if (detail.current_status === "needs_printing" && can("print_batch.create")) {
       return {
@@ -791,7 +804,8 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     if (detail.current_status === "ready_to_pack" && can("order.pack.mark")) {
       return {
         label: "Mark as picked",
-        disabled: actionMutation.isPending,
+        title: workflowBlock("picked"),
+        disabled: actionMutation.isPending || Boolean(workflowBlock("picked")),
         icon: Package,
         onClick: () => postAction(`/orders/${detail.id}/mark-picked`, { note: "Packed by picker and sent for QC" }),
       };
@@ -799,7 +813,8 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     if (detail.current_status === "picked" && can("qc.perform")) {
       return {
         label: "Mark as QC",
-        disabled: actionMutation.isPending,
+        title: workflowBlock("ready"),
+        disabled: actionMutation.isPending || Boolean(workflowBlock("ready")),
         icon: ShieldCheck,
         onClick: () => postAction(`/orders/${detail.id}/mark-ready`, { qc_note: "QC passed" }),
       };
@@ -807,12 +822,13 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     if (detail.current_status === "ready" && isDeliveryOrder && can("handover.record")) {
       return {
         label: "Mark as handed over",
-        disabled: actionMutation.isPending,
+        title: workflowBlock("handover") || (latestAssignment ? undefined : "Assign a provider from the Logistics queue before handover."),
+        disabled: actionMutation.isPending || !latestAssignment || Boolean(workflowBlock("handover")),
         icon: Truck,
         onClick: () => postAction(`/deliveries/${detail.id}/handover`, {
           handover_mode: "provider_dispatch",
           handover_party_type: "provider",
-          handover_party_ref: latestAssignment?.provider_code || "provider",
+          handover_party_ref: latestAssignment?.provider_code || null,
           note: "Provider handover recorded from order detail",
         }),
       };
@@ -820,8 +836,8 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     if (detail.current_status === "in_progress" && isDeliveryOrder && can("provider_status.update")) {
       return {
         label: "Mark as delivered",
-        title: latestAssignment ? undefined : "Assign a provider before marking delivery complete.",
-        disabled: actionMutation.isPending || !latestAssignment,
+        title: workflowBlock("delivered") || (latestAssignment ? undefined : "Assign a provider before marking delivery complete."),
+        disabled: actionMutation.isPending || !latestAssignment || Boolean(workflowBlock("delivered")),
         icon: CheckCircle2,
         onClick: () => latestAssignment ? postAction(`/deliveries/${detail.id}/status-updates`, {
           provider_code: latestAssignment.provider_code,

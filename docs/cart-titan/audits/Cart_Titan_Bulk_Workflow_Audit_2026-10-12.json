@@ -1,0 +1,101 @@
+{
+  "audited_at": "2026-10-12",
+  "scope": "Read-only audit of queue-aware bulk workflow actions; no application edits or live order mutations",
+  "deployed_release": "2b43978ce6dc241cfed1d25af5cc90358f285db3",
+  "deployments": {
+    "production": "https://github.com/adminbuybetter/cart-titan/actions/runs/37759377941",
+    "staging": "https://github.com/adminbuybetter/cart-titan/actions/runs/37703037488"
+  },
+  "served_bundle": {
+    "asset": "/assets/index-BVeEq1eJ.js",
+    "sha256": "c59bd44fb7d16fd0331fa59a41d227541f94bd57cd74e8a931ea5833c183b4c0",
+    "identical_in_production_and_staging": true
+  },
+  "baseline_warning": "Nested cart-titan repo checkout is ab70eec plus local changes, older/divergent relative to deployed release. Implement from deployed release, preserving later approved changes.",
+  "findings": [
+    {
+      "priority": "P0",
+      "finding": "All seven non-print bulk actions are no-ops",
+      "evidence": "OperationalQueueRoute.tsx:320-342 maps rows into async function objects without invoking them. Promise.allSettled treats function objects as fulfilled values. onSuccess clears selection and refreshes. Isolated UI probe selecting two Ready to Pack orders and clicking Mark picked observed zero POST requests and cleared selection.",
+      "affected": [
+        "picked",
+        "ready/QC",
+        "rework",
+        "pickup_ready",
+        "pickup_arrival",
+        "pickup_complete",
+        "handover"
+      ],
+      "introduced_by": "8e8e849ea2abfe801a8b16a50698ed1ee22aeae6 (2026-09-14)"
+    },
+    {
+      "priority": "P1",
+      "finding": "Logistics bulk menu checks permissions but not status, fulfillment type, assignment, or pickup availability",
+      "evidence": "OperationalQueueRoute.tsx:418-427. Isolated rendered delivery selection exposed enabled pickup notification/completion options."
+    },
+    {
+      "priority": "P1",
+      "finding": "Handover backend permits invalid combinations",
+      "evidence": "Exact deployed operations.py record_handover checks ready status but lacks route/mode, provider assignment and current payment/actionable checks. Isolated in-memory API probes returned 200 and moved to in_progress for provider handover of a pickup, unassigned delivery, and uncleared Ready delivery. Notification emission mocked; no external mutations."
+    },
+    {
+      "priority": "P1",
+      "finding": "Partial success handling will remain incomplete after no-op repair",
+      "evidence_type": "source analysis, execution currently masked by no-op",
+      "evidence": "Only onSuccess refreshes queries and clears selection. Any rejected request enters onError only. Error lists at most three order reasons. No successful/failed/skipped structured per-order result tracking or failed-only retry."
+    },
+    {
+      "priority": "P1",
+      "finding": "Eligibility information insufficient in queue response",
+      "evidence": "OrderQueueItem exposes status, actionable, blocked_reason and latest_provider_code, but not per-action eligibility, independent-QC actor eligibility, provider assignment ID or pickup availability state. Bucket allowed_actions are static human labels."
+    },
+    {
+      "priority": "P2",
+      "finding": "Visible primary bulk next action missing",
+      "evidence": "All actions live in More actions; per-order detail has primary progression button. Early state gates for picked/QC already exist and should be preserved."
+    },
+    {
+      "priority": "P2",
+      "finding": "Bulk delivered, provider assignment, locker deposit absent",
+      "evidence": "Existing seven-action dispatcher has none of these operations. API single-order endpoints available; assignment needs compatible provider choices, delivered needs assignment id."
+    },
+    {
+      "priority": "P2",
+      "finding": "Select all means visible page only",
+      "evidence": "Default page100, API max250; header checkbox uses visibleRows. Queue rail change clears selection already. Filter/search/page changes retain selection IDs; bulk controls aren't disabled while query refreshes."
+    },
+    {
+      "priority": "P2",
+      "finding": "Concurrency and retry hardening needed",
+      "evidence_type": "source analysis",
+      "evidence": "Planned calls launch all selected rows concurrently once dispatcher is fixed. Single-order transitions read status then write without row lock/version condition in inspected path. Some actions emit notifications/provider submission; replay must avoid duplicate side effects."
+    },
+    {
+      "priority": "P1",
+      "finding": "Current tests miss actual bulk execution",
+      "evidence": "36 deployed frontend route tests pass including menu visibility. 7 selected backend workflow tests pass. Two audit probes demonstrate no-op and invalid menu eligibility. Deployment frontend test already runs route-render; API gate covers packing-slip/interstate/finance subsets, not full transition/batch safeguards."
+    }
+  ],
+  "preserved_behaviour": [
+    "standard and thermal bulk printing",
+    "state-aware bulk pick/QC visibility",
+    "QC actor must differ from printer/picker",
+    "selection clears on queue rail change",
+    "existing individual workflows, audit events, notification routing, print formats"
+  ],
+  "implementation_sequence": [
+    "Use exact approved deployed release; do not deploy stale workspace wholesale.",
+    "Lock no-op and unsafe handover cases with real execution tests.",
+    "Repair dispatcher alongside backend eligibility safeguards.",
+    "Expose reusable per-order action eligibility and show primary bulk next action; explain blocked selections.",
+    "Return per-order results; refresh on both full and partial completion, deselect successes, retain failures, retry failures only.",
+    "Bound batch concurrency and protect mutations/retries; keep visible-page selection explicit.",
+    "Add missing delivered/assignment/locker-deposit actions with their required inputs and route-specific prerequisites.",
+    "Add release checks for bulk execution, mixed routes, stale state, QC separation, partial failures, repeated clicks, permission denial and notification deduplication; stage before production."
+  ],
+  "open_limitations": [
+    "No authenticated production-user browser walkthrough; role-specific reason for seeing only print not established.",
+    "Backend probes used in-memory database, not a PostgreSQL concurrent race test.",
+    "Full non-routine finance/refund/cancellation bulk semantics not specified; require dedicated input/review flows rather than generic status transitions."
+  ]
+}

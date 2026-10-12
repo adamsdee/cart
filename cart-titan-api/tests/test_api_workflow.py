@@ -1616,6 +1616,8 @@ def test_delivery_customer_comms_history_is_exposed_after_handover(monkeypatch) 
         processor.post("/orders/print-batches", json={"order_operation_ids": [str(operation.id)]})
         processor.post(f"/orders/{operation.id}/send-to-qc", json={"note": "packed"})
         qc.post(f"/orders/{operation.id}/mark-ready", json={"qc_note": "ready"})
+        assigned = dispatch.post(f"/deliveries/{operation.id}/assign-provider", json={"provider_code": "fez"})
+        assert assigned.status_code == 200
         handover = dispatch.post(
             f"/deliveries/{operation.id}/handover",
             json={"handover_mode": "provider_dispatch", "handover_party_type": "provider", "handover_party_ref": "FEZ"},

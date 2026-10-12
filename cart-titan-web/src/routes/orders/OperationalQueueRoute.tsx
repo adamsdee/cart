@@ -13,6 +13,8 @@ import { useAuth } from "../../shared/auth/AuthContext";
 import { getPrintBlockReason, openPackingSlipPdf, type PackingSlipFormat } from "../../shared/orders/packingSlips";
 import { CloseableDetails, closeContainingDetails } from "../../shared/ui/CloseableDetails";
 
+import { BulkWorkflow } from "../../shared/orders/BulkWorkflowControls";
+
 type QueueKind = "orders" | "logistics" | "finance";
 
 const routeConfig = {
@@ -91,13 +93,6 @@ const statusLabels: Record<string, string> = {
 };
 
 const statusLabel = (status: string) => statusLabels[status] || titleCase(status);
-
-const allRowsHaveStatus = (rows: OrderQueueItem[], status: string) => rows.length > 0 && rows.every((row) => row.current_status === status);
-
-const errorMessage = (reason: unknown) => {
-  if (reason instanceof Error) return reason.message;
-  return String(reason || "Request failed");
-};
 
 const selectedFilterValues = (value: string) =>
   value
@@ -247,6 +242,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const dateTo = params.get("date_to") || "";
   const limit = Number(params.get("limit") || 100);
   const offset = Number(params.get("offset") || 0);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [quickPickOpen, setQuickPickOpen] = useState(false);
   const [quickPickFeedback, setQuickPickFeedback] = useState("");
   const [queueError, setQueueError] = useState("");
@@ -254,6 +250,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const lastQueueDataRef = useRef<QueueResponse | null>(null);
 
   const setRouteState = (next: Record<string, string | number | null>) => {
+    setSelected(new Set());
     const updated = new URLSearchParams(params);
     Object.entries(next).forEach(([key, value]) => {
       if (value === null || value === "") updated.delete(key);
@@ -286,7 +283,8 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     const nextSearch = searchDraft.trim();
     if (nextSearch === search) return;
     const timeoutId = window.setTimeout(() => {
-      const updated = new URLSearchParams(params);
+      setSelected(new Set());
+    const updated = new URLSearchParams(params);
       if (nextSearch) updated.set("search", nextSearch);
       else updated.delete("search");
       updated.set("offset", "0");
@@ -294,6 +292,8 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     }, 300);
     return () => window.clearTimeout(timeoutId);
   }, [params, search, searchDraft, setParams]);
+
+  useEffect(() => { setSelected(new Set()); }, [kind, bucket, search, fulfillment, serviceLevel, routeFilter, ownerFilter, dateFrom, dateTo, offset, limit]);
 
   const printMutation = useMutation({
     mutationFn: async ({ ids, packingSlipFormat = "letter" }: { ids: string[]; packingSlipFormat?: PackingSlipFormat }) => {
@@ -317,50 +317,6 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     onError: (error) => setQueueError(error.message),
   });
 
-  const batchWorkflowMutation = useMutation({
-    mutationFn: async ({ rows, action }: { rows: OrderQueueItem[]; action: "picked" | "ready" | "rework" | "pickup_ready" | "pickup_arrival" | "pickup_complete" | "handover" }) => {
-      const requests = rows.map((row) => {
-        return (async () => {
-          try {
-            if (action === "picked") return await postJson(`/orders/${row.id}/mark-picked`, { note: "Marked picked from batch action" });
-            if (action === "ready") return await postJson(`/orders/${row.id}/mark-ready`, { qc_note: "QC passed from batch action" });
-            if (action === "rework") return await postJson(`/orders/${row.id}/return-for-rework`, { qc_note: "Returned for packing correction from batch action" });
-            if (action === "pickup_ready") return await postJson(`/deliveries/${row.id}/pickup-notification`, { note: "Pickup ready notification requested from batch action" });
-            if (action === "pickup_arrival") return await postJson(`/deliveries/${row.id}/pickup-arrival`, { note: "Pickup arrived at location from batch action" });
-            if (action === "pickup_complete") return await postJson(`/deliveries/${row.id}/pickup-complete`, { note: "Pickup completed from batch action" });
-            return await postJson(`/deliveries/${row.id}/handover`, {
-              handover_mode: "provider_dispatch",
-              handover_party_type: "provider",
-              handover_party_ref: row.latest_provider_code || "provider",
-              note: "Provider handover recorded from batch action",
-            });
-          } catch (error) {
-            throw new Error(`${row.external_order_ref}: ${errorMessage(error)}`);
-          }
-        });
-      });
-      const results = await Promise.allSettled(requests);
-      const failed = results.filter((result) => result.status === "rejected");
-      if (failed.length) {
-        const details = failed
-          .slice(0, 3)
-          .map((result) => errorMessage((result as PromiseRejectedResult).reason))
-          .join(" · ");
-        const suffix = failed.length > 3 ? ` · +${failed.length - 3} more` : "";
-        throw new Error(`${failed.length} of ${rows.length} selected action${rows.length === 1 ? "" : "s"} failed: ${details}${suffix}`);
-      }
-    },
-    onSuccess: async () => {
-      setSelected(new Set());
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: [config.queryKey] }),
-        queryClient.invalidateQueries({ queryKey: ["orders"] }),
-        queryClient.invalidateQueries({ queryKey: ["deliveries"] }),
-      ]);
-    },
-    onError: (error) => setQueueError(error.message),
-  });
-
   const quickPickMutation = useMutation({
     mutationFn: (orderOperationId: string) => postJson(`/orders/${orderOperationId}/mark-picked`, { note: "Marked picked from quick scan lane" }),
     onSuccess: async (_data, orderOperationId) => {
@@ -378,11 +334,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const selectedRows = useMemo(() => visibleRows.filter((row) => selected.has(row.id)), [selected, visibleRows]);
   const allSelected = visibleRows.length > 0 && visibleRows.every((row) => selected.has(row.id));
   const batchActions = useMemo<BatchAction[]>(() => {
-    const disabled = printMutation.isPending || batchWorkflowMutation.isPending;
-    const runWorkflow = (action: "picked" | "ready" | "rework" | "pickup_ready" | "pickup_arrival" | "pickup_complete" | "handover", target: HTMLElement) => {
-      closeContainingDetails(target);
-      batchWorkflowMutation.mutate({ rows: selectedRows, action });
-    };
+    const disabled = printMutation.isPending || bulkBusy || isQueueRefreshing || selectedRows.some(row => Boolean(getPrintBlockReason(row)));
     const actions: BatchAction[] = [];
     if (kind === "orders" && hasPermission(user, "print_batch.create")) {
       actions.push({
@@ -405,34 +357,15 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
         },
       });
     }
-    const allReadyToPack = allRowsHaveStatus(selectedRows, "ready_to_pack");
-    const allPicked = allRowsHaveStatus(selectedRows, "picked");
-    if (kind === "orders" && hasPermission(user, "order.pack.mark") && allReadyToPack) {
-      actions.push({ label: "Mark picked", disabled, onRun: (target) => runWorkflow("picked", target) });
-    }
-    if (kind === "orders" && hasPermission(user, "qc.perform") && allPicked) {
-      actions.push({ label: "QC passed", disabled, onRun: (target) => runWorkflow("ready", target) });
-      actions.push({ label: "Return for rework", disabled, onRun: (target) => runWorkflow("rework", target) });
-    }
-    if (kind === "logistics" && hasPermission(user, "pickup.notification.send")) {
-      actions.push({ label: "Send pickup ready", disabled, onRun: (target) => runWorkflow("pickup_ready", target) });
-    }
-    if (kind === "logistics" && hasPermission(user, "handover.record")) {
-      actions.push({ label: "Record pickup arrival", disabled, onRun: (target) => runWorkflow("pickup_arrival", target) });
-      actions.push({ label: "Record provider handover", disabled, onRun: (target) => runWorkflow("handover", target) });
-    }
-    if (kind === "logistics" && hasPermission(user, "pickup.collection.record")) {
-      actions.push({ label: "Complete pickup", disabled, onRun: (target) => runWorkflow("pickup_complete", target) });
-    }
     return actions;
-  }, [batchWorkflowMutation, kind, printMutation, queryClient, selectedRows, user]);
+  }, [bulkBusy, isQueueRefreshing, kind, printMutation, selectedRows, user]);
 
   const columns = [
     ...(kind === "orders" || kind === "finance" || kind === "logistics"
       ? [{
           key: "select",
-          header: <input type="checkbox" aria-label="Select all visible rows" checked={allSelected} onClick={(event) => event.stopPropagation()} onChange={(event) => setSelected(event.target.checked ? new Set(visibleRows.map((row) => row.id)) : new Set())} />,
-          render: (row: OrderQueueItem) => <input type="checkbox" aria-label={`Select ${row.external_order_ref}`} checked={selected.has(row.id)} onClick={(event) => event.stopPropagation()} onChange={(event) => {
+          header: <input type="checkbox" aria-label="Select all on this page" disabled={bulkBusy || isQueueRefreshing} checked={allSelected} onClick={(event) => event.stopPropagation()} onChange={(event) => setSelected(event.target.checked ? new Set(visibleRows.map((row) => row.id)) : new Set())} />,
+          render: (row: OrderQueueItem) => <input type="checkbox" disabled={bulkBusy || isQueueRefreshing} aria-label={`Select ${row.external_order_ref}`} checked={selected.has(row.id)} onClick={(event) => event.stopPropagation()} onChange={(event) => {
             event.stopPropagation();
             const next = new Set(selected);
             if (event.target.checked) next.add(row.id);
@@ -478,6 +411,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                 Export selected{selectedRows.length ? ` (${selectedRows.length})` : ""}
               </button>
             ) : null}
+            {bucket === "needs_printing" && selectedRows.length > 0 && batchActions[0] && <button className="dub-button" type="button" disabled={batchActions[0].disabled} onClick={event => batchActions[0].onRun(event.currentTarget)}>Print selected ({selectedRows.length})</button>}
             <BatchMoreActionsDropdown
               rows={selectedRows}
               actions={batchActions}
@@ -486,6 +420,10 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
           </div>
         }
       />
+      {kind === "orders" && selectedRows.some(row => getPrintBlockReason(row)) && <details><summary>Printing blocked for some selected orders</summary><ul>{selectedRows.filter(row => getPrintBlockReason(row)).map(row => <li key={row.id}>{row.external_order_ref}: {getPrintBlockReason(row)}</li>)}</ul></details>}
+      {kind !== "finance" && <BulkWorkflow rows={selectedRows} kind={kind} revision={query.dataUpdatedAt}
+        disabled={isQueueRefreshing || printMutation.isPending} onBusy={setBulkBusy}
+        onResolved={ids => setSelected(previous => new Set([...previous].filter(id => !ids.includes(id))))} />}
       {queueError ? <p className="form-error">{queueError}</p> : null}
       {quickPickOpen ? (
         <section className="drawer drawer-enter quick-pick-drawer">
@@ -534,7 +472,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                   <input
                     type="search"
                     value={searchDraft}
-                    onChange={(event) => setSearchDraft(event.target.value)}
+                    onChange={(event) => { setSelected(new Set()); setSearchDraft(event.target.value); }}
                     placeholder={
                       kind === "logistics"
                         ? "Search delivery, customer, route, or channel"
