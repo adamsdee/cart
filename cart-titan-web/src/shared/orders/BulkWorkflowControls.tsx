@@ -37,9 +37,10 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
   const busy = running || disabled || query.isFetching;
   const label = (key: WorkflowAction, text: string) => `${text} (${eligibleFor(key).length})`;
 
-  async function run(jobs: WorkflowJob[]) {
+  async function run(jobs: WorkflowJob[], preserveResults = false) {
     if (lock.current || !jobs.length) return;
-    lock.current = true; setRunning(true); onBusy(true); setTotal(jobs.length); setResults([]); setAction(null);
+    const retained = preserveResults ? results.filter(result => !jobs.some(job => job.id === result.id)) : [];
+    lock.current = true; setRunning(true); onBusy(true); setTotal(retained.length + jobs.length); setResults(retained); setAction(null);
     try {
       const completed = await runWorkflowJobs(jobs, result => setResults(prev => [...prev, result]));
       onResolved(completed.filter(result => ["updated", "no_change"].includes(result.outcome)).map(result => result.id));
@@ -97,7 +98,7 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
       <strong>{running ? "Working" : "Finished"}: {results.length}/{total} orders</strong>
       <p>{results.filter(r => ["updated", "no_change"].includes(r.outcome)).length} completed · {results.filter(r => !["updated", "no_change"].includes(r.outcome)).length} need attention</p>
       <ul>{results.map(result => <li key={result.id}><strong>{result.reference}</strong>: {result.outcome.replace("_", " ")} — {result.message}</li>)}</ul>
-      {retryable.length > 0 && <button type="button" className="dub-button dub-button-outline" disabled={running || disabled} onClick={() => void run(retryable)}>Retry {retryable.length} unresolved orders</button>}
+      {retryable.length > 0 && <button type="button" className="dub-button dub-button-outline" disabled={running || disabled} onClick={() => void run(retryable, true)}>Retry {retryable.length} unresolved orders</button>}
       {!running && <button type="button" className="dub-button dub-button-outline" onClick={() => setResults([])}>Dismiss results</button>}
     </section>}
   </div>;

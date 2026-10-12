@@ -2653,6 +2653,7 @@ def _build_queue_item(
         latest_provider_code=latest_assignment.provider_code if latest_assignment else None,
         latest_provider_reference=latest_assignment.provider_reference if latest_assignment else None,
         proof_status=proof_status,
+        print_batch_count=len(context.print_batch_ids),
         is_actionable=context.operation.is_actionable,
         bucket=classified.bucket,
         blocked_reason=classified.blocked_reason,

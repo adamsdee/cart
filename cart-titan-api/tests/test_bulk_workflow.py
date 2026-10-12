@@ -233,3 +233,13 @@ def test_postgres_competing_pick_requests_are_serialized():
         with engine.begin() as conn:
             conn.execute(text(f'DROP SCHEMA {schema} CASCADE'))
         engine.dispose()
+
+
+def test_queue_exposes_print_history_for_bulk_reprint():
+    with _build_session() as db:
+        order = _seed_foundation(db)
+        client = _client_with_seed(db)
+        _login(client, 'processor@buybetter.ng')
+        assert client.post('/orders/print-batches', json={'order_operation_ids': [str(order.id)]}).status_code == 200
+        queue = client.get('/orders?bucket=ready_to_pack').json()
+        assert queue['items'][0]['print_batch_count'] == 1

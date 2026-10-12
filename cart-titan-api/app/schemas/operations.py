@@ -50,6 +50,7 @@ class OrderQueueItem(BaseModel):
     latest_provider_code: str | None
     latest_provider_reference: str | None
     proof_status: str
+    print_batch_count: int = 0
     is_actionable: bool
     bucket: str
     blocked_reason: str | None = None
