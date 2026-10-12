@@ -1,7 +1,7 @@
 # CT-021 Cart Titan queue-aware bulk workflow
 
 Date: `2026-10-12`
-Status: implemented; deployment verification in progress
+Status: deployed and verified
 Priority: P0 execution regression; P1 workflow completion
 
 ## What to build
@@ -37,3 +37,20 @@ None for planning and CT-021.1. Follow the child dependency graph for implementa
 ## Scope boundary
 
 This is the normal fulfilment workflow. Finance/refund/cancellation exceptions retain their dedicated controls. The work does not include the separate Woo negative-stock incident or Odoo/Ymir recovery.
+
+## Deployment verification — 12 October 2026
+
+Application release: `b91966a3c3ecc2c8946265a01465957578a8c099`.
+
+- [Staging deployment passed](https://github.com/adminbuybetter/cart-titan/actions/runs/38194859074).
+- [Production deployment passed](https://github.com/adminbuybetter/cart-titan/actions/runs/38195475668).
+- 285 backend tests and 58 frontend tests passed; TypeScript and production build passed.
+- Real PostgreSQL concurrency checks proved competing updates are serialized and repeated request IDs do not duplicate transitions.
+- 26 staged browser checks covered all ten non-print actions, standard/4x6 PDFs, independent QC, and partial completion with failed-only retry. Persisted event counts verified no duplicate assignment, handover, completion or retry effects.
+- Both environments report the same application commit and serve the identical JavaScript bundle: SHA-256 `96ecd04e5b0a51351aa60ef7a1207be50561aaf8eef5fa5bca02dfe953f71fbd`.
+- Production Orders, Logistics and Finance pages, queue APIs, eligibility and selection clearing passed read-only checks, with no browser errors.
+- Eight synthetic staging orders, test accounts, provider and routes were removed after validation. They had no customer email; no real customer notifications were sent during testing.
+- No production customer orders were advanced for testing. No schema migration was introduced. Rollback target remains `2b43978ce6dc241cfed1d25af5cc90358f285db3`.
+- The user's explicit instruction authorized autonomous staging verification and production deployment; no further operator approval was pending.
+
+Local evidence: `outputs/cart_titan_bulk_release_20261012/release-summary.json` in the parent workspace, with API/browser/database evidence and screenshots. The original acceptance checklists are retained for traceability; this section records the actual verification performed.
