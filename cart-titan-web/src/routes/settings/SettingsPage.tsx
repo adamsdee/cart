@@ -4,12 +4,14 @@ import { api, patchJson, postJson } from "../../shared/api/client";
 import type { ListResponse } from "../../shared/api/types";
 import { titleCase } from "../../shared/formatting/format";
 import { hasPermission, isHeadOps } from "../../app/access";
+import { PricingRuleEditor } from "./PricingRuleEditor";
 import { useAuth } from "../../shared/auth/AuthContext";
 import { BlockedState, ErrorState, LoadingState } from "../../shared/ui/StateViews";
 
-type SettingsSection = "providers" | "coverage" | "deliveryRules" | "freeDelivery" | "fallbackRules" | "sameDayPolicies" | "users" | "integrations";
+type SettingsSection = "pricingRules" | "providers" | "coverage" | "deliveryRules" | "freeDelivery" | "fallbackRules" | "sameDayPolicies" | "users" | "integrations";
 
 const sections: Record<SettingsSection, { label: string; list: string; meta: string; detail: (id: string) => string; create?: string; update: (id: string) => string }> = {
+  pricingRules: { label: "Pickup & locker prices", list: "/settings/pricing-rules", meta: "/settings/pricing-rules/meta", detail: (id) => `/settings/pricing-rules/${id}`, update: (id) => `/settings/pricing-rules/${id}` },
   providers: { label: "Delivery partners", list: "/settings/providers", meta: "/settings/providers/meta", detail: (id) => `/settings/providers/${id}`, create: "/settings/providers", update: (id) => `/settings/providers/${id}` },
   coverage: { label: "Coverage", list: "/settings/coverage", meta: "/settings/coverage/meta", detail: () => "/settings/coverage", update: () => "/settings/coverage" },
   deliveryRules: { label: "Delivery rules", list: "/settings/delivery-rules", meta: "/settings/delivery-rules/meta", detail: (id) => `/settings/delivery-rules/${id}`, update: (id) => `/settings/delivery-rules/${id}` },
@@ -23,6 +25,7 @@ const sections: Record<SettingsSection, { label: string; list: string; meta: str
 const rowId = (row: Record<string, unknown>) => String(row.id || row.user_id || row.provider_code || row.code || row.rule_id || row.integration_id || row.email || "");
 
 const sectionAccess: Record<SettingsSection, string[]> = {
+  pricingRules: ["admin.settings"],
   providers: ["admin.settings", "settings.providers.read"],
   coverage: ["admin.settings", "settings.coverage.read"],
   deliveryRules: ["admin.settings", "settings.delivery_rules.read"],
@@ -51,6 +54,7 @@ const money = (value: unknown) => {
 const listTotal = (data: ListResponse | undefined) => Number((data as Record<string, unknown> | undefined)?.total || data?.items?.length || 0);
 
 const settingsCopy: Record<SettingsSection, string> = {
+  pricingRules: "Set pickup and locker charges. Saving applies the rate immediately to new checkout quotes.",
   providers: "Manage delivery partners from one clean directory, then open a provider drawer only when you need to create, edit, or review the record.",
   coverage: "See exactly what Cart Titan currently exposes to checkout, keep visibility separate from serviceability, and prepare the model for future LGA-level geography ingest.",
   deliveryRules: "Manage the live delivery truth in one place: whether an option is allowed, what it costs now, and the history behind each change.",
@@ -180,11 +184,12 @@ export const SettingsPage = () => {
   });
 
   const rows = useMemo<Array<Record<string, unknown> & { id: string }>>(() => {
-    const rawRows = (listQuery.data?.items || []) as Record<string, unknown>[];
+    const allRows = (listQuery.data?.items || []) as Record<string, unknown>[];
+    const rawRows = section === "pricingRules" ? allRows.filter((row) => ["locker_pickup", "store_pickup"].includes(String(row.fulfillment_method_code))) : allRows;
     const needle = search.trim().toLowerCase();
     const filteredRows = needle ? rawRows.filter((row) => JSON.stringify(row).toLowerCase().includes(needle)) : rawRows;
     return filteredRows.map((row, index) => ({ id: rowId(row) || String(index), ...row }));
-  }, [listQuery.data, search]);
+  }, [listQuery.data, search, section]);
   const sectionCounts = useMemo(
     () =>
       Object.fromEntries(
@@ -292,7 +297,17 @@ export const SettingsPage = () => {
           ) : null}
         </>
       </section>
-      {activeId ? (
+      {activeId && section === "pricingRules" ? (
+        <PricingRuleEditor
+          key={activeId}
+          detail={detailQuery.data}
+          loading={detailQuery.isLoading}
+          error={actionMutation.error?.message || detailQuery.error?.message}
+          saving={actionMutation.isPending}
+          onClose={() => setActiveId(null)}
+          onSave={(payload) => actionMutation.mutate({ action: "save", id: activeId, payload })}
+        />
+      ) : activeId ? (
         <SettingsDetail
           title={activeId === "__new__" ? `New ${config.label}` : config.label}
           detail={activeId === "__new__" ? {} : detailQuery.data}
@@ -339,6 +354,7 @@ const SettingsTableDirectory = ({
   onOpen: (row: Record<string, unknown> & { id: string }) => void;
 }) => {
   const config: Record<typeof section, { label: string; title: string; placeholder: string; newLabel?: string; columns: string[] }> = {
+    pricingRules: { label: "Pickup & locker prices", title: "Live pickup and locker charges", placeholder: "Search location, store, or charge", columns: ["Location", "Store", "Charge", "Status", "Last saved by"] },
     providers: {
       label: "Delivery partners",
       title: "Provider directory",
@@ -373,6 +389,15 @@ const SettingsTableDirectory = ({
   };
   const active = config[section];
   const renderCells = (row: Record<string, unknown>) => {
+    if (section === "pricingRules") {
+      return <>
+        <td><strong>{String(row.area_label || row.rule_name)}</strong><span>{titleCase(row.fulfillment_method_code)}</span></td>
+        <td>{String(row.store_code || "").toUpperCase()}</td>
+        <td>{money(row.customer_charge_amount)}</td>
+        <td>{row.is_active && row.approval_status === "approved" ? "Live" : "Inactive"}</td>
+        <td>{String(row.last_updated_by || row.approved_by || "—")}</td>
+      </>;
+    }
     if (section === "providers") {
       return (
         <>

@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Read-only deployment regression checks against the running public API.
+
+Configuration is read from the target host, never emitted. Quote calls only
+record normal quote audits; they do not create orders or contact providers.
+"""
+import json
+import os
+from decimal import Decimal
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+
+def run():
+    base = os.environ['PUBLIC_API_BASE_URL'].rstrip('/')
+    admin_token = os.environ['ADMIN_TOKEN']
+    env = {}
+    for line in Path(os.environ['BACKEND_ENV']).read_text().splitlines():
+        if line.strip() and not line.lstrip().startswith('#') and '=' in line:
+            key, value = line.split('=', 1)
+            env[key.strip()] = value.strip().strip('\"\'').replace('$$', '$')
+    secret = env.get('CART_TITAN_STOREFRONT_SHARED_SECRET')
+    if not secret:
+        raise RuntimeError('Storefront quote credential is missing')
+
+    def request(path, token=None, payload=None):
+        headers = {'Content-Type': 'application/json'}
+        if token:
+            headers['Authorization'] = f'Bearer {token}'
+        req = Request(base + path, headers=headers,
+                      data=None if payload is None else json.dumps(payload).encode())
+        with urlopen(req, timeout=30) as response:
+            return json.load(response)
+
+    try:
+        request('/settings/pricing-rules')
+    except HTTPError as exc:
+        assert exc.code in (401, 403), 'Unexpected unauthenticated settings response'
+    else:
+        raise AssertionError('Pricing settings became publicly accessible')
+
+    before = request('/settings/pricing-rules', admin_token)['items']
+    codes = {'abuja_apo_ap_locker', 'abuja_maitama_ap_locker'}
+    target = [r for r in before if r['area_code'] in codes and r['store_code'] in ('uby', 'trr')
+              and r['fulfillment_method_code'] == 'locker_pickup' and r['is_active']]
+    assert len(target) == 4, 'Expected exactly four active Abuja locker rates'
+    assert all(r['approval_status'] == 'approved' and r['availability'] == {
+        'can_edit': True, 'can_submit': False, 'can_approve': False} for r in target), 'Pricing save workflow regressed'
+    expected = {(r['store_code'], r['area_code']): Decimal(r['customer_charge_amount']) for r in target}
+    assert all(amount > 0 for amount in expected.values()), 'Abuja locker unexpectedly free'
+    if os.environ.get('EXPECTED_FEZ_CHARGE'):
+        assert set(expected.values()) == {Decimal(os.environ['EXPECTED_FEZ_CHARGE'])}, 'FEZ target price mismatch'
+
+    for store in ('uby', 'trr'):
+        for city in ('Apo', 'Maitama'):
+            # A stable in-hours timestamp makes this about routing and price,
+            # independent of when deployment runs.
+            payload = {
+                'channel': 'woocommerce', 'store_code': store, 'currency': 'NGN',
+                'requested_at': '2026-10-13T10:00:00+01:00',
+                'cart': {'subtotal_amount': 35500, 'lines': []},
+                'customer_context': {'country_code': 'NG', 'state_code': 'FC', 'city_name': city},
+                'fulfillment_intent': {'mode': 'locker_pickup'},
+            }
+            for _ in range(2):
+                options = request('/v1/storefront/woo/quotes', secret, payload)['options']
+                actual = {r['locker_location_code']: Decimal(str(r['checkout_delivery_charge_amount'])) for r in options}
+                assert set(actual) == codes, f'{store}/{city}: locker locations changed'
+                assert all(r.get('provider_hint') == 'fez' for r in options), 'Locker provider changed'
+                assert actual == {code: expected[store, code] for code in codes}, f'{store}/{city}: cached checkout price differs from settings'
+            print(f'PASS {store}/{city}: checkout charges match saved rates {dict((k, str(v)) for k, v in actual.items())}')
+
+    after = request('/settings/pricing-rules', admin_token)['items']
+    originals = {r['id']: r for r in before}
+    assert all(r == originals[r['id']] for r in after) and len(after) == len(before), 'Reading settings changed saved configuration'
+    orders = request('/orders?bucket=needs_printing&limit=1&offset=0', admin_token)
+    assert isinstance(orders.get('items'), list), 'Order queue response regressed'
+    print('PASS admin access, direct-save capability, persistent settings, quote caches and order queue')
+
+
+if __name__ == '__main__':
+    run()

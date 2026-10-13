@@ -328,6 +328,8 @@ const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueRe
         if (init?.method === "PATCH") return response({ id: "policy-1", is_enabled: false, threshold_amount: "120000.00" });
         return response({ items: [], defaults: { is_enabled: false, threshold_amount: "120000.00", currency_code: "NGN" } });
       }
+      if (path === "/settings/pricing-rules") return response({ items: [{ id: "apo-price", area_label: "AP Filling Station, Apo", store_code: "uby", customer_charge_amount: "3500.00", fulfillment_method_code: "locker_pickup", is_active: true, approval_status: "approved" }] });
+      if (path === "/settings/pricing-rules/apo-price") return response({ id: "apo-price", area_label: "AP Filling Station, Apo", store_code: "uby", customer_charge_amount: "3500.00", currency_code: "NGN" });
       if (path.startsWith("/settings/")) return response({ items: [] });
       if (path === "/diagnostics/quote-audits") return response({ items: [], total: 0 });
       return response({});
@@ -925,4 +927,21 @@ describe("route-owned Cart Titan frontend", () => {
     expect(sidebar).toBeInTheDocument();
     expect(within(sidebar as HTMLElement).getByRole("button", { name: /Settlement batches/i })).toHaveClass("is-active");
   });
+
+it("lets an admin save a locker rate directly from Settings", async () => {
+  renderRoute("/settings");
+  fireEvent.click(await screen.findByRole("button", { name: /Pickup & locker prices/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /AP Filling Station, Apo/ }));
+  fireEvent.change(await screen.findByLabelText("Customer charge (₦)"), { target: { value: "3600" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save price" }));
+  await waitFor(() => {
+    const calls = vi.mocked(fetch).mock.calls;
+    const patch = calls.find(([input, init]) => String(input).endsWith("/settings/pricing-rules/apo-price") && init?.method === "PATCH");
+    expect(patch).toBeTruthy();
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ customer_charge_amount: "3600.00" });
+    expect(calls.some(([input]) => /pricing-rules.*\/(submit|approve|reject)$/.test(String(input)))).toBe(false);
+  });
+  expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+});
+
 });

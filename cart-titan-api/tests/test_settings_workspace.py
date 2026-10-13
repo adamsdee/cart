@@ -321,7 +321,7 @@ def test_pricing_rule_meta_and_create_flow_use_stakeholder_fields() -> None:
         assert created.status_code == 200
         assert "channel_code" not in created.json()
         assert created.json()["customer_charge_amount"] == "3000.00"
-        assert created.json()["approval_status"] == "draft"
+        assert created.json()["approval_status"] == "approved"
 
 
 def test_settings_admin_can_save_free_delivery_policy() -> None:

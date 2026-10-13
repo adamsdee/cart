@@ -235,4 +235,9 @@ if [ "$failures" -gt 0 ]; then
   exit 1
 fi
 
+echo "==> checking deployed pricing and checkout behavior"
+export PUBLIC_API_BASE_URL ADMIN_TOKEN
+export BACKEND_ENV="${DEPLOY_ROOT}/backend.env"
+python3 "${DEPLOY_ROOT}/scripts/post_deploy_regression.py"
+
 echo "healthcheck passed"
