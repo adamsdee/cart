@@ -2617,6 +2617,7 @@ def _build_queue_item(
     fulfillment_display: FulfillmentDisplayContext | None = None,
 ) -> OrderQueueItem:
     latest_assignment = context.assignments[0] if context.assignments else None
+    provider = db.get(Provider, latest_assignment.provider_code) if latest_assignment else None
     latest_payment_snapshot = context.payment_snapshots[0] if context.payment_snapshots else None
     proof_status = "Proof Missing" if context.operation.current_status in {"ready", "in_progress"} and not context.handovers else "Complete"
     overdue = _compute_overdue_state(db, context)
@@ -2651,6 +2652,7 @@ def _build_queue_item(
         checkout_delivery_charge_amount=context.operation.checkout_delivery_charge_amount,
         latest_operational_event_at=context.operation.latest_operational_event_at,
         latest_provider_code=latest_assignment.provider_code if latest_assignment else None,
+        latest_provider_name=provider.provider_name if provider else None,
         latest_provider_reference=latest_assignment.provider_reference if latest_assignment else None,
         proof_status=proof_status,
         print_batch_count=len(context.print_batch_ids),

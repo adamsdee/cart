@@ -611,6 +611,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
           </div>
         </div>
         <div className="ct-fulfillment-facts">
+          <div><span>Logistics partner</span><strong>{detail.assignments?.[0]?.provider_name || (detail.assignments?.[0]?.provider_code ? titleCase(detail.assignments[0].provider_code) : "Not assigned")}</strong></div>
           <div><span>Service</span><strong>{fulfillmentOptionLabel(detail) || fulfillmentLabel(detail)}</strong></div>
           <div><span>{isDeliveryOrder ? "Zone code" : "Pickup point"}</span><strong>{isDeliveryOrder ? detail.coverage_code || "No zone code" : detail.pickup_location_label || detail.route_name || "Not captured"}</strong></div>
         </div>

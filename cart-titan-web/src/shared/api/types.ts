@@ -127,6 +127,7 @@ export type OrderQueueItem = {
   checkout_delivery_charge_amount?: string | number | null;
   latest_operational_event_at: string;
   latest_provider_code?: string | null;
+  latest_provider_name?: string | null;
   latest_provider_reference?: string | null;
   proof_status: string;
   is_actionable: boolean;

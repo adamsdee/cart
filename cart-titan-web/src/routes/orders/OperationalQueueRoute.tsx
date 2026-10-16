@@ -55,7 +55,7 @@ const csv = (rows: OrderQueueItem[]) => {
     row.payment_state,
     String(row.order_total_amount),
     String(row.checkout_delivery_charge_amount || ""),
-    row.latest_provider_code || "",
+    row.latest_provider_name || row.latest_provider_code || "",
     row.fulfillment_option_label || row.fulfillment_label || row.fulfillment_method_code || "",
     row.service_level_code || "",
     row.latest_operational_event_at,
@@ -386,6 +386,11 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     },
     { key: "status", header: "Status", render: (row: OrderQueueItem) => <span className="status-chip">{statusLabel(row.current_status)}</span> },
     { key: "fulfillment", header: "Fulfillment", render: (row: OrderQueueItem) => row.fulfillment_option_label || row.fulfillment_label || titleCase(row.route_code) },
+    ...(kind !== "finance" ? [{
+      key: "logistics_partner",
+      header: "Logistics partner",
+      render: (row: OrderQueueItem) => row.latest_provider_name || (row.latest_provider_code ? titleCase(row.latest_provider_code) : "Not assigned"),
+    }] : []),
     ...(kind === "finance"
       ? [{ key: "payment", header: "Payment", render: (row: OrderQueueItem) => `${titleCase(row.payment_state)}${row.verification_status ? ` / ${titleCase(row.verification_status)}` : ""}` }]
       : []),
