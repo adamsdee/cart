@@ -48,6 +48,7 @@ class OrderQueueItem(BaseModel):
     checkout_delivery_charge_amount: Decimal | None
     latest_operational_event_at: datetime
     latest_provider_code: str | None
+    latest_provider_name: str | None = None
     latest_provider_reference: str | None
     proof_status: str
     print_batch_count: int = 0

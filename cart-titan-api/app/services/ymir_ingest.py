@@ -658,10 +658,13 @@ def _upsert_checkout_provider_assignment_from_ymir(
     payload: dict,
     occurred_at: datetime | None,
 ) -> bool:
+    quote = payload.get("quote_snapshot")
+    option = quote.get("option") if isinstance(quote, dict) else None
     provider_code = (
         _text_or_none(payload.get("provider_hint"))
         or _text_or_none(payload.get("provider_code"))
         or _text_or_none(payload.get("delivery_provider_code"))
+        or (_text_or_none(option.get("provider_hint")) if isinstance(option, dict) else None)
     )
     if provider_code is None:
         return False

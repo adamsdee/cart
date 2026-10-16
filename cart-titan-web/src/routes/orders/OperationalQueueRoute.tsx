@@ -55,7 +55,7 @@ const csv = (rows: OrderQueueItem[]) => {
     row.payment_state,
     String(row.order_total_amount),
     String(row.checkout_delivery_charge_amount || ""),
-    row.latest_provider_code || "",
+    row.latest_provider_name || row.latest_provider_code || "",
     row.fulfillment_option_label || row.fulfillment_label || row.fulfillment_method_code || "",
     row.service_level_code || "",
     row.latest_operational_event_at,
@@ -253,11 +253,18 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     setSelected(new Set());
     const updated = new URLSearchParams(params);
     Object.entries(next).forEach(([key, value]) => {
-      if (value === null || value === "") updated.delete(key);
+      if (value === null || value === "" || (key === "offset" && String(value) === "0")) updated.delete(key);
       else updated.set(key, String(value));
     });
     setParams(updated);
   };
+
+  useEffect(() => {
+    if (params.get("offset") !== "0") return;
+    const updated = new URLSearchParams(params);
+    updated.delete("offset");
+    setParams(updated, { replace: true });
+  }, [params, setParams]);
 
   const query = useQuery({
     queryKey: [config.queryKey, bucket, search, fulfillment, serviceLevel, routeFilter, ownerFilter, dateFrom, dateTo, limit, offset],
@@ -287,7 +294,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     const updated = new URLSearchParams(params);
       if (nextSearch) updated.set("search", nextSearch);
       else updated.delete("search");
-      updated.set("offset", "0");
+      updated.delete("offset");
       setParams(updated, { replace: true });
     }, 300);
     return () => window.clearTimeout(timeoutId);
@@ -386,6 +393,11 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     },
     { key: "status", header: "Status", render: (row: OrderQueueItem) => <span className="status-chip">{statusLabel(row.current_status)}</span> },
     { key: "fulfillment", header: "Fulfillment", render: (row: OrderQueueItem) => row.fulfillment_option_label || row.fulfillment_label || titleCase(row.route_code) },
+    ...(kind !== "finance" ? [{
+      key: "logistics_partner",
+      header: "Logistics partner",
+      render: (row: OrderQueueItem) => row.latest_provider_name || (row.latest_provider_code ? titleCase(row.latest_provider_code) : "Not assigned"),
+    }] : []),
     ...(kind === "finance"
       ? [{ key: "payment", header: "Payment", render: (row: OrderQueueItem) => `${titleCase(row.payment_state)}${row.verification_status ? ` / ${titleCase(row.verification_status)}` : ""}` }]
       : []),

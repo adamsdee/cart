@@ -8,7 +8,7 @@ on:
       - '.github/workflows/**'
 jobs:
   api:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -19,7 +19,7 @@ jobs:
       - run: python -m pytest
         working-directory: cart-titan-api
   web:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

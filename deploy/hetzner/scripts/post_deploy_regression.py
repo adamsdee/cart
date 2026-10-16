@@ -76,6 +76,18 @@ def run():
     assert all(r == originals[r['id']] for r in after) and len(after) == len(before), 'Reading settings changed saved configuration'
     orders = request('/orders?bucket=needs_printing&limit=1&offset=0', admin_token)
     assert isinstance(orders.get('items'), list), 'Order queue response regressed'
+    schema = request('/openapi.json')['components']['schemas']['OrderQueueItem']['properties']
+    assert 'latest_provider_name' in schema, 'Logistics partner queue field is missing'
+    for path in ('/orders?bucket=needs_printing&limit=25', '/deliveries?bucket=ready&limit=25'):
+        items = request(path, admin_token)['items']
+        assert all('latest_provider_name' in row for row in items), 'Logistics partner omitted from queue'
+        assigned = [row for row in items if row.get('latest_provider_code')][:3]
+        for row in assigned:
+            detail = request('/orders/' + row['id'], admin_token)
+            latest = detail['assignments'][0]
+            assert row['latest_provider_code'] == latest['provider_code'], 'Queue partner differs from assignment'
+            assert row['latest_provider_name'] == latest['provider_name'], 'Queue partner name differs from assignment'
+        print(f'PASS logistics partner visibility: {path}, {len(assigned)} saved assignments checked')
     print('PASS admin access, direct-save capability, persistent settings, quote caches and order queue')
 
 

@@ -30,6 +30,7 @@ import { canFinanceLane, hasPermission } from "../../app/access";
 import { useAuth } from "../../shared/auth/AuthContext";
 import { getPrintBlockReason, getPrintReadiness, openPackingSlipPdf, type PackingSlipFormat } from "../../shared/orders/packingSlips";
 import { CloseableDetails } from "../../shared/ui/CloseableDetails";
+import { FulfillmentCorrectionNote } from "./FulfillmentCorrectionNote";
 
 type Props = {
   orderId: string;
@@ -87,6 +88,7 @@ const statusLabels: Record<string, string> = {
 const statusLabel = (status: string) => statusLabels[status] || titleCase(status);
 
 const timelineEventLabels: Record<string, string> = {
+  checkout_fulfillment_corrected: "Fulfillment corrected from checkout",
   slip_printed: "Slip printed",
   order_picked: "Marked picked",
   qc_passed: "QC passed",
@@ -611,6 +613,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
           </div>
         </div>
         <div className="ct-fulfillment-facts">
+          <div><span>Logistics partner</span><strong>{detail.assignments?.[0]?.provider_name || (detail.assignments?.[0]?.provider_code ? titleCase(detail.assignments[0].provider_code) : "Not assigned")}</strong></div>
           <div><span>Service</span><strong>{fulfillmentOptionLabel(detail) || fulfillmentLabel(detail)}</strong></div>
           <div><span>{isDeliveryOrder ? "Zone code" : "Pickup point"}</span><strong>{isDeliveryOrder ? detail.coverage_code || "No zone code" : detail.pickup_location_label || detail.route_name || "Not captured"}</strong></div>
         </div>
@@ -861,7 +864,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
       !detail.reconciliation_block_reasons.length && timeline.some((event) => event.event_type === "source_reconciliation_resolved");
     return <div className="ct-audit-list">{timeline.map((event, index) => {
       const note = timelineNote(event, { sourceReconciliationResolved });
-      return <article className="ct-audit-item" key={`${event.event_type}-${event.occurred_at}-${index}`}><span className="ct-audit-dot" /><div><div className="ct-audit-label">{timelineEventLabels[event.event_type] || titleCase(event.event_type)}</div><div className="ct-audit-meta">{timelineActor(event)} · {dateTime(timelineOccurredAt(event))}{event.from_status && event.to_status ? <> · <span className="audit-transition">{titleCase(event.from_status)} → {titleCase(event.to_status)}</span></> : null}</div>{note ? <p className="audit-note">{note}</p> : null}</div></article>;
+      return <article className="ct-audit-item" key={`${event.event_type}-${event.occurred_at}-${index}`}><span className="ct-audit-dot" /><div><div className="ct-audit-label">{timelineEventLabels[event.event_type] || titleCase(event.event_type)}</div><div className="ct-audit-meta">{timelineActor(event)} · {dateTime(timelineOccurredAt(event))}{event.from_status && event.to_status ? <> · <span className="audit-transition">{titleCase(event.from_status)} → {titleCase(event.to_status)}</span></> : null}</div>{note ? event.event_type === "checkout_fulfillment_corrected" ? <FulfillmentCorrectionNote note={note} /> : <p className="audit-note">{note}</p> : null}</div></article>;
     })}</div>;
   };
 
