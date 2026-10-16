@@ -253,11 +253,18 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     setSelected(new Set());
     const updated = new URLSearchParams(params);
     Object.entries(next).forEach(([key, value]) => {
-      if (value === null || value === "") updated.delete(key);
+      if (value === null || value === "" || (key === "offset" && String(value) === "0")) updated.delete(key);
       else updated.set(key, String(value));
     });
     setParams(updated);
   };
+
+  useEffect(() => {
+    if (params.get("offset") !== "0") return;
+    const updated = new URLSearchParams(params);
+    updated.delete("offset");
+    setParams(updated, { replace: true });
+  }, [params, setParams]);
 
   const query = useQuery({
     queryKey: [config.queryKey, bucket, search, fulfillment, serviceLevel, routeFilter, ownerFilter, dateFrom, dateTo, limit, offset],
@@ -287,7 +294,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     const updated = new URLSearchParams(params);
       if (nextSearch) updated.set("search", nextSearch);
       else updated.delete("search");
-      updated.set("offset", "0");
+      updated.delete("offset");
       setParams(updated, { replace: true });
     }, 300);
     return () => window.clearTimeout(timeoutId);
