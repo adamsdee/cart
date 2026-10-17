@@ -2,12 +2,13 @@
 
 from functools import lru_cache
 import logging
+from html import escape
 import time
 from urllib.parse import urlparse
 
 from authlib.integrations.starlette_client import OAuth, OAuthError
-from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, RedirectResponse
 from httpx import HTTPError
 from joserfc.errors import JoseError
 from sqlalchemy import select
@@ -186,23 +187,33 @@ async def zoho_callback(request: Request, db: Session = Depends(get_db)):
 
 
 @router.get("/zoho/logout")
-def zoho_logout_page():
-    # The provider's configured Sign-out URL is a navigation, not a trusted
-    # logout notification. Require a same-origin, CSRF-protected confirmation.
-    from fastapi.responses import HTMLResponse
-
-    return HTMLResponse("""<!doctype html><html lang="en"><head><meta charset="utf-8">
+def zoho_logout_page(request: Request):
+    # A provider navigation is not a trusted logout notification. Confirm with
+    # a CSRF-protected form, which also works under the site's strict CSP.
+    csrf = escape(
+        request.cookies.get(get_settings().auth_csrf_cookie_name, ""), quote=True
+    )
+    return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign out of Cart</title></head>
 <body><main><h1>Sign out of Cart</h1><p>This ends your Cart session on this browser.</p>
-<form><button type="submit">Sign out</button></form><p id="result" role="status"></p></main>
-<script>
-document.querySelector('form').addEventListener('submit', async (event) => {
-  event.preventDefault();
-  const csrf = document.cookie.split('; ').find(v => v.startsWith('cart_titan_csrf='))?.split('=')[1] || '';
-  try {
-    const response = await fetch('../logout', {method: 'POST', credentials: 'same-origin', headers: {'X-CSRF-Token': csrf}});
-    if (response.ok) { window.location.assign('/'); return; }
-  } catch {}
-  document.getElementById('result').textContent = 'Sign-out failed. Return to Cart and try again.';
-});
-</script></body></html>""")
+<form method="post" action="logout"><input type="hidden" name="csrf" value="{csrf}">
+<button type="submit">Sign out</button></form><p><a href="/">Return to Cart</a></p></main></body></html>""")
+
+
+@router.post("/zoho/logout")
+def zoho_logout(
+    request: Request, csrf: str = Form(default=""), db: Session = Depends(get_db)
+):
+    from app.api.routes.auth import logout
+
+    settings = get_settings()
+    response = logout(
+        response=Response(),
+        cart_titan_session=request.cookies.get(settings.auth_cookie_name),
+        cart_titan_csrf=request.cookies.get(settings.auth_csrf_cookie_name),
+        x_csrf_token=csrf,
+        db=db,
+    )
+    response.status_code = 303
+    response.headers["location"] = settings.app_base_url
+    return response

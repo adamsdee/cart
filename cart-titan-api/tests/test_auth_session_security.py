@@ -131,3 +131,36 @@ def test_operational_probe_is_short_lived_and_revocable():
             ).status_code
             == 401
         )
+
+
+def test_provider_logout_navigation_requires_csrf_confirmation():
+    with _build_session() as db:
+        _seed_foundation(db)
+        client = _client_with_seed(db)
+        _login(client, "processor@buybetter.ng")
+        token = client.cookies["cart_titan_session"]
+        csrf = client.cookies["cart_titan_csrf"]
+        page = client.get("/auth/zoho/logout")
+        assert page.status_code == 200
+        assert (
+            "<script" not in page.text
+        )  # Production CSP permits only external scripts.
+        assert db.scalar(select(AuthSession)).revoked_at is None
+        assert (
+            client.post(
+                "/auth/zoho/logout", data={"csrf": "forged"}, follow_redirects=False
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/auth/zoho/logout", data={"csrf": csrf}, follow_redirects=False
+            ).status_code
+            == 303
+        )
+        assert (
+            client.get(
+                "/auth/me", headers={"Authorization": f"Bearer {token}"}
+            ).status_code
+            == 401
+        )
