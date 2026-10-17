@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import secrets
-
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
@@ -11,7 +9,9 @@ from app.repositories.auth import get_user_by_email
 from app.schemas.auth import AuthUserResponse, LoginRequest
 from app.services.auth_admin import record_login
 from app.services.passwords import verify_password
-from app.services.token_auth import AuthContext, issue_token
+from app.services.token_auth import AuthContext
+from app.services.auth_sessions import issue_session, revoke_session, session_user, zoho_required
+from app.services.auth_cookies import set_auth_cookies
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -22,30 +22,12 @@ def login(payload: LoginRequest, response: Response, db: Session = Depends(get_d
     if user is None or not user.is_active or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid email or password")
 
-    record_login(db, user)
     settings = get_settings()
-    token = issue_token(user, settings)
-    csrf_token = secrets.token_urlsafe(32)
-    response.set_cookie(
-        key=settings.auth_cookie_name,
-        value=token,
-        httponly=True,
-        secure=settings.auth_cookie_secure,
-        samesite=settings.auth_cookie_samesite,
-        max_age=settings.auth_token_ttl_minutes * 60,
-        domain=settings.auth_cookie_domain,
-        path="/",
-    )
-    response.set_cookie(
-        key=settings.auth_csrf_cookie_name,
-        value=csrf_token,
-        httponly=False,
-        secure=settings.auth_cookie_secure,
-        samesite=settings.auth_cookie_samesite,
-        max_age=settings.auth_token_ttl_minutes * 60,
-        domain=settings.auth_cookie_domain,
-        path="/",
-    )
+    if zoho_required(user, settings):
+        raise HTTPException(status_code=403, detail="Use Sign in with Zoho")
+    record_login(db, user)
+    token, csrf_token = issue_session(db, user, settings, auth_method="password")
+    set_auth_cookies(response, token, csrf_token, settings)
     return AuthUserResponse(
         id=user.id,
         email=user.email,
@@ -62,10 +44,18 @@ def logout(
     cart_titan_session: str | None = Cookie(default=None),
     cart_titan_csrf: str | None = Cookie(default=None),
     x_csrf_token: str | None = Header(default=None, alias="X-CSRF-Token"),
+    db: Session = Depends(get_db),
 ) -> Response:
     settings = get_settings()
     if cart_titan_session and (not cart_titan_csrf or not x_csrf_token or cart_titan_csrf != x_csrf_token):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="csrf validation failed")
+    if cart_titan_session and cart_titan_session.startswith("ct1_"):
+        try:
+            session_user(db, cart_titan_session, settings, csrf=x_csrf_token)
+        except HTTPException as exc:
+            if exc.status_code != 401:
+                raise
+        revoke_session(db, cart_titan_session)
     response.status_code = status.HTTP_204_NO_CONTENT
     response.delete_cookie(
         key=settings.auth_cookie_name,

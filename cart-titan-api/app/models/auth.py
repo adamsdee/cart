@@ -75,6 +75,9 @@ class AuthUser(Base):
     __tablename__ = "auth_user"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    zoho_issuer: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    zoho_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    __table_args__ = (UniqueConstraint("zoho_issuer", "zoho_subject", name="uq_auth_user_zoho_identity"),)
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     first_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     last_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -98,3 +101,17 @@ class AuthUser(Base):
         secondary="auth_user_role",
         back_populates="users",
     )
+
+
+class AuthSession(Base):
+    __tablename__ = "auth_session"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("auth_user.id", ondelete="CASCADE"), index=True)
+    csrf_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    password_fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    auth_method: Mapped[str] = mapped_column(String(20), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

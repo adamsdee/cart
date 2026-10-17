@@ -40,6 +40,18 @@ def run():
     else:
         raise AssertionError('Pricing settings became publicly accessible')
 
+    expected_zoho = env.get('CART_TITAN_ZOHO_ENABLED', 'false').lower() == 'true'
+    assert request('/auth/options')['zoho_enabled'] == expected_zoho, 'Zoho deployment configuration mismatch'
+    for token in (None, 'x.a', 'ct1_invalid'):
+        try:
+            request('/auth/me', token)
+        except HTTPError as exc:
+            assert exc.code == 401, 'Invalid authentication must return 401'
+        else:
+            raise AssertionError('Invalid authentication was accepted')
+    assert request('/auth/me', admin_token)['email'], 'Deployment probe session failed'
+    print('PASS authentication: configuration, protected session, malformed tokens')
+
     before = request('/settings/pricing-rules', admin_token)['items']
     codes = {'abuja_apo_ap_locker', 'abuja_maitama_ap_locker'}
     target = [r for r in before if r['area_code'] in codes and r['store_code'] in ('uby', 'trr')

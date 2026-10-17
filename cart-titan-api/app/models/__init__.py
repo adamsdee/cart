@@ -1,5 +1,5 @@
 from app.db.base import Base
-from app.models.auth import AuthPermission, AuthRole, AuthRolePermission, AuthUser, AuthUserRole
+from app.models.auth import AuthSession, AuthPermission, AuthRole, AuthRolePermission, AuthUser, AuthUserRole
 from app.models.operations import (
     DeliveryAreaCoverage,
     DeliveryArea,
