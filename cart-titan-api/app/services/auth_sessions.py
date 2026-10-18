@@ -24,7 +24,7 @@ def pilot_emails(settings: RuntimeSettings) -> set[str]:
 
 
 def zoho_required(user: AuthUser, settings: RuntimeSettings) -> bool:
-    return bool(user.zoho_subject) or (
+    return bool(user.zoho_approved or user.zoho_subject) or (
         settings.zoho_enabled and user.email.lower() in pilot_emails(settings)
     )
 
@@ -85,7 +85,7 @@ def session_user(
                 row.auth_method == "zoho"
                 and (
                     not settings.zoho_enabled
-                    or user.email.lower() not in pilot_emails(settings)
+                    or not (user.zoho_approved or user.email.lower() in pilot_emails(settings))
                 )
             )
         )

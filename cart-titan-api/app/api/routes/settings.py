@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import get_db, require_any_permission, require_permission
+from app.services.staff_access import AccessChange, StaffCreate, access_history, change_access, create_zoho_staff
 from app.services.auth_admin import create_auth_user, generate_password_draft, get_auth_user_directory, get_auth_user_role_options
 from app.services.provider_directory import (
     approve_provider,
@@ -114,7 +115,7 @@ def settings_provider_meta(
 @router.get("/users/meta")
 def settings_user_meta(
     db: Session = Depends(get_db),
-    _: AuthContext = Depends(require_permission("admin.settings")),
+    _: AuthContext = Depends(require_permission("staff.manage")),
 ) -> dict:
     _ensure_seeded(db)
     return get_auth_user_role_options()
@@ -128,7 +129,7 @@ def settings_list_users(
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    _: AuthContext = Depends(require_permission("admin.settings")),
+    _: AuthContext = Depends(require_permission("staff.manage")),
 ) -> dict:
     _ensure_seeded(db)
     return get_auth_user_directory(db, search=search, role_code=role_code, status_filter=status_filter, limit=limit, offset=offset)
@@ -138,7 +139,7 @@ def settings_list_users(
 def settings_create_user(
     payload: dict,
     db: Session = Depends(get_db),
-    auth: AuthContext = Depends(require_permission("admin.settings")),
+    auth: AuthContext = Depends(require_permission("staff.manage")),
 ) -> dict:
     _ensure_seeded(db)
     return create_auth_user(db, auth=auth, payload=payload)
@@ -148,7 +149,7 @@ def settings_create_user(
 def settings_generate_user_password_draft(
     payload: dict,
     db: Session = Depends(get_db),
-    _: AuthContext = Depends(require_permission("admin.settings")),
+    _: AuthContext = Depends(require_permission("staff.manage")),
 ) -> dict:
     _ensure_seeded(db)
     return generate_password_draft(payload)
@@ -703,3 +704,20 @@ def settings_reject_integration(
 ) -> dict:
     _ensure_seeded(db)
     return reject_integration_setting(db, auth=auth, integration_id=integration_id, reason=str(payload.get("reason", "")).strip() or None)
+
+
+
+@router.patch('/users/{user_id}/access')
+def settings_change_user_access(user_id: int, payload: AccessChange, db: Session = Depends(get_db), auth: AuthContext = Depends(require_permission('staff.manage'))) -> dict:
+    return change_access(db, auth, user_id, payload)
+
+
+@router.get('/users/{user_id}/access-history')
+def settings_user_access_history(user_id: int, db: Session = Depends(get_db), _: AuthContext = Depends(require_permission('staff.manage'))) -> dict:
+    return access_history(db, user_id)
+
+
+
+@router.post('/users/zoho')
+def settings_create_zoho_staff(payload: StaffCreate, db: Session = Depends(get_db), auth: AuthContext = Depends(require_permission('staff.manage'))) -> dict:
+    return create_zoho_staff(db, auth, payload)

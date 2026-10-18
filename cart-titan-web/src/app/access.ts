@@ -29,7 +29,7 @@ export const canFinanceLane = (user: AuthUser | null | undefined) =>
     hasPermission(user, permission),
   );
 
-export const canManageSettings = (user: AuthUser | null | undefined) => hasPermission(user, "admin.settings") || isHeadOps(user);
+export const canManageSettings = (user: AuthUser | null | undefined) => hasPermission(user, "staff.manage") || hasPermission(user, "admin.settings") || isHeadOps(user);
 
 export const routes: RouteDefinition[] = [
   { key: "overview", label: "Overview", path: "/", nav: true, canAccess: () => true },

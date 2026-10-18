@@ -49,7 +49,7 @@ def get_auth_context(
     else:
         payload = decode_token(token, settings)
         user = get_user_by_id(db, int(payload["sub"]))
-        if user is None or not user.is_active or zoho_required(user, settings):
+        if user is None or not user.is_active or user.access_managed or zoho_required(user, settings):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="authentication token stale")
     return build_auth_context(user)
 

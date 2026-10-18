@@ -34,7 +34,6 @@ def configured() -> bool:
         and settings.zoho_client_secret
         and settings.zoho_server_metadata_url
         and settings.zoho_redirect_uri
-        and settings.zoho_allowed_emails
     )
 
 
@@ -98,8 +97,6 @@ def link_user(db: Session, claims: dict) -> AuthUser:
         or not subject
     ):
         raise ValueError("required verified identity claims missing")
-    if email.strip().lower() not in pilot_emails(settings):
-        raise ValueError("account is not in pilot")
     user = db.scalar(
         select(AuthUser)
         .where(AuthUser.email == email.strip().lower())
@@ -107,6 +104,10 @@ def link_user(db: Session, claims: dict) -> AuthUser:
     )
     if user is None or not user.is_active:
         raise ValueError("existing active Cart account required")
+    if not user.zoho_approved and email.strip().lower() not in pilot_emails(settings):
+        raise ValueError("account is not approved for Zoho")
+    if not user.roles and not (user.access_owner or user.access_manager):
+        raise ValueError("account has no assigned access")
     if user.zoho_subject or user.zoho_issuer:
         if (user.zoho_issuer, user.zoho_subject) != (issuer, subject):
             raise ValueError("Zoho identity does not match linked account")

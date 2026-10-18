@@ -8,6 +8,7 @@ from app.config import get_settings
 from app.repositories.auth import get_user_by_email
 from app.schemas.auth import AuthUserResponse, LoginRequest
 from app.services.auth_admin import record_login
+from app.services.auth_bootstrap import permission_keys_for_user
 from app.services.passwords import verify_password
 from app.services.token_auth import AuthContext
 from app.services.auth_sessions import issue_session, revoke_session, session_user, zoho_required
@@ -34,7 +35,7 @@ def login(payload: LoginRequest, response: Response, db: Session = Depends(get_d
         name=user.name,
         provider_code=user.provider_code,
         role_codes=sorted(role.code for role in user.roles),
-        permissions=sorted(permission.key for role in user.roles for permission in role.permissions),
+        permissions=sorted(permission_keys_for_user(user)),
     )
 
 
