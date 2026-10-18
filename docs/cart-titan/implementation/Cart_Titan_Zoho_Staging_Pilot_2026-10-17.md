@@ -87,3 +87,43 @@ sessions and clear that user's linked identity after disabling the pilot. Keep t
 when rolling application code back; do not drop session/identity data as a routine rollback.
 
 Status at preparation: real Zoho credentials, discovery URL, tenant MFA settings and browser sign-in are pending.
+
+## Expanded direction — 2026-10-18
+
+The requested target now includes **Cart, Ymir, Consult and Gaia**. Zoho Directory
+is the shared identity provider for staff across all four. The same managed Zoho
+account is assigned to the applications that person may use. Each application
+retains its own roles and business permissions, linked to a verified Zoho identity.
+
+Use a separate OIDC application registration and credentials for each application
+and environment. Each service validates tokens issued for its own client and
+maintains its own revocable application session. Use maintained framework OIDC
+integrations (Authlib for the Python services), with consistent validation and
+session requirements. No additional home-built identity provider or shared
+cross-application browser cookie is needed.
+
+The migration concerns staff sign-in. Consult's public customer booking flow and
+Google calendar/meeting authorization are separate integration concerns, as are
+machine-to-machine credentials and signed webhooks.
+
+Rollout sequence: finish the existing `admin@buybetter.ng` Cart staging pilot,
+then connect Ymir, Consult and Gaia with that same pilot identity before adding
+a second staff member. Confirm the deployed auth implementation and role mappings
+in each service before replacing its login entry point. Preserve existing business
+permissions; Zoho authentication must not automatically grant access to every app.
+
+Every service needs predeployment regression tests and postdeployment checks for
+identity validation, role enforcement, local-login bypass, logout and session
+revocation. Verify the actual Zoho login and MFA in a browser for every registration.
+Offboarding must revoke application sessions as well as disable the Zoho account;
+disabling an identity provider account alone does not prove existing app sessions
+have ended.
+
+Zoho's Free plan currently permits three third-party apps. Recommend Directory
+Standard for all four services and separate staging/production registrations;
+Standard includes unlimited SSO applications. No subscription purchase is performed
+by this decision. Source: https://www.zoho.com/directory/pricing.html
+
+Implementation status: only the Cart staging preparation has been deployed. Its
+Zoho connection is still disabled pending app configuration and a real login trial.
+This expanded direction does not imply that the other three apps have been migrated.
