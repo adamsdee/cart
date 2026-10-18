@@ -1125,6 +1125,7 @@ def get_overdue_summary(db: Session, *, auth: AuthContext) -> dict:
 
 
 def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailResponse:
+    from app.services.notification_handoff import list_notification_handoffs
     context = get_order_operation_context(db, order_operation_id)
     if context is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="order operation not found")
@@ -1265,6 +1266,7 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
             for row in context.provider_order_submissions
         ],
         print_batch_ids=context.print_batch_ids,
+        notification_handoffs=list_notification_handoffs(db, operation.id),
         feedback=get_order_feedback_summary(db, order_operation_id=operation.id),
     )
 
@@ -2328,6 +2330,7 @@ def record_handover(
     if _resolve_required_fulfillment_method_code(route) == "provider_delivery":
         provider = db.get(Provider, context.assignments[0].provider_code) if context.assignments else None
         _emit_fulfillment_notification_to_ymir(
+            db=db,
             context=context,
             route=route,
             event_type="delivery_dispatched",
@@ -2516,6 +2519,7 @@ def send_pickup_ready_notification(db: Session, *, auth: AuthContext, order_oper
     route = db.get(FulfillmentRoute, context.operation.route_code)
     _require_pickup_available(context.operation, route, db)
     _emit_fulfillment_notification_to_ymir(
+        db=db,
         context=context,
         route=route,
         event_type="pickup_ready",
@@ -3489,6 +3493,7 @@ def _derive_ymir_order_source_ref(operation: OrderOperation) -> str | None:
 
 def _emit_fulfillment_notification_to_ymir(
     *,
+    db: Session,
     context: OrderOperationContext,
     route: FulfillmentRoute | None,
     event_type: str,
@@ -3504,31 +3509,40 @@ def _emit_fulfillment_notification_to_ymir(
     if customer_email is None or source_ref is None:
         return False
 
+    from app.services.notification_handoff import enqueue_notification
+    enqueue_notification(db, order_id=context.operation.id, payload={
+        "event_type": event_type,
+        "source_ref": source_ref,
+        "recipient": {
+            "email": customer_email,
+            "name": context.operation.customer_name_snapshot,
+        },
+        "payload": _build_ymir_fulfillment_payload(
+            context=context,
+            route=route,
+            event_type=event_type,
+            handover=handover,
+            provider=provider,
+        ),
+        "occurrence_key": f"{event_type}:{source_ref}",
+    })
+    return True
+
+
+def _post_fulfillment_notification_to_ymir(payload: dict) -> bool:
+    settings = get_settings()
+    if not settings.ymir_admin_base_url or not settings.ymir_api_token:
+        return False
     try:
         response = httpx.post(
             f"{settings.ymir_admin_base_url.rstrip('/')}/internal/notifications/cart-titan/fulfillment",
-            json={
-                "event_type": event_type,
-                "source_ref": source_ref,
-                "recipient": {
-                    "email": customer_email,
-                    "name": context.operation.customer_name_snapshot,
-                },
-                "payload": _build_ymir_fulfillment_payload(
-                    context=context,
-                    route=route,
-                    event_type=event_type,
-                    handover=handover,
-                    provider=provider,
-                ),
-                "occurrence_key": f"{event_type}:{source_ref}",
-            },
+            json=payload,
             headers={"Authorization": f"Bearer {settings.ymir_api_token}"},
             timeout=settings.ymir_request_timeout_seconds,
         )
         response.raise_for_status()
     except httpx.HTTPError:
-        logger.exception("Failed to emit %s fulfillment notification for %s", event_type, source_ref)
+        logger.exception("Failed to hand off %s fulfillment notification", payload.get("event_type"))
         return False
     return True
 

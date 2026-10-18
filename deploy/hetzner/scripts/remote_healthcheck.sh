@@ -205,6 +205,22 @@ check_json_has_key() {
 }
 
 check_compose_service_running cart-titan-api
+check_compose_service_running cart-titan-notification-handoff
+# The handoff process must be healthy and run the exact API release image.
+handoff_healthy=false
+for _ in $(seq 1 "$RETRY_ATTEMPTS"); do
+  if [ "$(docker inspect --format '{{.State.Health.Status}}' cart-titan-notification-handoff 2>/dev/null || true)" = healthy ]; then
+    handoff_healthy=true
+    break
+  fi
+  sleep "$RETRY_DELAY_SECONDS"
+done
+if [ "$handoff_healthy" = true ] && [ "$(docker inspect --format '{{.Image}}' cart-titan-notification-handoff)" = "$(docker inspect --format '{{.Image}}' cart-titan-api)" ]; then
+  echo "ok: notification handoff heartbeat and release image"
+else
+  echo "fail: notification handoff heartbeat or release image"
+  failures=$((failures + 1))
+fi
 check_compose_service_running cart-titan-web
 check_compose_service_running cart-titan-postgres
 check_compose_service_running cart-titan-redis

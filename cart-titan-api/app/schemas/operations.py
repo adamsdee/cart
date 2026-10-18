@@ -280,6 +280,7 @@ class OrderDetailResponse(BaseModel):
     resolutions: list[ResolutionCaseResponse]
     payment_snapshots: list[PaymentSnapshotResponse]
     provider_order_submissions: list[ProviderOrderSubmissionResponse] = []
+    notification_handoffs: list[dict] = []
     print_batch_ids: list[UUID]
     feedback: OrderFeedbackSummaryResponse | None = None
 

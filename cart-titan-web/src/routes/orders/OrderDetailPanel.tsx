@@ -279,6 +279,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const detailQuery = useQuery({
     queryKey: ["orders", orderId, "detail"],
     queryFn: () => api<OrderDetail>(`/orders/${orderId}`),
+    refetchInterval: (query) => query.state.data?.notification_handoffs?.some((row) => row.status !== "accepted") ? 10000 : false,
   });
   const workflowEligibilityQuery = useQuery({
     queryKey: ["workflow-eligibility", orderId, detailQuery.dataUpdatedAt],
@@ -290,7 +291,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     queryFn: () => api<TimelineEntry[]>(`/orders/${orderId}/timeline`),
   });
   const commsQuery = useQuery({
-    queryKey: ["orders", orderId, "customer-comms"],
+    queryKey: ["orders", orderId, "customer-comms", detailQuery.data?.notification_handoffs?.map((row) => row.status).join("|")],
     queryFn: async () => {
       try {
         return await api<CustomerComms>(`/orders/${orderId}/customer-comms`);
@@ -684,8 +685,10 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   };
 
   const renderCustomerCommsSection = () => {
+    const pending = (detail.notification_handoffs || []).filter((row) => row.status !== "accepted");
+    const handoffNotice = pending.length ? <div className="ct-detail-note" role="status"><strong>Saved; notification processing is pending</strong><span>Your order action is saved. {pending.some((row) => row.status === "retrying") ? "The notification handoff is being retried automatically." : "The notification request is waiting to be handed over."} You do not need to repeat the order action.</span></div> : null;
     if (!comms) {
-      return <section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Mail} tone="blue" /><h3>Customer comms</h3></div></div><div className="ct-detail-note"><strong>Loading customer comms</strong><span>Checking Ymir for live customer-facing email history on this order.</span></div></section>;
+      return <section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Mail} tone="blue" /><h3>Customer comms</h3></div></div>{handoffNotice}<div className="ct-detail-note"><strong>Loading customer comms</strong><span>Checking Ymir for live customer-facing email history on this order.</span></div></section>;
     }
     const isAvailable = comms.status === "available" || comms.status === "ok";
     const summary = isAvailable ? comms.summary || commsFallback(detail).summary : null;
@@ -695,6 +698,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
       <section className="order-detail-card">
         <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Mail} tone="blue" /><h3>Customer comms</h3></div><button className="dub-button dub-button-outline compact-btn" type="button" onClick={() => navigate(`/customer-comms?order=${detail.id}`)}>Open message page</button></div>
         <div className="ct-comms-stats"><div className="ct-comms-stat"><b>{stats.sent}</b>Delivered</div><div className="ct-comms-stat"><b>{stats.retryable}</b>Needs retry</div><div className="ct-comms-stat"><b>{stats.inFlight}</b>In flight</div><div className="ct-comms-stat"><b>{stats.latestStatus}</b>Latest status</div></div>
+        {handoffNotice}
         {comms.source_ref ? <p className="muted order-detail-footnote"><span className="ct-mono">Ymir source ref: {comms.source_ref}</span></p> : null}
         {!isAvailable ? <div className="ct-detail-note"><strong>Unavailable right now</strong><span>{comms.unavailable_reason || "Customer comms are temporarily unavailable from Ymir."}</span></div> : !comms.items?.length ? <div className="ct-detail-note"><strong>No emails recorded yet</strong><span>Ymir has no persisted email notifications for this order at the moment.</span></div> : latestItem ? (
           <>
