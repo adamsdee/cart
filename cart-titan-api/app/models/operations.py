@@ -547,6 +547,9 @@ class ProviderOrderSubmission(UUIDPrimaryKeyMixin, Base):
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
     last_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    execution_token: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    execution_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
 
 class NotificationHandoff(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Committed Cart intent awaiting durable acceptance by Ymir."""

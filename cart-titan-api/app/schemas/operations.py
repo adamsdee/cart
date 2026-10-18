@@ -444,6 +444,11 @@ class FezLockerSubmissionResponse(BaseModel):
     failure_reason: str | None = None
 
 
+class FezBookingReconcileRequest(BaseModel):
+    provider_reference: str
+    note: str
+
+
 class FezStatusIngestResponse(FezLockerSubmissionResponse):
     pass
 

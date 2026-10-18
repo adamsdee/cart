@@ -213,6 +213,7 @@ jobs:
             export CART_TITAN_API_IMAGE='ghcr.io/adminbuybetter/cart-titan-api:${IMAGE_TAG}'
             export CART_TITAN_WEB_IMAGE='ghcr.io/adminbuybetter/cart-titan-web:${IMAGE_TAG}'
             export CART_TITAN_BUILD_GIT_SHA='${BUILD_GIT_SHA}'
+            export CART_TITAN_FEZ_BOOKING_WORKER_ENABLED='true'
             export CART_TITAN_BUILD_TIMESTAMP_UTC='$(date -u +%Y-%m-%dT%H:%M:%SZ)'
             bash /srv/cart-titan/deploy/hetzner/scripts/remote_deploy.sh /srv/cart-titan/deploy/hetzner
           "
@@ -244,6 +245,7 @@ jobs:
           }
 
           verify_service cart-titan-api "ghcr.io/adminbuybetter/cart-titan-api:${IMAGE_TAG}" "${API_DIGEST}"
+          verify_service cart-titan-fez-booking "ghcr.io/adminbuybetter/cart-titan-api:${IMAGE_TAG}" "${API_DIGEST}"
           verify_service cart-titan-web "ghcr.io/adminbuybetter/cart-titan-web:${IMAGE_TAG}" "${WEB_DIGEST}"
           EOF
 

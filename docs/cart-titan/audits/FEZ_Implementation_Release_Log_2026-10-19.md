@@ -13,3 +13,9 @@ Verification in progress: the new Maitama test failed on the baseline before imp
 ## Remaining work
 
 CT-022.3 approval, CT-022.4 Cart detail, CT-022.5 provider contract and CT-022.6 durable booking remain separate work. CT-022.1 historical parcel identity remains unresolved for 541673 and 541399; no speculative rebooking.
+
+## Batch 2 — durable booking and exact-reference recovery
+
+Implementation candidate: reuse the submission ledger; queue with QC/Woo transactions; claim/commit before HTTP; preserve the manual endpoint through the same executor; quarantine uncertainty without blind retries; verify a supplied existing reference against the exact order marker before linking. Cart detail shows the outcome and provides permission-controlled request/verification actions. No raw carrier collection codes are stored in new booking receipts.
+
+User approved the exact two-test additions in `outputs/fez-implementation-20261019/proposed-existing-test-additions.patch`. Those additions were applied exactly: pending/no-HTTP checks and a committed-work drain before original assertions. All original assertions remain. Newly added tests from this implementation were extended for queued execution. Local validation: 40 targeted API tests including PostgreSQL concurrency/crash/migration checks; 103 web tests and production build. Full CI and deployed-image checks remain required.

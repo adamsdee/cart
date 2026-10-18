@@ -1825,12 +1825,9 @@ def _require_independent_qc_actor(db: Session, *, context: OrderOperationContext
 
 
 def _maybe_auto_submit_ready_fez_locker_order(db: Session, *, operation: OrderOperation, actor_ref: str, commit: bool = True) -> None:
-    try:
-        from app.services.fez_locker import auto_submit_fez_locker_order
+    from app.services.fez_locker import auto_submit_fez_locker_order
 
-        auto_submit_fez_locker_order(db, operation=operation, actor_ref=actor_ref, commit=commit)
-    except Exception:
-        logger.exception("FEZ locker auto-submit failed for operation %s", operation.id)
+    auto_submit_fez_locker_order(db, operation=operation, actor_ref=actor_ref, commit=False)
 
 
 def return_for_rework(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_reason_code: str | None = None, qc_note: str | None = None, commit: bool = True) -> None:
