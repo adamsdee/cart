@@ -134,4 +134,64 @@ final class CT_Woo_Client
 
         return is_array($body) ? $body : [];
     }
+
+    public function request_consult_handoff(string $code): array
+    {
+        $response = wp_remote_get(
+            trailingslashit($this->settings->get('consult_service_base_url'))
+            . 'api/website/consult-codes/'
+            . rawurlencode($code),
+            [
+                'timeout' => max(1, (int) $this->settings->get('request_timeout')),
+                'headers' => [
+                    'X-Consult-Website-Token' => $this->settings->get('consult_website_token'),
+                    'Content-Type' => 'application/json',
+                ],
+            ]
+        );
+
+        if (is_wp_error($response)) {
+            throw new RuntimeException($response->get_error_message());
+        }
+
+        $status_code = (int) wp_remote_retrieve_response_code($response);
+        $body = json_decode((string) wp_remote_retrieve_body($response), true);
+        if ($status_code >= 400) {
+            $message = is_array($body) ? wp_json_encode($body) : (string) wp_remote_retrieve_body($response);
+            throw new RuntimeException($message ?: 'Consult handoff request failed.');
+        }
+
+        return is_array($body) ? $body : [];
+    }
+
+    public function convert_consult_handoff(string $code, array $payload): array
+    {
+        $response = wp_remote_post(
+            trailingslashit($this->settings->get('consult_service_base_url'))
+            . 'api/website/consult-codes/'
+            . rawurlencode($code)
+            . '/convert',
+            [
+                'timeout' => max(1, (int) $this->settings->get('request_timeout')),
+                'headers' => [
+                    'X-Consult-Website-Token' => $this->settings->get('consult_website_token'),
+                    'Content-Type' => 'application/json',
+                ],
+                'body' => wp_json_encode($payload),
+            ]
+        );
+
+        if (is_wp_error($response)) {
+            throw new RuntimeException($response->get_error_message());
+        }
+
+        $status_code = (int) wp_remote_retrieve_response_code($response);
+        $body = json_decode((string) wp_remote_retrieve_body($response), true);
+        if ($status_code >= 400) {
+            $message = is_array($body) ? wp_json_encode($body) : (string) wp_remote_retrieve_body($response);
+            throw new RuntimeException($message ?: 'Consult handoff conversion failed.');
+        }
+
+        return is_array($body) ? $body : [];
+    }
 }
