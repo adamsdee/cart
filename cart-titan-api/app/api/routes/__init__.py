@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.routes.auth import router as auth_router
+from app.api.routes.zoho_auth import router as zoho_auth_router
 from app.api.routes.diagnostics import router as diagnostics_router
 from app.api.routes.deliveries import router as deliveries_router
 from app.api.routes.exports import router as exports_router
@@ -23,6 +24,7 @@ from app.api.routes.bulk_workflow import router as bulk_workflow_router
 router = APIRouter()
 router.include_router(bulk_workflow_router)
 router.include_router(auth_router)
+router.include_router(zoho_auth_router)
 router.include_router(diagnostics_router)
 router.include_router(overview_router)
 router.include_router(ingest_router)

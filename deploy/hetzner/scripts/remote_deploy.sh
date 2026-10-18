@@ -59,6 +59,8 @@ fi
 echo "==> migrating cart titan schema"
 compose run --rm --no-deps cart-titan-api sh -lc "cd /app && cart-titan-migrate"
 echo "==> migrations applied"
+# Approved initial owner; idempotent binding refuses implicit reassignment.
+compose run --rm --no-deps cart-titan-api python -m app.cli.bootstrap_access_owner --email admin@buybetter.ng --manager-email bunmi@buybetter.ng --manager-email fure@buybetter.ng --manager-email temi@buybetter.ng
 
 echo "==> syncing cart titan rbac"
 compose run --rm --no-deps cart-titan-api sh -lc "cd /app && cart-titan-sync-rbac"

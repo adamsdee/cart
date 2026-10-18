@@ -208,6 +208,19 @@ jobs:
             sudo systemctl reload caddy
           "
 
+      - name: Configure one-account Zoho staging pilot
+        shell: bash
+        env:
+          ZOHO_ENABLED: ${{ vars.CART_TITAN_ZOHO_ENABLED || 'false' }}
+          ZOHO_CLIENT_ID: ${{ secrets.CART_TITAN_ZOHO_CLIENT_ID }}
+          ZOHO_CLIENT_SECRET: ${{ secrets.CART_TITAN_ZOHO_CLIENT_SECRET }}
+          ZOHO_METADATA_URL: ${{ vars.CART_TITAN_ZOHO_SERVER_METADATA_URL }}
+        run: |
+          set -euo pipefail
+          python3 -c 'import json, os; print(json.dumps({"enabled": os.environ["ZOHO_ENABLED"], "client_id": os.environ["ZOHO_CLIENT_ID"], "client_secret": os.environ["ZOHO_CLIENT_SECRET"], "metadata_url": os.environ["ZOHO_METADATA_URL"]}))' | \
+            ssh -i "${{ steps.ssh.outputs.identity }}" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" \
+            "python3 '${DEPLOY_ROOT}/scripts/configure_zoho_staging.py' '${DEPLOY_ROOT}/backend.env'"
+
       - name: Log in staging host to GHCR
         shell: bash
         run: |

@@ -42,6 +42,8 @@ def _seed_admins(session: Session) -> None:
             """
         ),
     )
+    # Explicit management grant; Head Ops alone no longer administers staff.
+    session.query(AuthUser).filter(AuthUser.email == "ops1@buybetter.ng").one().access_manager = True
     session.commit()
 
 

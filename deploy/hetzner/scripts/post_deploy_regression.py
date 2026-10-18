@@ -40,6 +40,33 @@ def run():
     else:
         raise AssertionError('Pricing settings became publicly accessible')
 
+    expected_zoho = env.get('CART_TITAN_ZOHO_ENABLED', 'false').lower() == 'true'
+    assert request('/auth/options')['zoho_enabled'] == expected_zoho, 'Zoho deployment configuration mismatch'
+    for token in (None, 'x.a', 'ct1_invalid'):
+        try:
+            request('/auth/me', token)
+        except HTTPError as exc:
+            assert exc.code == 401, 'Invalid authentication must return 401'
+        else:
+            raise AssertionError('Invalid authentication was accepted')
+    identity = request('/auth/me', admin_token)
+    assert identity['email'], 'Deployment probe session failed'
+    assert {'staff.owner', 'staff.manage'}.issubset(identity['permissions']), 'Approved owner access binding missing'
+    directory = request('/settings/users?search=admin%40buybetter.ng', admin_token)
+    owners = [row for row in directory['items'] if row['email'] == 'admin@buybetter.ng']
+    assert len(owners) == 1 and owners[0]['access_owner'] and owners[0]['is_active'], 'Owner directory state mismatch'
+    assert request('/settings/users/meta', admin_token)['role_options'], 'Role catalog missing'
+    assert 'items' in request(f"/settings/users/{owners[0]['id']}/access-history", admin_token), 'Access history unavailable'
+    for path in ('/settings/users', '/settings/users/meta'):
+        try:
+            request(path)
+        except HTTPError as exc:
+            assert exc.code == 401, 'Staff directory must require authentication'
+        else:
+            raise AssertionError('Staff directory became publicly accessible')
+    print('PASS staff access: explicit owner, protected directory, role catalog and audit history')
+    print('PASS authentication: configuration, protected session, malformed tokens')
+
     before = request('/settings/pricing-rules', admin_token)['items']
     codes = {'abuja_apo_ap_locker', 'abuja_maitama_ap_locker'}
     target = [r for r in before if r['area_code'] in codes and r['store_code'] in ('uby', 'trr')

@@ -42,6 +42,12 @@ def permission_keys_for_user(user: AuthUser) -> set[str]:
     for role in user.roles:
         for permission in role.permissions:
             keys.add(permission.key)
+    # Access administration is granted to people, never inherited from a business role.
+    keys.difference_update({"staff.manage", "staff.owner"})
+    if user.access_owner or user.access_manager:
+        keys.add("staff.manage")
+    if user.access_owner:
+        keys.add("staff.owner")
     return keys
 
 
@@ -119,6 +125,9 @@ def _ensure_users(db: Session, raw_payload: list[dict]) -> tuple[list[str], list
             db.add(user)
             db.flush()
             created_emails.append(item.email)
+        elif user.access_managed:
+            # Once managed in Users, deployment bootstrap must not restore revoked access.
+            continue
         else:
             first_name, last_name = _split_name(item.name)
             user.first_name = first_name

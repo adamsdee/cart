@@ -1,6 +1,6 @@
 import { notifyToast } from "../ui/toastEvents";
 
-const API_BASE_URL = import.meta.env.VITE_CART_TITAN_API_URL || "/api";
+export const API_BASE_URL = import.meta.env.VITE_CART_TITAN_API_URL || "/api";
 export const AUTH_UNAUTHORIZED_EVENT = "cart-titan:unauthorized";
 
 const readCookie = (name: string) =>

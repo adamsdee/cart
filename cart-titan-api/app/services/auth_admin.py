@@ -25,6 +25,10 @@ PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@
 
 
 def create_auth_user(db: Session, *, auth: AuthContext, payload: dict) -> dict:
+    if get_settings().zoho_enabled and "provider_user" not in payload.get("role_codes", []):
+        raise HTTPException(422, "Use Zoho staff onboarding")
+    if any(key in payload for key in ("access_owner", "access_manager", "zoho_approved", "zoho_subject", "zoho_issuer")):
+        raise HTTPException(422, "Protected access fields are not accepted here")
     email = _clean_email(payload.get("email"))
     first_name = _clean_required_text(payload.get("first_name"), field_name="first_name")
     last_name = _clean_required_text(payload.get("last_name"), field_name="last_name")
@@ -92,6 +96,8 @@ def create_auth_user(db: Session, *, auth: AuthContext, payload: dict) -> dict:
     elif send_welcome_email:
         user.invite_status = "email_failed"
 
+    from app.services.staff_access import record_change
+    record_change(db, user, auth, "legacy_user_created", {})
     db.commit()
     db.refresh(user)
     return _serialize_auth_user(user, created_by=auth.email, temporary_password=temporary_password, welcome_email=email_result)
@@ -171,6 +177,10 @@ def _serialize_directory_user(user: AuthUser, *, active_admin_count: int) -> dic
     protected_admin = _is_admin_capable(user) and user.is_active and active_admin_count <= 1
     role_codes = sorted(role.code for role in user.roles)
     return {
+        "access_owner": user.access_owner,
+        "access_manager": user.access_manager,
+        "zoho_approved": user.zoho_approved,
+        "access_version": user.access_version,
         "id": user.id,
         "first_name": user.first_name,
         "last_name": user.last_name,
