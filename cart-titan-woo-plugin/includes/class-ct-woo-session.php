@@ -11,6 +11,8 @@ final class CT_Woo_Session
     private const SESSION_INTENT = 'ct_fulfillment_intent';
     private const SESSION_QUOTE_FINGERPRINT = 'ct_quote_request_fingerprint';
     private const SESSION_DELIVERY_AREA_CODE = 'ct_delivery_area_code';
+    private const SESSION_CHECKOUT_DESTINATION = 'ct_checkout_destination';
+    private const SESSION_CONSULT_HANDOFF = 'bb_consult_handoff';
 
     public function set_quote_response(array $quote_response): void
     {
@@ -95,6 +97,8 @@ final class CT_Woo_Session
         WC()->session->set(self::SESSION_INTENT, null);
         WC()->session->set(self::SESSION_QUOTE_FINGERPRINT, null);
         WC()->session->set(self::SESSION_DELIVERY_AREA_CODE, null);
+        WC()->session->set(self::SESSION_CHECKOUT_DESTINATION, null);
+        WC()->session->set(self::SESSION_CONSULT_HANDOFF, null);
     }
 
     public function set_delivery_area_code(?string $delivery_area_code): void
@@ -113,6 +117,52 @@ final class CT_Woo_Session
         $value = WC()->session->get(self::SESSION_DELIVERY_AREA_CODE);
 
         return is_string($value) && $value !== '' ? $value : null;
+    }
+
+    public function set_checkout_destination(array $destination): void
+    {
+        if (! WC()->session) {
+            return;
+        }
+
+        $normalized = [];
+        foreach (['country', 'state', 'city', 'postcode'] as $key) {
+            $value = trim((string) ($destination[$key] ?? ''));
+            if ($value !== '') {
+                $normalized[$key] = $value;
+            }
+        }
+
+        WC()->session->set(self::SESSION_CHECKOUT_DESTINATION, $normalized ?: null);
+    }
+
+    public function get_checkout_destination(): array
+    {
+        if (! WC()->session) {
+            return [];
+        }
+
+        $value = WC()->session->get(self::SESSION_CHECKOUT_DESTINATION);
+
+        return is_array($value) ? $value : [];
+    }
+
+    public function set_consult_handoff(array $handoff): void
+    {
+        if (WC()->session) {
+            WC()->session->set(self::SESSION_CONSULT_HANDOFF, $handoff);
+        }
+    }
+
+    public function get_consult_handoff(): array
+    {
+        if (! WC()->session) {
+            return [];
+        }
+
+        $value = WC()->session->get(self::SESSION_CONSULT_HANDOFF);
+
+        return is_array($value) ? $value : [];
     }
 
     private function default_fulfillment_intent(): array

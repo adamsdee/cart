@@ -75,6 +75,11 @@ final class CT_Woo_Session
     {
         return null;
     }
+
+    public function get_checkout_destination(): array
+    {
+        return [];
+    }
 }
 
 final class CT_Woo_Quote_Cache

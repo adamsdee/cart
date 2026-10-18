@@ -80,6 +80,8 @@ final class CT_Woo_Order_Ingest
                 wc_get_logger()->error($exception->getMessage(), ['source' => 'cart-titan-woo', 'context' => $context]);
             }
         }
+
+        $this->mark_consult_handoff_converted($order, $context);
     }
 
     private function persist_ingest_response(WC_Order $order, array $response): void
@@ -105,12 +107,21 @@ final class CT_Woo_Order_Ingest
     {
         $snapshot_json = (string) $order->get_meta('_ct_quote_snapshot_json', true);
         $snapshot = $snapshot_json ? json_decode($snapshot_json, true) : [];
+        $snapshot = is_array($snapshot) ? $snapshot : [];
         $fulfillment = $this->build_fulfillment_fields($order);
         $state_code = $this->normalize_string(
             $order->get_meta('_ct_state_code', true)
             ?: $order->get_shipping_state()
             ?: $order->get_billing_state()
         );
+        $provider_hint = $this->normalize_string($order->get_meta('_ct_provider_hint', true))
+            ?: $this->provider_hint_from_snapshot($snapshot)
+            ?: $this->provider_hint_from_shipping_text(
+                $this->shipping_lines_text($order),
+                $fulfillment['fulfillment_mode'],
+                $fulfillment['service_level_code'],
+                $this->normalize_string($order->get_meta('_ct_coverage_code', true))
+            );
 
         return [
             'external_id' => 'woo_order:' . $order->get_id(),
@@ -145,7 +156,7 @@ final class CT_Woo_Order_Ingest
                 'delivery_area_label' => $this->normalize_string($order->get_meta('_ct_delivery_area_label', true)),
                 'state_code' => $state_code,
                 'coverage_code' => $this->normalize_string($order->get_meta('_ct_coverage_code', true)),
-                'provider_hint' => $this->normalize_string($order->get_meta('_ct_provider_hint', true)),
+                'provider_hint' => $provider_hint,
                 'provider_location_id' => $this->normalize_string($order->get_meta('_ct_provider_location_id', true)),
                 'provider_location_label' => $this->normalize_string($order->get_meta('_ct_provider_location_label', true)),
                 'provider_location_address' => $this->normalize_string($order->get_meta('_ct_provider_location_address', true)),
@@ -169,9 +180,93 @@ final class CT_Woo_Order_Ingest
                     },
                     $order->get_items('line_item')
                 ),
+                'consult_recommendation_attribution' => $this->build_consult_attribution($order),
                 'quote_snapshot' => $snapshot,
             ],
         ];
+    }
+
+    private function mark_consult_handoff_converted(WC_Order $order, string $context): void
+    {
+        if (! $order->is_paid()) {
+            return;
+        }
+
+        $code = $this->normalize_string($order->get_meta('_bb_consult_code', true));
+        if ($code === null || $this->settings->get('consult_website_token') === '') {
+            return;
+        }
+
+        try {
+            $this->client->convert_consult_handoff(
+                $code,
+                [
+                    'website_order_id' => (string) $order->get_id(),
+                    'website_order_number' => method_exists($order, 'get_order_number') ? (string) $order->get_order_number() : (string) $order->get_id(),
+                    'purchased_products' => $this->build_consult_purchased_products($order),
+                ]
+            );
+            $order->update_meta_data('_bb_consult_conversion_status', 'converted');
+            $order->update_meta_data('_bb_consult_converted_at', gmdate('c'));
+            if (method_exists($order, 'save')) {
+                $order->save();
+            }
+        } catch (Throwable $exception) {
+            $order->update_meta_data('_bb_consult_conversion_status', 'failed');
+            $order->update_meta_data('_bb_consult_conversion_error', $exception->getMessage());
+            if (method_exists($order, 'save')) {
+                $order->save();
+            }
+            if ($this->settings->is_enabled('debug_logging')) {
+                wc_get_logger()->error($exception->getMessage(), ['source' => 'cart-titan-woo', 'context' => $context . '_consult_convert']);
+            }
+        }
+    }
+
+    private function build_consult_attribution(WC_Order $order): ?array
+    {
+        $code = $this->normalize_string($order->get_meta('_bb_consult_code', true));
+        if ($code === null) {
+            return null;
+        }
+
+        return [
+            'code' => $code,
+            'source_kind' => $this->normalize_string($order->get_meta('_bb_consult_source_kind', true)),
+            'source_public_id' => $this->normalize_string($order->get_meta('_bb_consult_source_public_id', true)),
+            'client_public_id' => $this->normalize_string($order->get_meta('_bb_consult_client_public_id', true)),
+            'client_email' => $this->normalize_string($order->get_meta('_bb_consult_client_email', true)),
+            'client_phone' => $this->normalize_string($order->get_meta('_bb_consult_client_phone', true)),
+            'esthetician_code' => $this->normalize_string($order->get_meta('_bb_consult_esthetician_code', true)),
+            'esthetician_name' => $this->normalize_string($order->get_meta('_bb_consult_esthetician_name', true)),
+            'source_channel' => $this->normalize_string($order->get_meta('_bb_consult_source_channel', true)),
+            'source_reason' => $this->normalize_string($order->get_meta('_bb_consult_source_reason', true)),
+            'products_snapshot' => $this->decode_json_meta($order->get_meta('_bb_consult_products_snapshot_json', true)),
+            'load_result' => $this->decode_json_meta($order->get_meta('_bb_consult_load_result_json', true)),
+        ];
+    }
+
+    private function build_consult_purchased_products(WC_Order $order): array
+    {
+        return array_map(
+            static function (WC_Order_Item_Product $item): array {
+                $product = $item->get_product();
+
+                return [
+                    'sku' => $product ? $product->get_sku() : '',
+                    'quantity' => max(1, (int) $item->get_quantity()),
+                    'amount_kobo' => (int) round(((float) $item->get_total()) * 100),
+                ];
+            },
+            $order->get_items('line_item')
+        );
+    }
+
+    private function decode_json_meta($value): array
+    {
+        $decoded = json_decode((string) $value, true);
+
+        return is_array($decoded) ? $decoded : [];
     }
 
     private function build_fulfillment_fields(WC_Order $order): array
@@ -180,14 +275,18 @@ final class CT_Woo_Order_Ingest
         $pickup_location_code = $this->normalize_string($order->get_meta('_ct_pickup_location_code', true));
         $locker_location_code = $this->normalize_string($order->get_meta('_ct_locker_location_code', true));
         $service_level_code = $this->normalize_string($order->get_meta('_ct_service_level_code', true));
-        $shipping_text = $this->shipping_lines_text($order);
 
+        // Preserve the repository's legacy shipping-title fallback while
+        // reconciling the approved live plugin package.
+        $shipping_text = $this->shipping_lines_text($order);
+        $inferred_store_pickup = false;
         if ($mode === 'delivery' && $pickup_location_code === null && $locker_location_code === null) {
             if ($service_level_code === 'locker' || str_contains($shipping_text, 'locker')) {
                 $mode = 'locker_pickup';
                 $locker_location_code = 'lekki_smart_locker';
             } elseif ($service_level_code === 'pickup' || str_contains($shipping_text, 'pickup') || str_contains($shipping_text, 'pick up')) {
                 $mode = 'store_pickup';
+                $inferred_store_pickup = true;
                 $pickup_location_code = (str_contains($shipping_text, 'surulere') || str_contains($shipping_text, 'suru'))
                     ? 'surulere_store'
                     : 'lekki_store';
@@ -204,7 +303,7 @@ final class CT_Woo_Order_Ingest
                 'fulfillment_mode' => 'store_pickup',
                 'service_level_code' => $service_level_code ?: 'pickup',
                 'pickup_location_code' => $pickup_location_code,
-                'pickup_location_label' => $location['location_label'],
+                'pickup_location_label' => $inferred_store_pickup ? $location['route_name'] : $location['location_label'],
                 'locker_location_code' => null,
                 'locker_location_label' => null,
             ];
@@ -245,7 +344,7 @@ final class CT_Woo_Order_Ingest
             return [
                 'route_code' => 'surulere_pickup',
                 'route_name' => 'Surulere Store Pickup',
-                'location_label' => 'Surulere Store Pickup',
+                'location_label' => 'Surulere store',
             ];
         }
 
@@ -253,7 +352,7 @@ final class CT_Woo_Order_Ingest
             return [
                 'route_code' => 'lekki_pickup',
                 'route_name' => 'Lekki Store Pickup',
-                'location_label' => 'Lekki Store Pickup',
+                'location_label' => 'Lekki store',
             ];
         }
 
@@ -297,15 +396,66 @@ final class CT_Woo_Order_Ingest
         ];
     }
 
-    private function normalize_string($value): ?string
+    private function provider_hint_from_snapshot(array $snapshot): ?string
     {
-        if (! is_scalar($value)) {
+        $option = $snapshot['option'] ?? null;
+        if (! is_array($option)) {
             return null;
         }
 
-        $normalized = trim((string) $value);
+        return $this->normalize_string($option['provider_hint'] ?? null);
+    }
 
-        return $normalized === '' ? null : $normalized;
+    private function provider_hint_from_shipping_text(
+        string $shipping_text,
+        ?string $fulfillment_mode,
+        ?string $service_level_code,
+        ?string $coverage_code
+    ): ?string {
+        $text = strtolower($shipping_text);
+        if ($text === '') {
+            return null;
+        }
+
+        if (str_contains($text, 'abc')) {
+            return 'abc';
+        }
+
+        if (str_contains($text, 'gigm') || str_contains($text, 'gig')) {
+            return 'gig';
+        }
+
+        if (str_contains($text, 'dellyman')) {
+            return 'dellyman';
+        }
+
+        if (str_contains($text, 'dle')) {
+            return 'dle_interstate';
+        }
+
+        if (str_contains($text, 'fez')) {
+            return $this->looks_interstate_delivery($text, $fulfillment_mode, $service_level_code, $coverage_code)
+                ? 'fez_interstate'
+                : 'fez';
+        }
+
+        return null;
+    }
+
+    private function looks_interstate_delivery(
+        string $shipping_text,
+        ?string $fulfillment_mode,
+        ?string $service_level_code,
+        ?string $coverage_code
+    ): bool {
+        return $fulfillment_mode === 'delivery'
+            && (
+                $coverage_code === 'interstate'
+                || $service_level_code === 'interstate'
+                || str_contains($shipping_text, 'interstate')
+                || str_contains($shipping_text, 'extended')
+                || str_contains($shipping_text, '5-7')
+            );
     }
 
     private function shipping_lines_text(WC_Order $order): string
@@ -327,5 +477,16 @@ final class CT_Woo_Order_Ingest
         }
 
         return strtolower(implode(' ', $parts));
+    }
+
+    private function normalize_string($value): ?string
+    {
+        if (! is_scalar($value)) {
+            return null;
+        }
+
+        $normalized = trim((string) $value);
+
+        return $normalized === '' ? null : $normalized;
     }
 }
