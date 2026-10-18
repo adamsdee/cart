@@ -13,12 +13,9 @@ from app.models.operations import DeliveryArea, DeliveryAreaAlias, FreeDeliveryP
 from app.config import get_settings
 from app.schemas.storefront import WooQuoteRequest
 from app.services.delivery_quote_parity import QuoteRequest, resolve_delivery_quote_with_rules
-from app.services.fallback_rules_workspace import ensure_seeded_fallback_rules_workspace
 from app.services.reference_geography import NIGERIA_REFERENCE_STATES
 from app.services.interstate_rates import resolve_interstate_rate
-from app.services.same_day_policy_workspace import ensure_seeded_same_day_policy_workspace
 from app.services.service_levels import canonical_service_level_code
-from app.services.settings_workspace import ensure_seeded_settings_workspace
 from app.services.storefront_config_cache import get_storefront_config_snapshot
 
 
@@ -139,9 +136,6 @@ def build_woo_quote(db: Session, payload: WooQuoteRequest) -> dict:
     if payload.channel not in {"woocommerce", "shopify"}:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="channel must be one of: woocommerce, shopify")
 
-    ensure_seeded_settings_workspace(db)
-    ensure_seeded_fallback_rules_workspace(db)
-    ensure_seeded_same_day_policy_workspace(db)
     snapshot = get_storefront_config_snapshot(db, store_code=payload.store_code, channel_code=payload.channel)
     quote_id = f"qt_{uuid4().hex[:18]}"
     expires_at = datetime.now(UTC) + timedelta(minutes=15)
