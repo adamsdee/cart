@@ -98,6 +98,34 @@ def run():
                 assert actual == {code: expected[store, code] for code in codes}, f'{store}/{city}: cached checkout price differs from settings'
             print(f'PASS {store}/{city}: checkout charges match saved rates {dict((k, str(v)) for k, v in actual.items())}')
 
+    interstate = {(r['store_code'], r['area_code']): r for r in before
+                  if r['scope_type'] == 'interstate_rate' and r['is_active'] and r['approval_status'] == 'approved'}
+    assert len(interstate) == 20, 'Interstate rate initialization is incomplete or duplicated'
+    assert sum(r['scope_type'] == 'interstate_rate' for r in before) == 20, 'Duplicate interstate price records'
+    provider_options = env.get('CART_TITAN_INTERSTATE_PROVIDER_RATE_CARD_ENABLED', 'true').lower() == 'true'
+    destinations = {'FC': 'north_central', 'KW': 'north_central', 'OG': 'south_west', 'ON': 'south_west',
+                    'OY': 'south_west', 'AN': 'south_east', 'RI': 'south_south', 'KN': 'north_west', 'BO': 'north_east'}
+    for store in ('uby', 'trr'):
+        for state, zone in destinations.items():
+            abc = interstate[store, f'abc_{state}' if state in ('KW', 'OG', 'ON') else 'abc_default']
+            fez = interstate[store, f'fez_{zone}']
+            expected_rows = [abc, fez] if provider_options else [max((abc, fez), key=lambda row: Decimal(row['customer_charge_amount']))]
+            payload = {
+                'channel': 'woocommerce', 'store_code': store, 'currency': 'NGN',
+                'requested_at': '2026-10-13T10:00:00+01:00',
+                'cart': {'subtotal_amount': 35500, 'lines': []},
+                'customer_context': {'country_code': 'NG', 'state_code': state},
+                'fulfillment_intent': {'mode': 'delivery'},
+            }
+            options = request('/v1/storefront/woo/quotes', secret, payload)['options']
+            assert len(options) == len(expected_rows), f'{store}/{state}: interstate option count changed'
+            for option, row in zip(options, expected_rows):
+                assert Decimal(str(option['checkout_delivery_charge_amount'])) == Decimal(row['customer_charge_amount']), f'{store}/{state}: interstate quote differs from saved rate'
+                assert option['metadata']['rule_refs']['price_rule_id'] == row['id'], f'{store}/{state}: interstate quote names the wrong price'
+        detail = request('/settings/pricing-rules/' + interstate[store, 'abc_default']['id'], admin_token)
+        assert isinstance(detail['price_history'], list), 'Price change history is unavailable'
+        print(f'PASS {store}: nine interstate destinations match saved charges and rule references; price history available')
+
     after = request('/settings/pricing-rules', admin_token)['items']
     originals = {r['id']: r for r in before}
     assert all(r == originals[r['id']] for r in after) and len(after) == len(before), 'Reading settings changed saved configuration'
