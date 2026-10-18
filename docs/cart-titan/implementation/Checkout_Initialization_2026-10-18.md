@@ -24,3 +24,5 @@ Fresh environments must run `cart-titan-migrate` before serving checkout; starti
 ## Recovery
 
 Revert through the normal release pipeline if necessary. Initialized configuration is compatible with the previous code and must be retained. No schema deletion or data reversal is needed.
+
+Release evidence: PR #12, `5404cfbb53424d6d68e51805faf1863e66849f40`. All 394 API tests, 89 frontend tests/build and Woo scripts passed. Staging `39166932650` and production `39169196359` passed, including deployed quote and saved-price checks.

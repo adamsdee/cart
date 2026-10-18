@@ -8,7 +8,7 @@ Removed 28 selectors for the unused `dub-shell`, `dub-sidebar` and `dub-sidebar-
 
 This affects browser request construction and styles on internal staff, provider and pickup surfaces. Woo checkout, Cart business rules, Ymir and Odoo are unchanged. No stock, price, payment, booking or customer-notification action is performed by the cleanup.
 
-Four new tests exercise staff JSON and PDF mutations, CSRF protection, expired sessions, no automatic retry, and provider/pickup login from each surface's own origin. All 93 frontend tests and the production build pass locally; existing tests are unchanged. The full API/Redis/PostgreSQL and Woo CI gates remain required before staging and production.
+Four new tests exercise staff JSON and PDF mutations, CSRF protection, expired sessions, no automatic retry, and provider/pickup login from each surface's own origin. Together with the category-count regression below, all 94 frontend tests and the production build pass. Existing tests are unchanged. The full API/Redis/PostgreSQL and Woo gates passed before release, as recorded below.
 
 Built the baseline and candidate and compared six screenshots using identical API fixtures: staff settings, provider workspace and pickup desk, each on desktop and mobile. Every before/after PNG is byte-identical and all six renders have no browser errors. These are controlled visual comparisons; deployed settings are also checked through the authenticated read-only browser verification workflow.
 
@@ -17,3 +17,5 @@ Visual review of the subsequently released interstate screen caught a category-c
 ## Recovery
 
 Revert through the normal release pipeline. There are no schema or data changes in this batch. Preserve the latest staff-access and pricing releases when constructing a rollback.
+
+Release evidence: revised PR #13, `b37792174689824c657453ad5c24b41921f9a196`. All 394 API tests, 94 frontend tests/build and Woo scripts passed. Staging `39169763375`, authenticated browser verification `39171296195`, and production `39171394117` passed. The final staging table and badge both showed 20 interstate rates, with zero mutating requests and browser errors.

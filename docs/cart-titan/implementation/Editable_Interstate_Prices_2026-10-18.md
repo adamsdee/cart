@@ -32,3 +32,5 @@ Use a normal release rollback, retaining the additive audit table and its record
 ## Remaining audit work
 
 Request-time configuration initialization and external-provider work are separate slices. This change does not claim to remove repeated setup reads or move booking/notification calls out of staff transactions.
+
+Release evidence: PR #11, `baa9445c0f8f6877587980982d877d4a0cf063d3`. All 393 API tests, 89 frontend tests/build and Woo scripts passed. Staging `39165326622` and production `39166928322` passed, followed by authenticated desktop/mobile checks `39166667810` and `39168650593`: 20 rates, editor/history available, zero mutations and zero browser errors.

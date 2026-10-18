@@ -16,6 +16,8 @@ This is the first pricing-consolidation slice. Making interstate rates editable 
 
 All three new regressions fail against the preceding implementation: zone fallback, an existing cross-channel price, and the same-day policy reference. They pass after consolidation, together with the existing delivery parity, Woo quote and interstate regression suites (51 cases total). The same-day case also verifies that crossing the cutoff still makes the option unavailable.
 
-Run the full API suite with real PostgreSQL and Redis, frontend tests/build and Woo compatibility checks before promotion. Deploy to staging first, compare the same quote destinations and persisted locker rates, and verify staff access/ingest checks. Compare amounts and options separately from the intentionally corrected rule-reference values. Production remains gated on the cache release and Woo changed-price guard.
+Run the full API suite with real PostgreSQL and Redis, frontend tests/build and Woo compatibility checks before promotion. Deploy to staging first, compare the same quote destinations and persisted locker rates, and verify staff access/ingest checks. Compare amounts and options separately from the intentionally corrected rule-reference values. The cache release and Woo changed-price guard were live before production promotion.
 
 Recovery is the preceding compatible application artifact. Keep configured rates, order snapshots and saved orders; do not rewind the database. Stop promotion if any amount, available option, staff permission or downstream order charge differs unexpectedly.
+
+Release evidence: PR #9, `9972d312cc9c3e62ace138384972312d725e0ec4`. CI passed 370 API tests, 87 frontend tests/build and Woo compatibility. Staging `39164136836` and production `39165052070` passed. Cache and Woo prerequisites were live before promotion. Interstate editing was implemented separately in PR #11.
