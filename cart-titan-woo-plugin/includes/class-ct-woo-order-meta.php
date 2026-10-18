@@ -25,6 +25,7 @@ final class CT_Woo_Order_Meta
         $selected = $this->session->get_selected_option();
         $option = $selected['option'] ?? null;
         if (! is_array($option)) {
+            $this->persist_consult_handoff_meta($order);
             return;
         }
 
@@ -68,5 +69,31 @@ final class CT_Woo_Order_Meta
         $order->update_meta_data('_ct_provider_location_address', (string) ($option['metadata']['provider_location_address'] ?? ''));
         $order->update_meta_data('_ct_quote_expires_at', (string) ($selected['expires_at'] ?? ''));
         $order->update_meta_data('_ct_quote_snapshot_json', wp_json_encode($snapshot));
+        $this->persist_consult_handoff_meta($order);
+    }
+
+    private function persist_consult_handoff_meta(WC_Order $order): void
+    {
+        if (! method_exists($this->session, 'get_consult_handoff')) {
+            return;
+        }
+
+        $handoff = $this->session->get_consult_handoff();
+        if (! is_array($handoff) || empty($handoff['code'])) {
+            return;
+        }
+
+        $order->update_meta_data('_bb_consult_code', (string) ($handoff['code'] ?? ''));
+        $order->update_meta_data('_bb_consult_source_kind', (string) ($handoff['source_kind'] ?? ''));
+        $order->update_meta_data('_bb_consult_source_public_id', (string) ($handoff['source_public_id'] ?? ''));
+        $order->update_meta_data('_bb_consult_client_public_id', (string) ($handoff['client_public_id'] ?? ''));
+        $order->update_meta_data('_bb_consult_client_email', (string) ($handoff['client_email'] ?? ''));
+        $order->update_meta_data('_bb_consult_client_phone', (string) ($handoff['client_phone'] ?? ''));
+        $order->update_meta_data('_bb_consult_esthetician_code', (string) ($handoff['esthetician_code'] ?? ''));
+        $order->update_meta_data('_bb_consult_esthetician_name', (string) ($handoff['esthetician_name'] ?? ''));
+        $order->update_meta_data('_bb_consult_source_channel', (string) ($handoff['source_channel'] ?? ''));
+        $order->update_meta_data('_bb_consult_source_reason', (string) ($handoff['source_reason'] ?? ''));
+        $order->update_meta_data('_bb_consult_products_snapshot_json', wp_json_encode($handoff['products'] ?? []));
+        $order->update_meta_data('_bb_consult_load_result_json', wp_json_encode($handoff['load_result'] ?? []));
     }
 }

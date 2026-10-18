@@ -1,0 +1,16 @@
+name: Cart Titan Woo Compatibility
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'cart-titan-woo-plugin/**'
+      - 'deploy/hetzner/scripts/run_woo_regressions.sh'
+      - '.github/workflows/cart-titan-woo-regression.yml'
+jobs:
+  woo:
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run all Woo checkout and ingest regressions
+        run: bash deploy/hetzner/scripts/run_woo_regressions.sh
