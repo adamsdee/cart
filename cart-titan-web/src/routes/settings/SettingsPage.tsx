@@ -62,7 +62,7 @@ const settingsCopy: Record<SettingsSection, string> = {
   fallbackRules: "Manage unresolved-area fallback charges explicitly so operators can change fallback behavior without corrupting canonical area rules.",
   sameDayPolicies: "Manage the shared same-day cutoff and active weekdays in one place so availability policy changes do not require many area edits.",
   users: "Create internal Cart Titan users without leaving the settings workspace. Access stays locked behind the same admin gate that protects the rest of this page.",
-  integrations: "Review the channel and middleware connections that power delivery pricing, pickup logic, and post-order operations.",
+  integrations: "Maintain connection records for your team. Recorded status and check times are entered by staff, not live connection checks. Saving or approving a record does not enable or disable an integration.",
 };
 
 const joinedLabels = (value: unknown, fallback: string) => {
@@ -309,6 +309,7 @@ export const SettingsPage = () => {
         />
       ) : activeId ? (
         <SettingsDetail
+          recordOnly={section === "integrations"}
           title={activeId === "__new__" ? `New ${config.label}` : config.label}
           detail={activeId === "__new__" ? {} : detailQuery.data}
           loading={detailQuery.isLoading}
@@ -382,9 +383,9 @@ const SettingsTableDirectory = ({
     },
     integrations: {
       label: "Integrations",
-      title: "Channel and middleware connections",
-      placeholder: "Search connection, purpose, store, or status",
-      columns: ["Connection", "Store", "Purpose", "Status", "Last checked"],
+      title: "Connection records",
+      placeholder: "Search connection, purpose, store, or recorded status",
+      columns: ["Connection", "Store", "Purpose", "Recorded status", "Recorded check time"],
     },
   };
   const active = config[section];
@@ -449,7 +450,7 @@ const SettingsTableDirectory = ({
         <td>{String(row.store_code || "").toUpperCase()}</td>
         <td>{String(row.purpose_label || "-")}</td>
         <td><span className="status-chip">{titleCase(row.status_code)}</span></td>
-        <td>{row.last_checked_at ? new Date(String(row.last_checked_at)).toLocaleString("en-NG") : "Not checked yet"}</td>
+        <td>{row.last_checked_at ? new Date(String(row.last_checked_at)).toLocaleString("en-NG") : "No check recorded"}</td>
       </>
     );
   };
@@ -938,6 +939,7 @@ const UsersDirectory = ({
 };
 
 const SettingsDetail = ({
+  recordOnly = false,
   title,
   detail,
   loading,
@@ -952,6 +954,7 @@ const SettingsDetail = ({
   onUpload,
   onRemoveContract,
 }: {
+  recordOnly?: boolean;
   title: string;
   detail?: Record<string, unknown>;
   loading: boolean;
@@ -980,6 +983,7 @@ const SettingsDetail = ({
       </div>
       {loading ? <LoadingState label="Loading detail" /> : null}
       {error ? <p className="form-error">{error}</p> : null}
+      {recordOnly ? <p className="empty-copy">This is a connection record. Its status, enabled flag and credential notes are recorded information. Saving or approving it does not test the connection, change credentials, or control live provider activity.</p> : null}
       <form className="settings-form" onSubmit={(event) => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
@@ -988,10 +992,10 @@ const SettingsDetail = ({
       }}>
         <label className="settings-form-span">Payload JSON<textarea name="payload" rows={18} value={rawValue} onChange={(event) => setRaw(event.target.value)} /></label>
         <div className="settings-form-actions">
-          <button className="dub-button dub-button-primary" type="submit" disabled={saving || (!detail && !canCreate)}>Save</button>
-          {detail ? <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onSubmit}>Submit</button> : null}
-          {detail ? <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onApprove}>Approve</button> : null}
-          {detail ? <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onReject}>Reject</button> : null}
+          <button className="dub-button dub-button-primary" type="submit" disabled={saving || (!detail && !canCreate)}>{recordOnly ? "Save record" : "Save"}</button>
+          {detail ? <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onSubmit}>{recordOnly ? "Submit record" : "Submit"}</button> : null}
+          {detail ? <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onApprove}>{recordOnly ? "Approve record" : "Approve"}</button> : null}
+          {detail ? <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onReject}>{recordOnly ? "Reject record" : "Reject"}</button> : null}
         </div>
       </form>
       {onUpload ? (
