@@ -548,6 +548,22 @@ class ProviderOrderSubmission(UUIDPrimaryKeyMixin, Base):
     last_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class NotificationHandoff(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Committed Cart intent awaiting durable acceptance by Ymir."""
+    __tablename__ = "notification_handoff"
+
+    order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id"), index=True, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True, nullable=False)
+    lease_token: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class HandoverRecord(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "handover_record"
     __table_args__ = (Index("ix_handover_record_order_operation_id", "order_operation_id"),)

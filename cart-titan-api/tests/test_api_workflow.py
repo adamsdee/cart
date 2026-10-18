@@ -1849,6 +1849,10 @@ def test_pickup_ready_notification_posts_to_ymir_when_pickup_order_is_marked_rea
         assert timeline.status_code == 200
         assert timeline.json()[0]["event_type"] == "pickup_ready_email_requested"
 
+        assert captured == {}, "Staff actions must commit before the outbound HTTP call"
+        from app.services.notification_handoff import deliver_pending_notifications
+        deliver_pending_notifications(session)
+
     assert captured["url"] == "https://ymir.test/internal/notifications/cart-titan/fulfillment"
     assert captured["headers"] == {"Authorization": "Bearer secret"}
     assert captured["json"]["event_type"] == "pickup_ready"
@@ -1915,6 +1919,10 @@ def test_delivery_dispatched_notification_posts_real_handover_timestamp_to_ymir(
         timeline = dispatch.get(f"/orders/{operation.id}/timeline")
         assert timeline.status_code == 200
         assert timeline.json()[1]["event_type"] == "delivery_dispatch_notification_requested"
+
+        assert captured == {}, "Staff actions must commit before the outbound HTTP call"
+        from app.services.notification_handoff import deliver_pending_notifications
+        deliver_pending_notifications(session)
 
     assert captured["url"] == "https://ymir.test/internal/notifications/cart-titan/fulfillment"
     assert captured["json"]["event_type"] == "delivery_dispatched"

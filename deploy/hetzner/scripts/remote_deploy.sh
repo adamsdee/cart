@@ -49,6 +49,15 @@ pull_app_images() {
 echo "==> ensuring stateful services are running"
 compose up -d cart-titan-postgres cart-titan-redis
 
+if [ -z "$(compose ps -q cart-titan-notification-handoff)" ]; then
+  available_kb="$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)"
+  echo "==> notification handoff capacity: ${available_kb} KiB available; worker limit 256 MiB"
+  if [ "$available_kb" -lt 524288 ]; then
+    echo "insufficient memory headroom for first notification handoff deployment" >&2
+    exit 1
+  fi
+fi
+
 if [ "${SKIP_IMAGE_PULL:-false}" != "true" ]; then
   echo "==> pulling cart titan app images"
   pull_app_images

@@ -36,6 +36,26 @@ services:
       - default
       - ymir_internal
 
+  cart-titan-notification-handoff:
+    image: ${CART_TITAN_API_IMAGE:-ghcr.io/adminbuybetter/cart-titan-api:prod-latest}
+    container_name: cart-titan-notification-handoff
+    restart: unless-stopped
+    command: ["python", "-m", "app.cli.notification_handoff"]
+    env_file:
+      - ./backend.env
+    depends_on:
+      - cart-titan-api
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,time; from app.config import get_settings; assert time.time()-os.path.getmtime('/tmp/notification-handoff-heartbeat') < max(90, 4*get_settings().ymir_request_timeout_seconds+30)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    networks:
+      - default
+      - ymir_internal
+
   cart-titan-web:
     image: ${CART_TITAN_WEB_IMAGE:-ghcr.io/adminbuybetter/cart-titan-web:prod-latest}
     container_name: cart-titan-web
