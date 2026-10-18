@@ -27,3 +27,10 @@ Staging run 39158281037 passed on 728da7e: 359 API tests, 85 frontend tests, bui
 ## Operational limits
 
 Each app remains authoritative for its roles. Disabling Zoho alone does not revoke open app sessions. Offboarding must include each app. Existing staff can explicitly be moved to Zoho from Users; this immediately blocks their password sessions and cannot silently fall back to passwords. New staff must also be assigned to the relevant Zoho Directory application. Prepared accounts cannot use Zoho before the environment has a configured provider. This batch does not edit other apps or establish production Zoho credentials.
+
+## Final deployment evidence
+
+The combined release passed staging run 39159506633 at 8bc9279c94ebb8ab88d85a7cf0b095e12a224eda. PR 7 merged it into main, and normal production run 39160340834 passed at db3970b74c191d67b3f5117592517198f554e8c6: 359 API tests, 87 frontend tests, production build and all deployed checks. Public /api/build-info returned that exact production SHA. Owner and initial roster bootstrap, protected directory, role catalog and audit probes passed. Production Zoho remains disabled pending its separate registration; the staging pilot remains the only actual provider login verified by the owner.
+
+- Production: https://github.com/adminbuybetter/cart-titan/actions/runs/39160340834
+- Staging: https://github.com/adminbuybetter/cart-titan/actions/runs/39159506633
