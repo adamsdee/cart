@@ -22,7 +22,7 @@ Only one pre-existing test file is modified: test_settings_workspace.py, _seed_a
 
 ## Release evidence
 
-Pending final pipeline runs. Local frontend baseline with new tests: 85 passed; TypeScript/build passed. First full API run passed; subsequent focused migration/OIDC tests also passed with PostgreSQL deferred to the normal CI service. Final release counts and SHAs will be appended after deployment.
+Staging run 39158281037 passed on 728da7e: 359 API tests, 85 frontend tests, build and postdeployment checks. Production run 39158985264 passed both test suites, then was cancelled before deployment after detecting the newer production integration-copy release ceed5f4. That release is merged here unchanged, including its new regression file; the only conflict was adjacent Users/integrations explanatory text. The combined commit must pass staging again before production. Local frontend baseline with new tests: 85 passed; TypeScript/build passed. First full API run passed; subsequent focused migration/OIDC tests also passed with PostgreSQL deferred to the normal CI service. Final release counts and SHAs will be appended after deployment.
 
 ## Operational limits
 
