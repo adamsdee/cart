@@ -287,4 +287,5 @@ export PUBLIC_API_BASE_URL ADMIN_TOKEN
 export BACKEND_ENV="${DEPLOY_ROOT}/backend.env"
 python3 "${DEPLOY_ROOT}/scripts/post_deploy_regression.py"
 
+docker exec -i cart-titan-api python - < "${DEPLOY_ROOT}/scripts/verify_fez_runtime.py"
 echo "healthcheck passed"
