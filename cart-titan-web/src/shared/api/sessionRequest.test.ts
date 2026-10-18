@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { fireEvent, waitFor } from "@testing-library/dom";
+import { fireEvent, waitFor } from "@testing-library/react";
 import { api, apiBlob, AUTH_UNAUTHORIZED_EVENT, postJson } from "./client";
 import { mountSpecialSurface } from "../../special-surfaces";
 
