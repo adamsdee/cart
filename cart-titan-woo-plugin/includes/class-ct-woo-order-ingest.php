@@ -4,6 +4,8 @@ if (! defined('ABSPATH')) {
     exit;
 }
 
+require_once __DIR__ . '/class-ct-woo-locker-selection.php';
+
 final class CT_Woo_Order_Ingest
 {
     private CT_Woo_Settings $settings;
@@ -108,13 +110,14 @@ final class CT_Woo_Order_Ingest
         $snapshot_json = (string) $order->get_meta('_ct_quote_snapshot_json', true);
         $snapshot = $snapshot_json ? json_decode($snapshot_json, true) : [];
         $snapshot = is_array($snapshot) ? $snapshot : [];
+        $locker_selection = CT_Woo_Locker_Selection::resolve($order);
         $fulfillment = $this->build_fulfillment_fields($order);
         $state_code = $this->normalize_string(
             $order->get_meta('_ct_state_code', true)
             ?: $order->get_shipping_state()
             ?: $order->get_billing_state()
         );
-        $provider_hint = $this->normalize_string($order->get_meta('_ct_provider_hint', true))
+        $provider_hint = ($locker_selection['code'] !== null ? 'fez' : null) ?: $this->normalize_string($order->get_meta('_ct_provider_hint', true))
             ?: $this->provider_hint_from_snapshot($snapshot)
             ?: $this->provider_hint_from_shipping_text(
                 $this->shipping_lines_text($order),
@@ -136,6 +139,7 @@ final class CT_Woo_Order_Ingest
                 'payment_state' => $order->is_paid() ? 'cleared' : 'pending',
                 'is_actionable' => $order->is_paid(),
                 'store_code' => $this->normalize_string($order->get_meta('_ct_store_code', true) ?: $this->settings->get('store_code')),
+                'fulfillment_mapping_issue' => $locker_selection['issue'],
                 'route_code' => $fulfillment['route_code'],
                 'route_name' => $fulfillment['route_name'],
                 'fulfillment_method_code' => $fulfillment['fulfillment_method_code'],
@@ -157,8 +161,8 @@ final class CT_Woo_Order_Ingest
                 'state_code' => $state_code,
                 'coverage_code' => $this->normalize_string($order->get_meta('_ct_coverage_code', true)),
                 'provider_hint' => $provider_hint,
-                'provider_location_id' => $this->normalize_string($order->get_meta('_ct_provider_location_id', true)),
-                'provider_location_label' => $this->normalize_string($order->get_meta('_ct_provider_location_label', true)),
+                'provider_location_id' => $locker_selection['id'] ?: $this->normalize_string($order->get_meta('_ct_provider_location_id', true)),
+                'provider_location_label' => $locker_selection['label'] ?: $this->normalize_string($order->get_meta('_ct_provider_location_label', true)),
                 'provider_location_address' => $this->normalize_string($order->get_meta('_ct_provider_location_address', true)),
                 'customer' => [
                     'name' => trim($order->get_billing_first_name() . ' ' . $order->get_billing_last_name()),
@@ -276,15 +280,21 @@ final class CT_Woo_Order_Ingest
         $locker_location_code = $this->normalize_string($order->get_meta('_ct_locker_location_code', true));
         $service_level_code = $this->normalize_string($order->get_meta('_ct_service_level_code', true));
 
-        // Preserve the repository's legacy shipping-title fallback while
-        // reconciling the approved live plugin package.
+        $selection = CT_Woo_Locker_Selection::resolve($order);
+        if ($selection['code'] !== null && $selection['issue'] === null) {
+            $mode = 'locker_pickup';
+            $locker_location_code = $selection['code'];
+            $service_level_code = 'locker';
+        }
+
+        // Keep the existing local pickup fallback; ambiguous lockers require review.
         $shipping_text = $this->shipping_lines_text($order);
         $inferred_store_pickup = false;
         if ($mode === 'delivery' && $pickup_location_code === null && $locker_location_code === null) {
-            if ($service_level_code === 'locker' || str_contains($shipping_text, 'locker')) {
+            if ($selection['issue'] === null && str_contains($shipping_text, 'lekki') && ($service_level_code === 'locker' || str_contains($shipping_text, 'locker'))) {
                 $mode = 'locker_pickup';
                 $locker_location_code = 'lekki_smart_locker';
-            } elseif ($service_level_code === 'pickup' || str_contains($shipping_text, 'pickup') || str_contains($shipping_text, 'pick up')) {
+            } elseif ($selection['issue'] === null && ($service_level_code === 'pickup' || str_contains($shipping_text, 'pickup') || str_contains($shipping_text, 'pick up'))) {
                 $mode = 'store_pickup';
                 $inferred_store_pickup = true;
                 $pickup_location_code = (str_contains($shipping_text, 'surulere') || str_contains($shipping_text, 'suru'))

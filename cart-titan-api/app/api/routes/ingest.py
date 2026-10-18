@@ -70,6 +70,9 @@ def get_ymir_order_provider_submissions(
         route_code=operation.route_code,
         fulfillment_method_code=route.provider_fulfillment_method_code if route else None,
         latest_provider_status_code=_latest_provider_status_code(submissions),
+        booking_block_reasons=list(operation.reconciliation_block_reasons or []),
+        payment_state=operation.payment_state,
+        is_actionable=operation.is_actionable,
         provider_order_submissions=[
             ProviderOrderSubmissionResponse(
                 id=row.id,
@@ -93,10 +96,12 @@ def _latest_provider_status_code(submissions: list[ProviderOrderSubmission]) -> 
         payload = submission.response_payload_json
         if not isinstance(payload, dict):
             continue
-        for key in ("status", "orderStatus", "order_status", "deliveryStatus", "delivery_status"):
+        for key in ("orderStatus", "order_status", "deliveryStatus", "delivery_status", "status"):
             value = payload.get(key)
             if value is not None and str(value).strip():
-                return str(value).strip()
+                normalized = str(value).strip()
+                if normalized.lower() not in {"success", "successful", "error", "failed", "failure", "ok"}:
+                    return normalized
     return None
 
 
