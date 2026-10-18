@@ -1,15 +1,8 @@
 import { notifyToast } from "../ui/toastEvents";
+import { sessionRequest } from "./sessionRequest";
 
 export const API_BASE_URL = import.meta.env.VITE_CART_TITAN_API_URL || "/api";
 export const AUTH_UNAUTHORIZED_EVENT = "cart-titan:unauthorized";
-
-const readCookie = (name: string) =>
-  document.cookie
-    .split("; ")
-    .find((part) => part.startsWith(`${name}=`))
-    ?.split("=")
-    .slice(1)
-    .join("=") || "";
 
 export class ApiError extends Error {
   status: number;
@@ -27,14 +20,11 @@ type RequestOptions = RequestInit & {
 export const api = async <T>(path: string, options: RequestOptions = {}): Promise<T> => {
   const { allowUnauthorized = false, headers = {}, ...rest } = options;
   const method = (rest.method || "GET").toUpperCase();
-  const csrfToken = readCookie("cart_titan_csrf");
   const isFormBody = rest.body instanceof FormData;
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await sessionRequest(`${API_BASE_URL}${path}`, {
     ...rest,
-    credentials: "include",
     headers: {
       ...(isFormBody ? {} : { "Content-Type": "application/json" }),
-      ...(method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
       ...headers,
     },
   });
@@ -77,13 +67,10 @@ export const api = async <T>(path: string, options: RequestOptions = {}): Promis
 export const apiBlob = async (path: string, options: RequestOptions = {}) => {
   const { allowUnauthorized = false, headers = {}, ...rest } = options;
   const method = (rest.method || "GET").toUpperCase();
-  const csrfToken = readCookie("cart_titan_csrf");
-  const response = await fetch(`${API_BASE_URL}${path}`, {
+  const response = await sessionRequest(`${API_BASE_URL}${path}`, {
     ...rest,
-    credentials: "include",
     headers: {
       "Content-Type": "application/json",
-      ...(method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
       ...headers,
     },
   });
