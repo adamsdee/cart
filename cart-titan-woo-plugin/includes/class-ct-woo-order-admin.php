@@ -4,6 +4,8 @@ if (! defined('ABSPATH')) {
     exit;
 }
 
+require_once __DIR__ . '/class-ct-woo-locker-selection.php';
+
 final class CT_Woo_Order_Admin
 {
     private const COLUMN_KEY = 'ct_fulfillment';
@@ -109,6 +111,18 @@ final class CT_Woo_Order_Admin
         $pickup_code = $this->normalize($order->get_meta('_ct_pickup_location_code', true));
         $service_level = $this->normalize($order->get_meta('_ct_service_level_code', true));
 
+        $selection = CT_Woo_Locker_Selection::resolve($order);
+        if ($selection['issue'] !== null) {
+            return ['primary' => 'Fulfillment needs review', 'secondary' => $selection['issue'], 'badge' => 'Review'];
+        }
+        if ($selection['code'] !== null) {
+            $mode = 'locker_pickup';
+            $locker_code = $selection['code'];
+            $locker_label = $selection['label'];
+            $locker_id = $selection['id'];
+            $provider = 'fez';
+        }
+
         if ($mode === 'locker_pickup' || $locker_code !== '') {
             $is_fez = $provider === 'fez' || str_starts_with($locker_code, 'abuja_') || $locker_id !== '';
             $location = $locker_label ?: (self::LOCKER_LABELS[$locker_code] ?? $locker_code);
@@ -194,6 +208,10 @@ final class CT_Woo_Order_Admin
             return '';
         }
 
+        if (! empty($status['lookup_unavailable'])) {
+            return 'FEZ: Status unavailable';
+        }
+
         $cart_status = $this->human_status($this->normalize($status['current_status'] ?? ''));
         $submissions = is_array($status['provider_order_submissions'] ?? null) ? $status['provider_order_submissions'] : [];
         $latest = $this->normalize($status['latest_provider_status_code'] ?? '');
@@ -202,16 +220,28 @@ final class CT_Woo_Order_Admin
         $provider_ref = is_array($submission) ? $this->normalize($submission['provider_reference'] ?? '') : '';
         $failure = is_array($submission) ? $this->normalize($submission['failure_reason'] ?? '') : '';
 
-        if ($latest !== '') {
+        if (in_array(strtolower($latest), ['success', 'successful', 'ok', 'error', 'failed', 'failure'], true)) {
+            $latest = '';
+        }
+        if ($latest !== '' && $provider_ref !== '') {
             $fez_status = $this->human_status($latest);
-        } elseif ($submission_status === 'succeeded') {
-            $fez_status = 'Submitted';
+        } elseif ($submission_status === 'succeeded' && $provider_ref !== '') {
+            $fez_status = 'Booked';
+        } elseif ($submission_status === 'succeeded' || $submission_status === 'unknown') {
+            $fez_status = 'Outcome unknown — review before retrying';
         } elseif ($submission_status === 'failed') {
             $fez_status = 'Failed';
         } elseif ($submission_status !== '') {
             $fez_status = $this->human_status($submission_status);
         } else {
-            $fez_status = 'Not submitted';
+            $reasons = $status['booking_block_reasons'] ?? [];
+            if (! empty($reasons)) {
+                $fez_status = 'Blocked / ' . implode(', ', array_map([$this, 'human_status'], $reasons));
+            } elseif (($status['payment_state'] ?? 'cleared') !== 'cleared' || ($status['is_actionable'] ?? true) === false) {
+                $fez_status = 'Blocked / Order is on hold';
+            } else {
+                $fez_status = 'Not submitted / Awaiting booking trigger';
+            }
         }
 
         if ($provider_ref !== '') {
@@ -252,7 +282,7 @@ final class CT_Woo_Order_Admin
                 wc_get_logger()->error($exception->getMessage(), ['source' => 'cart-titan-woo', 'context' => 'provider_submission_status']);
             }
 
-            return null;
+            $status = ['lookup_unavailable' => true];
         }
 
         if (function_exists('set_transient')) {

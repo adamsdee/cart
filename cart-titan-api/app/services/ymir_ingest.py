@@ -73,6 +73,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         line_total=line_total,
         order_total=order_total,
     )
+    reconciliation_block_reasons += _fulfillment_mapping_reasons(payload)
     source_terminal_status = _source_terminal_order_status(payload=payload, envelope=envelope)
     current_status = source_terminal_status or ("needs_reconciliation" if reconciliation_block_reasons else "needs_printing")
     occurred_at = _parse_datetime(payload.get("occurred_at") or envelope.get("occurred_at"))
@@ -168,7 +169,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         payload=payload,
         occurred_at=occurred_at,
     )
-    if reconciliation_block_reasons:
+    if reconciliation_block_reasons and not _fulfillment_mapping_reasons(payload):
         _attempt_auto_source_reconciliation(db, operation=operation, occurred_at=occurred_at)
     _maybe_auto_submit_fez_from_woo_completed(db, operation=operation, payload=payload, envelope=envelope)
     db.commit()
@@ -185,6 +186,7 @@ def _update_existing_operation_from_ymir(
     commit: bool = True,
 ) -> None:
     updated = False
+    mapping_reasons = _fulfillment_mapping_reasons(payload, operation=operation)
     occurred_at = _parse_datetime(payload.get("occurred_at") or envelope.get("occurred_at"))
     raw_line_items = _normalize_line_items(payload.get("line_items"))
     line_items = _positive_quantity_line_items(raw_line_items)
@@ -265,7 +267,7 @@ def _update_existing_operation_from_ymir(
     fulfillment_method_code = _text_or_none(payload.get("fulfillment_method_code"))
     pickup_location_code = _text_or_none(payload.get("pickup_location_code") or payload.get("locker_location_code"))
     pickup_location_label = _text_or_none(payload.get("pickup_location_label") or payload.get("locker_location_label"))
-    if route_code:
+    if route_code and not mapping_reasons:
         _ensure_route(
             db,
             route_code=route_code,
@@ -276,10 +278,10 @@ def _update_existing_operation_from_ymir(
         if operation.route_code != route_code:
             operation.route_code = route_code
             updated = True
-    if pickup_location_code and operation.pickup_location_code != pickup_location_code:
+    if not mapping_reasons and pickup_location_code and operation.pickup_location_code != pickup_location_code:
         operation.pickup_location_code = pickup_location_code
         updated = True
-    if pickup_location_label and operation.pickup_location_label != pickup_location_label:
+    if not mapping_reasons and pickup_location_label and operation.pickup_location_label != pickup_location_label:
         operation.pickup_location_label = pickup_location_label
         updated = True
 
@@ -357,6 +359,7 @@ def _update_existing_operation_from_ymir(
             line_total=line_total,
             order_total=operation.order_total_amount,
         )
+        next_reasons += mapping_reasons
         operation.reconciliation_block_reasons = next_reasons
         if next_reasons:
             _hold_for_source_reconciliation(
@@ -393,12 +396,30 @@ def _update_existing_operation_from_ymir(
         )
         or updated
     )
+    if mapping_reasons:
+        reasons = list(dict.fromkeys([*(operation.reconciliation_block_reasons or []), *mapping_reasons]))
+        _hold_for_source_reconciliation(db, operation=operation, reasons=reasons, occurred_at=occurred_at)
+        updated = True
     updated = _apply_source_terminal_status(db, operation=operation, payload=payload, envelope=envelope, occurred_at=occurred_at) or updated
     _maybe_auto_submit_fez_from_woo_completed(db, operation=operation, payload=payload, envelope=envelope)
     if updated and commit:
         db.commit()
-    if allow_auto_reconcile and operation.current_status == "needs_reconciliation":
+    if allow_auto_reconcile and not mapping_reasons and operation.current_status == "needs_reconciliation":
         _attempt_auto_source_reconciliation(db, operation=operation, occurred_at=occurred_at)
+
+
+def _fulfillment_mapping_reasons(payload: dict, *, operation: OrderOperation | None = None) -> list[str]:
+    if payload.get("fulfillment_mapping_issue"):
+        return ["fulfillment_mapping_requires_review"]
+    route = _text_or_none(payload.get("route_code"))
+    location = _text_or_none(payload.get("locker_location_code") or payload.get("pickup_location_code"))
+    if route == "abuja_fez_locker_pickup" and location not in {"abuja_apo_ap_locker", "abuja_maitama_ap_locker"}:
+        return ["fulfillment_mapping_requires_review"]
+    # A later incomplete relay must not replace an already selected FEZ location.
+    if operation is not None and operation.route_code == "abuja_fez_locker_pickup":
+        if (route and route != operation.route_code) or (location and location != operation.pickup_location_code):
+            return ["fulfillment_mapping_requires_review"]
+    return []
 
 
 def _maybe_auto_submit_fez_from_woo_completed(db: Session, *, operation: OrderOperation, payload: dict, envelope: dict) -> None:
@@ -1081,6 +1102,7 @@ def _commercial_reconciliation_block_reasons(
 
 
 SOURCE_RECONCILIATION_REASON_LABELS = {
+    "fulfillment_mapping_requires_review": "Shipping selection is missing or conflicts with the saved locker. Review the source order before booking.",
     "missing_line_items": "No order line items were received from Woo.",
     "missing_positive_quantity_line_items": "No item on the order has a quantity greater than zero.",
     "missing_positive_line_total": "No item on the order has a positive line total.",

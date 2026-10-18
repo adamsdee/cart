@@ -454,6 +454,9 @@ class ExternalOrderProviderSubmissionStatusResponse(BaseModel):
     current_status: str
     route_code: str
     fulfillment_method_code: str | None = None
+    booking_block_reasons: list[str] = []
+    payment_state: str | None = None
+    is_actionable: bool | None = None
     latest_provider_status_code: str | None = None
     provider_order_submissions: list[ProviderOrderSubmissionResponse] = []
 
