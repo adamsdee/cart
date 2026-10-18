@@ -8,7 +8,7 @@ The purpose is to remove unnecessary work and misleading controls while preservi
 - Preserve existing test files unchanged. Add coverage in new files. Any necessary edit to an existing test requires stopping and explaining the exact change to the user first. Do not weaken assertions, skip checks or bypass failed checks.
 - Run the full API suite with disposable PostgreSQL, the full frontend suite, TypeScript/build, and affected failure/compatibility checks. Update deployment checks when the changed behaviour needs live verification.
 - Deploy with committed code and normal GitHub workflows. Validate staging before merging the production PR. No direct production code edits, bulk replays, test customer messages or carrier bookings.
-- Existing staging is a separate, unmerged Zoho pilot (`ddf8d29`). Preserve it on a staging integration branch: merge each reviewed Cart candidate there, run its complete suite and normal staging deployment, then promote only the Cart candidate to `main`. The staging tree includes additional pilot authentication code; compare the actual Cart delta and changed file contents explicitly. Keep Zoho outside production cleanup releases. Its migration and session behavior must remain intact on staging.
+- The initial staging-only Zoho pilot was subsequently superseded by the approved staff-access release on `main` (`db3970b`), with staging pilot enablement and production disablement controlled by environment. Every subsequent simplification candidate includes that release, its access-owner checks and migrations. Do not restore the older pilot tree or strip the new authentication behavior when promoting Cart changes.
 - Compare health, quote options/amounts and affected staff endpoints after release. Check source revision and existing-test preservation before promotion. Record evidence and restore the previous compatible artifact if a release fails its checks; never use a database rollback to erase new orders.
 
 ## Batches
@@ -17,13 +17,13 @@ The purpose is to remove unnecessary work and misleading controls while preservi
 |---|---|---|---|
 | 1 | Baseline | Reconcile `main` with the latest live fixes | Complete: PR #3, `4c76707`, full checks and live verification passed |
 | 2 | 3 | Clearly distinguish integration directory records from live controls | Complete: PR #5, `ceed5f4`; staging and production workflows passed |
-| 3 | 1 | Prevent serving processes retaining stale delivery configuration | 307 API tests passed; staging preparation in progress |
-| 4 | 2 | Consolidate pricing calculation with unchanged outputs; make interstate rates explicit data separately | Pending |
-| 5 | 5 | Remove repeated initialization/query work from quotes while preserving fresh-install behavior | Pending |
-| 6 | 6 | Extract cohesive workflow decisions and prove queue/action parity | Pending |
-| 7 | 4 | Separate saved staff decisions from external work, with one durable booking/notification owner | Pending dependency/retry design check |
-| 8 | 8 | Reduce duplicated browser requests and remove proven unused styles separately | Pending; coordinate with staged authentication work |
-| 9 | 7 | Document active controls and explicitly defer unnecessary table removal | Pending documentation |
+| 3 | 1 | Prevent serving processes retaining stale delivery configuration | Released: PR #6, `eca9cdf`; 367 API/87 frontend tests and staging/live checks passed |
+| 4 | 2 | Resolve prices and their references together; editable interstate rates separately | Released: provenance PR #9, `9972d31`; interstate PR #11, `baa9445`; staging/live and browser checks passed |
+| 5 | 5 | Remove repeated initialization/query work from quotes while preserving fresh-install behavior | Released: PR #12, `5404cfb`; 394 API/89 frontend tests and staging/live checks passed |
+| 6 | 6 | Consolidate workflow decisions when behavior needs to change | Explicitly deferred: no discrepancy reproduced that warrants a broad rewrite; existing workflow/concurrency protections retained |
+| 7 | 4 | Save notification intent before Ymir acceptance | PR #14, `f91ceee`; 408 API/98 frontend tests and staging worker/browser checks passed; production and final browser/worker checks passed. FEZ remains contract-dependent |
+| 8 | 8 | Reduce duplicated browser requests and remove proven unused styles | Released: PR #13, `b377921`; 394 API/94 frontend tests and staging/live checks passed, including the corrected pricing-category count |
+| 9 | 7 | Document active controls and explicitly defer unnecessary table removal | Documented in Workflow_Control_Owners_2026-10-18.md; compatible tables retained |
 
 Lower-priority structural changes must earn their complexity reduction. If the evidence supports retaining an existing safeguard or deferring physical schema deletion, record the reason and remaining work rather than calling unimplemented work complete.
 
@@ -59,3 +59,9 @@ Blast radius: Cart configuration reads and settings-save error reporting. No sch
 Recovery: deploy the previous compatible images through the normal workflow, which clears storefront cache entries. No database migration or price rollback is needed. Old cache generations are unreachable and expire at the existing Redis TTL; one small generation key remains per store.
 
 Batch 3 local results: **307 API tests passed, no failures or skips**, including real PostgreSQL concurrency and disposable Redis across independent processes. All eight Woo PHP test scripts passed. All 49 pre-existing API, frontend and Woo test files remain byte-identical to baseline `4c76707`. Production batch 2 workflow [39158652015](https://github.com/adminbuybetter/cart-titan/actions/runs/39158652015) passed all test, build, deployment and live regression gates.
+
+## Subsequent release evidence
+
+The earlier local counts above describe the point at which those batches were first tested. Later releases include the approved staff-access work and new regression coverage. The [release record](Cart_Titan_Simplification_Release_Log_2026-10-18.md) distinguishes tested candidates, staging and live releases, and records source hashes and CI runs. It also records the two explicitly approved existing-test edits. No original assertion was removed or weakened.
+
+Woo 0.1.30 was released from a versioned package after an isolated WordPress/Woo checkout proved that a changed price rejects the first placement without creating an order, then accepts a reviewed total. Six existing order totals and all installed runtime hashes were checked around the release. The existing birthday-picker browser error was observed before and after; it was not introduced by the plugin change.
