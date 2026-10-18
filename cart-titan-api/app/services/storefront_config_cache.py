@@ -2,8 +2,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+import logging
 import pickle
+from uuid import uuid4
+from weakref import WeakKeyDictionary, ref
 
+from fastapi import HTTPException
+from redis.exceptions import RedisError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -53,7 +58,10 @@ class StorefrontConfigSnapshot:
     pricing_rules: tuple[DeliveryPricingRule, ...]
 
 
-_CACHE: dict[str, StorefrontConfigSnapshot] = {}
+logger = logging.getLogger(__name__)
+# Without Redis, reuse only within the caller's current database transaction.
+# A new request/session must read the database, never another process's memory.
+_SESSION_CACHE: WeakKeyDictionary = WeakKeyDictionary()
 
 
 def get_storefront_config_snapshot(
@@ -63,59 +71,80 @@ def get_storefront_config_snapshot(
     channel_code: str | None = None,
 ) -> StorefrontConfigSnapshot:
     cache_key = _in_process_cache_key(store_code=store_code, channel_code=channel_code)
-    cached = _CACHE.get(cache_key)
-    if cached is not None:
-        return cached
-
     redis_client = _get_redis_client()
-    if redis_client is not None:
-        cached_bytes = redis_client.get(_redis_cache_key(store_code=store_code, channel_code=channel_code))
+    if redis_client is None:
+        cached = _SESSION_CACHE.get(db, {}).get(cache_key)
+        transaction = db.get_transaction()
+        if cached is not None and transaction is not None and cached[0]() is transaction:
+            return cached[1]
+        snapshot = _build_storefront_config_snapshot(db, store_code=store_code, channel_code=channel_code)
+        transaction = db.get_transaction()
+        if transaction is not None:
+            _SESSION_CACHE.setdefault(db, {})[cache_key] = (ref(transaction), snapshot)
+        return snapshot
+
+    shared_key = None
+    try:
+        # Only writers advance the generation. A cold reader must never
+        # overwrite an invalidation that happens while it is loading data.
+        generation = redis_client.get(_redis_generation_key(store_code)) or b"initial"
+        shared_key = _redis_cache_key(store_code=store_code, channel_code=channel_code) + ":" + generation.decode()
+        cached_bytes = redis_client.get(shared_key)
         if isinstance(cached_bytes, bytes):
-            restored = pickle.loads(cached_bytes)
-            _CACHE[cache_key] = restored
-            return restored
+            try:
+                restored = pickle.loads(cached_bytes)
+                if isinstance(restored, StorefrontConfigSnapshot) and restored.store_code == store_code and restored.channel_code == channel_code:
+                    return restored
+            except (pickle.PickleError, EOFError, AttributeError, ImportError, TypeError):
+                logger.warning("Discarding an unreadable storefront configuration cache entry")
+    except RedisError:
+        # Checkout can still use authoritative data while Redis is unavailable.
+        shared_key = None
+        logger.warning("Storefront configuration cache unavailable; reading the database")
 
     snapshot = _build_storefront_config_snapshot(db, store_code=store_code, channel_code=channel_code)
-    _CACHE[cache_key] = snapshot
-    if redis_client is not None:
-        redis_client.set(
-            _redis_cache_key(store_code=store_code, channel_code=channel_code),
-            pickle.dumps(snapshot),
-            ex=get_settings().cache_redis_ttl_seconds,
-        )
+    if shared_key is not None:
+        try:
+            redis_client.set(shared_key, pickle.dumps(snapshot), ex=get_settings().cache_redis_ttl_seconds)
+        except RedisError:
+            logger.warning("Could not cache storefront configuration; returning the database result")
     return snapshot
 
 
 def invalidate_storefront_config_cache(*, store_code: str, channel_code: str | None) -> None:
-    if channel_code is None:
-        for cache_key in [key for key in _CACHE if key == store_code or key.startswith(f"{store_code}:")]:
-            _CACHE.pop(cache_key, None)
-    else:
-        _CACHE.pop(_in_process_cache_key(store_code=store_code, channel_code=channel_code), None)
+    # Shared rules and channel-less diagnostic reads overlap channel-specific
+    # snapshots, so invalidate this store's whole generation, not other stores.
+    for cache in list(_SESSION_CACHE.values()):
+        for key in [key for key in cache if key == store_code or key.startswith(f"{store_code}:")]:
+            cache.pop(key, None)
     redis_client = _get_redis_client()
     if redis_client is not None:
-        if channel_code is None:
+        try:
+            # An in-flight reader may finish after this call. It can only fill
+            # its old generation; subsequent requests read the new generation.
+            redis_client.set(_redis_generation_key(store_code), uuid4().hex.encode())
             redis_keys = redis_client.keys(_redis_store_pattern(store_code))
-            if redis_keys:
-                redis_client.delete(*redis_keys)
-        else:
-            redis_client.delete(_redis_cache_key(store_code=store_code, channel_code=channel_code))
+            redis_client.delete(_redis_cache_key(store_code=store_code, channel_code=None), *redis_keys)
+        except RedisError as exc:
+            # Writers commit before invalidating. Do not report a fully applied
+            # change when other processes could still read a previous quote.
+            raise HTTPException(status_code=503, detail="The setting was saved, but checkout quotes could not be refreshed. Retry saving when the cache connection is restored.") from exc
 
 
 def clear_storefront_config_cache() -> None:
-    _CACHE.clear()
+    _SESSION_CACHE.clear()
     get_settings.cache_clear()
     _get_redis_client.cache_clear()
     redis_client = _get_redis_client()
     if redis_client is not None:
-        redis_keys = redis_client.keys(_redis_store_pattern("*"))
+        redis_keys = redis_client.keys(_redis_store_pattern("*")) + redis_client.keys("storefront_config_version:*")
         if redis_keys:
             redis_client.delete(*redis_keys)
     _get_redis_client.cache_clear()
 
 
 def clear_in_process_storefront_config_cache() -> None:
-    _CACHE.clear()
+    _SESSION_CACHE.clear()
 
 
 def _build_storefront_config_snapshot(db: Session, *, store_code: str, channel_code: str | None) -> StorefrontConfigSnapshot:
@@ -182,7 +211,11 @@ def _get_redis_client():
 def _build_redis_client(settings):
     import redis
 
-    return redis.Redis.from_url(settings.cache_redis_url)
+    return redis.Redis.from_url(settings.cache_redis_url, socket_connect_timeout=1, socket_timeout=1)
+
+
+def _redis_generation_key(store_code: str) -> str:
+    return f"storefront_config_version:{store_code}"
 
 
 def _redis_cache_key(*, store_code: str, channel_code: str | None) -> str:
@@ -194,7 +227,7 @@ def _redis_cache_key(*, store_code: str, channel_code: str | None) -> str:
 def _redis_store_pattern(store_code: str) -> str:
     if store_code == "*":
         return "storefront_config:*"
-    return f"storefront_config:{store_code}*"
+    return f"storefront_config:{store_code}:*"
 
 
 def _in_process_cache_key(*, store_code: str, channel_code: str | None) -> str:

@@ -19,6 +19,12 @@ concurrency:
 jobs:
   test-api:
     services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
       postgres:
         image: postgres:16
         env:
@@ -30,6 +36,7 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
       CT_TEST_POSTGRES_URL: postgresql+psycopg://postgres:cart_titan_test@localhost:5432/cart_titan_test
+      CT_TEST_REDIS_URL: redis://localhost:6379/0
     runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
     timeout-minutes: 15
     steps:
@@ -88,6 +95,9 @@ jobs:
           set -euo pipefail
           cd cart-titan-web
           pnpm build
+
+      - name: Check Woo checkout compatibility
+        run: bash deploy/hetzner/scripts/run_woo_regressions.sh
 
   build:
     runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
