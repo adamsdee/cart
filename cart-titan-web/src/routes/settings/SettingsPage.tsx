@@ -161,19 +161,21 @@ export const SettingsPage = () => {
       await queryClient.invalidateQueries({ queryKey: ["settings", "freeDelivery"] });
     },
   });
-  const rows = useMemo<Array<Record<string, unknown> & { id: string }>>(() => {
+  const sectionRows = useMemo(() => {
     const allRows = (listQuery.data?.items || []) as Record<string, unknown>[];
-    const rawRows = section === "pricingRules" ? allRows.filter((row) => ["locker_pickup", "store_pickup"].includes(String(row.fulfillment_method_code))) : section === "interstatePrices" ? allRows.filter((row) => row.scope_type === "interstate_rate") : allRows;
+    return section === "pricingRules" ? allRows.filter((row) => ["locker_pickup", "store_pickup"].includes(String(row.fulfillment_method_code))) : section === "interstatePrices" ? allRows.filter((row) => row.scope_type === "interstate_rate") : allRows;
+  }, [listQuery.data, section]);
+  const rows = useMemo<Array<Record<string, unknown> & { id: string }>>(() => {
     const needle = search.trim().toLowerCase();
-    const filteredRows = needle ? rawRows.filter((row) => JSON.stringify(row).toLowerCase().includes(needle)) : rawRows;
+    const filteredRows = needle ? sectionRows.filter((row) => JSON.stringify(row).toLowerCase().includes(needle)) : sectionRows;
     return filteredRows.map((row, index) => ({ id: rowId(row) || String(index), ...row }));
-  }, [listQuery.data, search, section]);
+  }, [sectionRows, search]);
   const sectionCounts = useMemo(
     () =>
       Object.fromEntries(
-        (Object.keys(sections) as SettingsSection[]).map((key) => [key, key === section ? listTotal(listQuery.data) : 0]),
+        (Object.keys(sections) as SettingsSection[]).map((key) => [key, key === section ? (["pricingRules", "interstatePrices"].includes(key) ? sectionRows.length : listTotal(listQuery.data)) : 0]),
       ) as Record<SettingsSection, number>,
-    [listQuery.data, section],
+    [listQuery.data, section, sectionRows],
   );
 
   useEffect(() => {
