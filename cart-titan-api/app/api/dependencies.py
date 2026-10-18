@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.db.session import SessionLocal
 from app.repositories.auth import get_user_by_id
+from app.services.auth_sessions import session_user, zoho_required
 from app.services.token_auth import AuthContext, build_auth_context, decode_token
 
 
@@ -41,10 +42,15 @@ def get_auth_context(
     if using_cookie_auth and request.method.upper() not in {"GET", "HEAD", "OPTIONS"}:
         if not cart_titan_csrf or not x_csrf_token or cart_titan_csrf != x_csrf_token:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="csrf validation failed")
-    payload = decode_token(token, get_settings())
-    user = get_user_by_id(db, int(payload["sub"]))
-    if user is None or not user.is_active:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="authentication token stale")
+    settings = get_settings()
+    if token.startswith("ct1_"):
+        csrf = x_csrf_token if using_cookie_auth and request.method.upper() not in {"GET", "HEAD", "OPTIONS"} else None
+        user = session_user(db, token, settings, csrf=csrf)
+    else:
+        payload = decode_token(token, settings)
+        user = get_user_by_id(db, int(payload["sub"]))
+        if user is None or not user.is_active or user.access_managed or zoho_required(user, settings):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="authentication token stale")
     return build_auth_context(user)
 
 
