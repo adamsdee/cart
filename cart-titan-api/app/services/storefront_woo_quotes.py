@@ -15,6 +15,7 @@ from app.schemas.storefront import WooQuoteRequest
 from app.services.delivery_quote_parity import QuoteRequest, resolve_delivery_quote_with_rules
 from app.services.fallback_rules_workspace import ensure_seeded_fallback_rules_workspace
 from app.services.reference_geography import NIGERIA_REFERENCE_STATES
+from app.services.interstate_rates import resolve_interstate_rate
 from app.services.same_day_policy_workspace import ensure_seeded_same_day_policy_workspace
 from app.services.service_levels import canonical_service_level_code
 from app.services.settings_workspace import ensure_seeded_settings_workspace
@@ -22,17 +23,6 @@ from app.services.storefront_config_cache import get_storefront_config_snapshot
 
 
 DEFAULT_FREE_DELIVERY_THRESHOLD_AMOUNT = Decimal("120000.00")
-INTERSTATE_ABC_PREFERRED_STATES = frozenset({"KW", "OG", "ON"})
-INTERSTATE_ABC_STANDARD_CHARGE_AMOUNT = Decimal("6500.00")
-INTERSTATE_ABC_PREFERRED_CHARGE_AMOUNT = Decimal("5500.00")
-INTERSTATE_FEZ_ZONE_CHARGE_AMOUNTS = {
-    "north_central": Decimal("7750.00"),
-    "north_west": Decimal("7750.00"),
-    "north_east": Decimal("7750.00"),
-    "south_east": Decimal("6500.00"),
-    "south_south": Decimal("6500.00"),
-    "south_west": Decimal("5500.00"),
-}
 REFERENCE_STATE_ZONE_CODES = {
     "AB": "south_east",
     "AD": "north_east",
@@ -261,13 +251,14 @@ def _build_interstate_delivery_options(snapshot, payload: WooQuoteRequest, area:
 
     area_code = area.delivery_area_code or "interstate"
     zone_code = _resolve_zone_code(snapshot, state_code)
-    abc_charge_amount = _interstate_abc_charge_amount(state_code)
-    fez_charge_amount = _interstate_fez_charge_amount(zone_code)
     options: list[dict] = []
-    for provider_code, provider_name, customer_charge_amount, terminal_pickup in (
-        ("abc", "ABC Logistics Terminal Pickup", abc_charge_amount, True),
-        ("fez_interstate", "FEZ Delivery", fez_charge_amount, False),
+    for provider_code, provider_name, terminal_pickup in (
+        ("abc", "ABC Logistics Terminal Pickup", True),
+        ("fez_interstate", "FEZ Delivery", False),
     ):
+        customer_charge_amount, price_rule_id = resolve_interstate_rate(
+            snapshot, provider=provider_code, state=state_code, zone=zone_code, currency=payload.currency,
+        )
         charge_amount, free_delivery_metadata = _apply_free_delivery_threshold(
             payload=payload,
             customer_charge_amount=customer_charge_amount,
@@ -299,7 +290,7 @@ def _build_interstate_delivery_options(snapshot, payload: WooQuoteRequest, area:
                     "terminal_pickup": terminal_pickup,
                     **free_delivery_metadata,
                     "rule_refs": {
-                        "price_rule_id": None,
+                        "price_rule_id": price_rule_id,
                         "eligibility_rule_id": None,
                         "fallback_rule_id": None,
                         "same_day_policy_id": None,
@@ -319,9 +310,10 @@ def _build_generic_interstate_delivery_option(snapshot, payload: WooQuoteRequest
         )
     area_code = area.delivery_area_code or "interstate"
     zone_code = _resolve_zone_code(snapshot, state_code)
-    abc_charge_amount = _interstate_abc_charge_amount(state_code)
-    fez_charge_amount = _interstate_fez_charge_amount(zone_code)
-    customer_charge_amount = max(abc_charge_amount, fez_charge_amount)
+    customer_charge_amount, price_rule_id = max(
+        (resolve_interstate_rate(snapshot, provider=provider, state=state_code, zone=zone_code, currency=payload.currency)
+         for provider in ("abc", "fez_interstate")), key=lambda rate: rate[0],
+    )
     charge_amount, free_delivery_metadata = _apply_free_delivery_threshold(
         payload=payload,
         customer_charge_amount=customer_charge_amount,
@@ -352,7 +344,7 @@ def _build_generic_interstate_delivery_option(snapshot, payload: WooQuoteRequest
             "terminal_pickup": False,
             **free_delivery_metadata,
             "rule_refs": {
-                "price_rule_id": None,
+                "price_rule_id": price_rule_id,
                 "eligibility_rule_id": None,
                 "fallback_rule_id": None,
                 "same_day_policy_id": None,
@@ -690,16 +682,6 @@ def _resolve_zone_code(snapshot, state_code: str) -> str:
         if row.state_code == normalized_state and row.is_active and row.geopolitical_zone_code:
             return row.geopolitical_zone_code
     return REFERENCE_STATE_ZONE_CODES.get(normalized_state, "north_central")
-
-
-def _interstate_abc_charge_amount(state_code: str) -> Decimal:
-    if state_code in INTERSTATE_ABC_PREFERRED_STATES:
-        return INTERSTATE_ABC_PREFERRED_CHARGE_AMOUNT
-    return INTERSTATE_ABC_STANDARD_CHARGE_AMOUNT
-
-
-def _interstate_fez_charge_amount(zone_code: str) -> Decimal:
-    return INTERSTATE_FEZ_ZONE_CHARGE_AMOUNTS.get(zone_code, Decimal("7750.00"))
 
 
 def _normalize(value: str | None) -> str:

@@ -9,10 +9,11 @@ import { PricingRuleEditor } from "./PricingRuleEditor";
 import { useAuth } from "../../shared/auth/AuthContext";
 import { BlockedState, ErrorState, LoadingState } from "../../shared/ui/StateViews";
 
-type SettingsSection = "pricingRules" | "providers" | "coverage" | "deliveryRules" | "freeDelivery" | "fallbackRules" | "sameDayPolicies" | "users" | "integrations";
+type SettingsSection = "pricingRules" | "interstatePrices" | "providers" | "coverage" | "deliveryRules" | "freeDelivery" | "fallbackRules" | "sameDayPolicies" | "users" | "integrations";
 
 const sections: Record<SettingsSection, { label: string; list: string; meta: string; detail: (id: string) => string; create?: string; update: (id: string) => string }> = {
   pricingRules: { label: "Pickup & locker prices", list: "/settings/pricing-rules", meta: "/settings/pricing-rules/meta", detail: (id) => `/settings/pricing-rules/${id}`, update: (id) => `/settings/pricing-rules/${id}` },
+  interstatePrices: { label: "Interstate prices", list: "/settings/pricing-rules", meta: "/settings/pricing-rules/meta", detail: (id) => `/settings/pricing-rules/${id}`, update: (id) => `/settings/pricing-rules/${id}` },
   providers: { label: "Delivery partners", list: "/settings/providers", meta: "/settings/providers/meta", detail: (id) => `/settings/providers/${id}`, create: "/settings/providers", update: (id) => `/settings/providers/${id}` },
   coverage: { label: "Coverage", list: "/settings/coverage", meta: "/settings/coverage/meta", detail: () => "/settings/coverage", update: () => "/settings/coverage" },
   deliveryRules: { label: "Delivery rules", list: "/settings/delivery-rules", meta: "/settings/delivery-rules/meta", detail: (id) => `/settings/delivery-rules/${id}`, update: (id) => `/settings/delivery-rules/${id}` },
@@ -27,6 +28,7 @@ const rowId = (row: Record<string, unknown>) => String(row.id || row.user_id || 
 
 const sectionAccess: Record<SettingsSection, string[]> = {
   pricingRules: ["admin.settings"],
+  interstatePrices: ["admin.settings"],
   providers: ["admin.settings", "settings.providers.read"],
   coverage: ["admin.settings", "settings.coverage.read"],
   deliveryRules: ["admin.settings", "settings.delivery_rules.read"],
@@ -56,6 +58,7 @@ const listTotal = (data: ListResponse | undefined) => Number((data as Record<str
 
 const settingsCopy: Record<SettingsSection, string> = {
   pricingRules: "Set pickup and locker charges. Saving applies the rate immediately to new checkout quotes.",
+  interstatePrices: "Set customer charges for ABC terminal pickup and FEZ interstate delivery. Saving applies to new checkout quotes for the selected store. When checkout shows one interstate option, it uses the higher applicable charge. Carrier costs are recorded separately.",
   providers: "Manage delivery partners from one clean directory, then open a provider drawer only when you need to create, edit, or review the record.",
   coverage: "See exactly what Cart Titan currently exposes to checkout, keep visibility separate from serviceability, and prepare the model for future LGA-level geography ingest.",
   deliveryRules: "Manage the live delivery truth in one place: whether an option is allowed, what it costs now, and the history behind each change.",
@@ -160,7 +163,7 @@ export const SettingsPage = () => {
   });
   const rows = useMemo<Array<Record<string, unknown> & { id: string }>>(() => {
     const allRows = (listQuery.data?.items || []) as Record<string, unknown>[];
-    const rawRows = section === "pricingRules" ? allRows.filter((row) => ["locker_pickup", "store_pickup"].includes(String(row.fulfillment_method_code))) : allRows;
+    const rawRows = section === "pricingRules" ? allRows.filter((row) => ["locker_pickup", "store_pickup"].includes(String(row.fulfillment_method_code))) : section === "interstatePrices" ? allRows.filter((row) => row.scope_type === "interstate_rate") : allRows;
     const needle = search.trim().toLowerCase();
     const filteredRows = needle ? rawRows.filter((row) => JSON.stringify(row).toLowerCase().includes(needle)) : rawRows;
     return filteredRows.map((row, index) => ({ id: rowId(row) || String(index), ...row }));
@@ -255,8 +258,9 @@ export const SettingsPage = () => {
           ) : null}
         </>
       </section>
-      {activeId && section === "pricingRules" ? (
+      {activeId && (section === "pricingRules" || section === "interstatePrices") ? (
         <PricingRuleEditor
+          interstate={section === "interstatePrices"}
           key={activeId}
           detail={detailQuery.data}
           loading={detailQuery.isLoading}
@@ -314,6 +318,7 @@ const SettingsTableDirectory = ({
 }) => {
   const config: Record<typeof section, { label: string; title: string; placeholder: string; newLabel?: string; columns: string[] }> = {
     pricingRules: { label: "Pickup & locker prices", title: "Live pickup and locker charges", placeholder: "Search location, store, or charge", columns: ["Location", "Store", "Charge", "Status", "Last saved by"] },
+    interstatePrices: { label: "Interstate prices", title: "Live interstate customer charges", placeholder: "Search carrier, region, store, or charge", columns: ["Carrier and region", "Store", "Charge", "Status", "Last saved by"] },
     providers: {
       label: "Delivery partners",
       title: "Provider directory",
@@ -348,7 +353,7 @@ const SettingsTableDirectory = ({
   };
   const active = config[section];
   const renderCells = (row: Record<string, unknown>) => {
-    if (section === "pricingRules") {
+    if (section === "pricingRules" || section === "interstatePrices") {
       return <>
         <td><strong>{String(row.area_label || row.rule_name)}</strong><span>{titleCase(row.fulfillment_method_code)}</span></td>
         <td>{String(row.store_code || "").toUpperCase()}</td>

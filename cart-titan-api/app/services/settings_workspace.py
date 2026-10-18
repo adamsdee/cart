@@ -7,9 +7,11 @@ from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.operations import DeliveryPricingRule, FulfillmentLogicRule, IntegrationSetting
+from app.models.operations import DeliveryPricingChange, DeliveryPricingRule, FulfillmentLogicRule, IntegrationSetting
+from app.services.interstate_rates import interstate_rate_seeds
 from app.repositories.providers import get_provider
 from app.repositories.settings import (
     create_fulfillment_rule,
@@ -417,6 +419,11 @@ def ensure_seeded_settings_workspace(db: Session) -> int:
             continue
         create_pricing_rule(db, DeliveryPricingRule(**deepcopy(spec)))
         created += 1
+    existing_rates = {(row.store_code, row.area_code) for row in list_pricing_rules(db) if row.scope_type == "interstate_rate"}
+    for spec in interstate_rate_seeds():
+        if (spec["store_code"], spec["area_code"]) not in existing_rates:
+            create_pricing_rule(db, DeliveryPricingRule(**spec))
+            created += 1
     if not list_integration_settings(db):
         for spec in SEEDED_INTEGRATIONS:
             create_integration_setting(db, IntegrationSetting(**deepcopy(spec)))
@@ -586,7 +593,13 @@ def list_pricing_rule_directory(db: Session) -> list[dict]:
 
 
 def get_pricing_rule_detail(db: Session, rule_id: str) -> dict:
-    return _serialize_pricing_rule(_require_pricing_rule(db, rule_id))
+    rule = _require_pricing_rule(db, rule_id)
+    changes = db.scalars(select(DeliveryPricingChange).where(DeliveryPricingChange.rule_id == rule.id).order_by(DeliveryPricingChange.changed_at.desc()))
+    return {**_serialize_pricing_rule(rule), "price_history": [
+        {"previous_amount": f"{row.previous_amount:.2f}", "new_amount": f"{row.new_amount:.2f}",
+         "currency_code": row.currency_code, "changed_by": row.changed_by, "changed_at": row.changed_at}
+        for row in changes
+    ]}
 
 
 def create_pricing_rule_draft(db: Session, *, auth: AuthContext, payload: dict) -> dict:
@@ -623,13 +636,23 @@ def create_pricing_rule_draft(db: Session, *, auth: AuthContext, payload: dict) 
 
 def update_pricing_rule_draft(db: Session, *, auth: AuthContext, rule_id: str, payload: dict) -> dict:
     rule = _require_pricing_rule(db, rule_id)
+    # Serialize edits so the previous amount and its audit record stay together.
+    db.refresh(rule, with_for_update=True)
+    previous_amount = rule.customer_charge_amount
+    if rule.scope_type == "interstate_rate":
+        if set(payload) - {"customer_charge_amount"}:
+            raise HTTPException(status_code=422, detail="Interstate rate routes are fixed; edit the customer charge only.")
+        amount = _pricing_charge(payload.get("customer_charge_amount", previous_amount))
+        if amount != amount.to_integral_value():
+            raise HTTPException(status_code=422, detail="Interstate customer charges must be whole naira.")
     previous_store_code = rule.store_code
     previous_channel_code = rule.channel_code
     was_live = _is_live_storefront_record(rule)
     rule.rule_name = _required_text(payload.get("rule_name", rule.rule_name), "rule_name")
     rule.store_code = _required_choice(payload.get("store_code", rule.store_code), STORE_VALUES, "store_code")
     rule.channel_code = None
-    rule.scope_type = _required_choice(payload.get("scope_type", rule.scope_type), SCOPE_TYPE_VALUES, "scope_type")
+    if rule.scope_type != "interstate_rate":
+        rule.scope_type = _required_choice(payload.get("scope_type", rule.scope_type), SCOPE_TYPE_VALUES, "scope_type")
     rule.area_code = _optional_text(payload.get("area_code"), fallback=rule.area_code)
     rule.area_label = _required_text(payload.get("area_label", rule.area_label), "area_label")
     rule.fulfillment_method_code = _required_choice(
@@ -648,11 +671,16 @@ def update_pricing_rule_draft(db: Session, *, auth: AuthContext, rule_id: str, p
     rule.notes = _optional_text(payload.get("notes"), fallback=rule.notes)
     rule.last_updated_by = auth.email
     _activate_pricing_rule(rule, auth)
+    if previous_amount != rule.customer_charge_amount:
+        db.add(DeliveryPricingChange(
+            rule_id=rule.id, previous_amount=previous_amount, new_amount=rule.customer_charge_amount,
+            currency_code=rule.currency_code, changed_by=auth.email, changed_at=datetime.now(UTC),
+        ))
     db.commit()
     if was_live:
         invalidate_storefront_config_cache(store_code=previous_store_code, channel_code=previous_channel_code)
     invalidate_storefront_config_cache(store_code=rule.store_code, channel_code=rule.channel_code)
-    return _serialize_pricing_rule(rule)
+    return get_pricing_rule_detail(db, str(rule.id))
 
 
 def _pricing_charge(value) -> Decimal:

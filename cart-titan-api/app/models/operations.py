@@ -167,6 +167,17 @@ class DeliveryPricingRule(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class DeliveryPricingChange(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "delivery_pricing_change"
+
+    rule_id: Mapped[UUID] = mapped_column(ForeignKey("delivery_pricing_rule.id"), index=True, nullable=False)
+    previous_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    new_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency_code: Mapped[str] = mapped_column(String(16), nullable=False)
+    changed_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class DeliveryArea(TimestampMixin, UUIDPrimaryKeyMixin, Base):
     __tablename__ = "delivery_area"
     __table_args__ = (UniqueConstraint("store_code", "delivery_area_code", name="uq_delivery_area_store_code"),)
