@@ -42,6 +42,12 @@ class QuoteOutcome:
 
 
 @dataclass(frozen=True)
+class QuoteResolution:
+    outcome: QuoteOutcome
+    rule_refs: dict[str, str | None]
+
+
+@dataclass(frozen=True)
 class QuoteParityFixture:
     label: str
     request: QuoteRequest
@@ -135,6 +141,10 @@ def run_quote_parity_check(db: Session, *, fixtures: list[QuoteParityFixture]) -
 
 
 def resolve_normalized_delivery_quote(db: Session, request: QuoteRequest) -> QuoteOutcome:
+    return resolve_delivery_quote_with_rules(db, request).outcome
+
+
+def resolve_delivery_quote_with_rules(db: Session, request: QuoteRequest) -> QuoteResolution:
     request = QuoteRequest(
         store_code=request.store_code,
         delivery_area_code=request.delivery_area_code,
@@ -146,49 +156,63 @@ def resolve_normalized_delivery_quote(db: Session, request: QuoteRequest) -> Quo
     )
     areas = {(area.store_code, area.delivery_area_code): area for area in list_delivery_areas(db)}
     explicit_area = areas.get((request.store_code, request.delivery_area_code)) if request.delivery_area_code else None
+    rule_refs: dict[str, str | None] = {
+        "price_rule_id": None,
+        "eligibility_rule_id": None,
+        "fallback_rule_id": None,
+        "same_day_policy_id": None,
+    }
 
     if request.service_level_code == "same_day":
-        same_day_gate = _evaluate_same_day_gate(db, request)
+        policy = _find_same_day_policy(db, request)
+        rule_refs["same_day_policy_id"] = str(policy.id) if policy else None
+        same_day_gate = _evaluate_same_day_gate(request, policy)
         if same_day_gate is not None:
-            return same_day_gate
+            return QuoteResolution(same_day_gate, rule_refs)
 
     if explicit_area is not None:
         eligibility = _find_eligibility(db, request)
+        rule_refs["eligibility_rule_id"] = str(eligibility.id) if eligibility else None
         if eligibility is None:
-            return QuoteOutcome(status="unavailable", customer_charge_amount=None, matched_source=None, reason_code="eligibility_missing")
+            return QuoteResolution(QuoteOutcome(status="unavailable", customer_charge_amount=None, matched_source=None, reason_code="eligibility_missing"), rule_refs)
         if not eligibility.is_allowed:
-            return QuoteOutcome(status="unavailable", customer_charge_amount=None, matched_source=None, reason_code="delivery_option_blocked")
+            return QuoteResolution(QuoteOutcome(status="unavailable", customer_charge_amount=None, matched_source=None, reason_code="delivery_option_blocked"), rule_refs)
         price = _find_explicit_price(db, request)
+        rule_refs["price_rule_id"] = str(price.id) if price else None
         if price is None:
-            return QuoteOutcome(status="unavailable", customer_charge_amount=None, matched_source=None, reason_code="price_missing")
-        return QuoteOutcome(
+            return QuoteResolution(QuoteOutcome(status="unavailable", customer_charge_amount=None, matched_source=None, reason_code="price_missing"), rule_refs)
+        return QuoteResolution(QuoteOutcome(
             status="priced",
             customer_charge_amount=price.customer_charge_amount,
             matched_source="explicit_area",
             reason_code=None,
-        )
+        ), rule_refs)
 
     fallback = _find_fallback_rule(db, request)
     if fallback is not None:
-        return QuoteOutcome(
+        rule_refs["fallback_rule_id"] = str(fallback.id)
+        return QuoteResolution(QuoteOutcome(
             status="priced",
             customer_charge_amount=fallback.customer_charge_amount,
             matched_source="state_fallback" if fallback.state_code else "zone_fallback",
             reason_code=None,
-        )
+        ), rule_refs)
 
-    return QuoteOutcome(status="unavailable", customer_charge_amount=None, matched_source=None, reason_code="no_matching_rule")
+    return QuoteResolution(QuoteOutcome(status="unavailable", customer_charge_amount=None, matched_source=None, reason_code="no_matching_rule"), rule_refs)
 
 
-def _evaluate_same_day_gate(db: Session, request: QuoteRequest) -> QuoteOutcome | None:
+def _find_same_day_policy(db: Session, request: QuoteRequest) -> SameDayEligibilityPolicy | None:
     matching_codes = compatible_service_level_codes(request.service_level_code)
-    policy = _select_storefront_candidate(
+    return _select_storefront_candidate(
         [
             candidate
             for candidate in list_same_day_eligibility_policies(db)
             if candidate.store_code == request.store_code and candidate.service_level_code in matching_codes
         ],
     )
+
+
+def _evaluate_same_day_gate(request: QuoteRequest, policy: SameDayEligibilityPolicy | None) -> QuoteOutcome | None:
     if policy is None:
         return QuoteOutcome(status="unavailable", customer_charge_amount=None, matched_source=None, reason_code="same_day_policy_missing")
     local_dt = request.requested_at.astimezone(ZoneInfo(policy.timezone_name))
