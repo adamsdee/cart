@@ -88,6 +88,8 @@ from app.services.provider_directory import provider_supports_assignment
 from app.services.source_reconciliation import fetch_source_reconciliation_envelope
 from app.services.ymir_ingest import retry_ymir_source_reconciliation
 
+from app.services.zero_value_approval import approval_snapshot, has_approved_exception, paid_free_goods_error
+
 logger = logging.getLogger(__name__)
 
 
@@ -368,7 +370,7 @@ def _open_resolution_exists_clause():
 
 def _commercial_clearance_clause():
     return or_(
-        OrderOperation.approved_zero_value_exception.is_(True),
+        and_(OrderOperation.approved_zero_value_exception.is_(True), OrderOperation.order_total_amount == 0),
         and_(OrderOperation.is_actionable.is_(True), OrderOperation.payment_state == "cleared"),
     )
 
@@ -1184,6 +1186,7 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
         currency_code=operation.currency_code,
         order_total_amount=operation.order_total_amount,
         checkout_delivery_charge_amount=operation.checkout_delivery_charge_amount,
+        source_charge_breakdown=operation.source_charge_breakdown,
         reconciliation_block_reasons=operation.reconciliation_block_reasons or [],
         approved_zero_value_exception=operation.approved_zero_value_exception,
         zero_value_exception_reason_code=operation.zero_value_exception_reason_code,
@@ -1747,6 +1750,7 @@ def create_print_batch_for_orders(db: Session, *, auth: AuthContext, order_opera
 def mark_picked(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None, commit: bool = True) -> None:
     context = _require_operation_context(db, order_operation_id, lock=True)
     _require_actionable(context.operation)
+    _require_current_free_goods_approval(context)
     if context.operation.current_status != "ready_to_pack":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="finish printing before marking this order picked")
     _transition_operation(db, context.operation, "picked", "order_picked", auth.email, note)
@@ -1757,6 +1761,7 @@ def mark_picked(db: Session, *, auth: AuthContext, order_operation_id: UUID, not
 def mark_ready(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_reason_code: str | None = None, qc_note: str | None = None, commit: bool = True) -> None:
     context = _require_operation_context(db, order_operation_id, lock=True)
     _require_actionable(context.operation)
+    _require_current_free_goods_approval(context)
     if context.operation.current_status != "picked":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="this order has not been picked yet")
     _require_independent_qc_actor(db, context=context, auth=auth)
@@ -1909,6 +1914,7 @@ ZERO_VALUE_EXCEPTION_REASONS = {
 }
 
 ZERO_VALUE_RECONCILIATION_REASONS = {
+    "free_goods_approval_requires_review",
     "missing_positive_line_total",
     "zero_order_total",
 }
@@ -1924,7 +1930,7 @@ def approve_zero_value_exception(
     reason_code: str,
     note: str,
 ) -> ZeroValueExceptionApprovalResponse:
-    context = _require_operation_context(db, order_operation_id)
+    context = _require_operation_context(db, order_operation_id, lock=True)
     if "zero_value_exception.approve" not in auth.permissions:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
 
@@ -1940,12 +1946,24 @@ def approve_zero_value_exception(
 
     operation = context.operation
     previous_status = operation.current_status
-    if operation.order_total_amount > 0:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="order is not zero-value")
+    if operation.order_total_amount < 0:
+        raise HTTPException(status_code=409, detail="negative order totals cannot be approved as free goods")
     if not context.lines:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="line items are required before zero-value approval")
     if not any(line.quantity_ordered > 0 for line in context.lines):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="positive item quantity is required before zero-value approval")
+
+    if any(line.quantity_ordered <= 0 or line.unit_price_amount < 0 or line.line_total_amount < 0 for line in context.lines):
+        raise HTTPException(status_code=409, detail="valid nonnegative items and positive quantities are required")
+    if operation.current_status not in {"needs_reconciliation", "needs_printing"}:
+        raise HTTPException(status_code=409, detail="resolve the current business hold before approving free goods")
+    if {"invalid_line_quantity", "invalid_line_amount"}.intersection(operation.reconciliation_block_reasons or []):
+        raise HTTPException(status_code=409, detail="repair invalid source item quantities or amounts before approval")
+    if operation.order_total_amount > 0:
+        error = paid_free_goods_error(operation, context.lines)
+        if error:
+            raise HTTPException(status_code=409, detail=error)
+    operation.zero_value_exception_snapshot = approval_snapshot(operation, context.lines)
 
     remaining_reasons = [
         reason
@@ -3858,6 +3876,7 @@ def _require_printable_commercial_snapshot(context: OrderOperationContext) -> No
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="commercial snapshot required before printing")
     if not any(line.quantity_ordered > 0 for line in context.lines):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="positive item quantity required before printing")
+    _require_current_free_goods_approval(context)
     if not _has_approved_zero_value_exception(context.operation):
         if not any(line.line_total_amount > 0 for line in context.lines):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="positive line total required before printing")
@@ -3865,8 +3884,14 @@ def _require_printable_commercial_snapshot(context: OrderOperationContext) -> No
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="positive order total required before printing")
 
 
+def _require_current_free_goods_approval(context: OrderOperationContext) -> None:
+    if context.operation.approved_zero_value_exception and context.operation.zero_value_exception_snapshot is not None:
+        if approval_snapshot(context.operation, context.lines) != context.operation.zero_value_exception_snapshot:
+            raise HTTPException(status_code=409, detail="free-goods approval no longer matches this order; review it again")
+
+
 def _has_approved_zero_value_exception(operation: OrderOperation) -> bool:
-    return bool(operation.approved_zero_value_exception and operation.order_total_amount <= 0)
+    return has_approved_exception(operation)
 
 
 def _reconciliation_blocked_reason(operation: OrderOperation) -> str:

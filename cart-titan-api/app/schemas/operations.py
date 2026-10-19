@@ -265,6 +265,7 @@ class OrderDetailResponse(BaseModel):
     order_total_amount: Decimal
     checkout_delivery_charge_amount: Decimal | None
     reconciliation_block_reasons: list[str] = []
+    source_charge_breakdown: dict[str, str] | None = None
     approved_zero_value_exception: bool = False
     zero_value_exception_reason_code: str | None = None
     zero_value_exception_note: str | None = None

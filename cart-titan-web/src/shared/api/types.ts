@@ -241,6 +241,7 @@ export type OrderDetail = {
   order_total_amount: string | number;
   checkout_delivery_charge_amount?: string | number | null;
   reconciliation_block_reasons: string[];
+  source_charge_breakdown?: { shipping: string; fees: string; tax: string } | null;
   approved_zero_value_exception: boolean;
   odoo_sale_order_ref?: string | null;
   odoo_delivery_ref?: string | null;

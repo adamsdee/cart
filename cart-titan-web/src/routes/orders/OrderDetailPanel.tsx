@@ -30,6 +30,7 @@ import { canFinanceLane, hasPermission } from "../../app/access";
 import { useAuth } from "../../shared/auth/AuthContext";
 import { getPrintBlockReason, getPrintReadiness, openPackingSlipPdf, type PackingSlipFormat } from "../../shared/orders/packingSlips";
 import { CloseableDetails } from "../../shared/ui/CloseableDetails";
+import { FreeGoodsApproval } from "./FreeGoodsApproval";
 import { FezBookingStatus } from "./FezBookingStatus";
 import { FulfillmentCorrectionNote } from "./FulfillmentCorrectionNote";
 
@@ -903,7 +904,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
       {variant === "page" ? <nav className="ct-order-detail-tabs" aria-label="Order detail sections"><a className="is-active" href="#sec-workflow"><Activity size={14} />Workflow</a><a href="#sec-items"><Package size={14} />Items</a><a href="#sec-payment"><CreditCard size={14} />Payment</a><a href="#sec-comms"><Mail size={14} />Customer comms</a><a href="#sec-feedback"><MessageSquare size={14} />Feedback</a><a href="#sec-finance"><ShieldCheck size={14} />Finance review</a><a href="#sec-customer"><UserRound size={14} />Customer</a><a href="#sec-slip"><FileText size={14} />Packing slip</a><a href="#sec-fulfillment"><MapPin size={14} />Fulfillment</a><a href="#sec-audit"><History size={14} />Audit history</a></nav> : null}
       <div className={variant === "page" ? "ct-order-detail-page-body" : "ct-order-drawer-scroll"}>
         <main className="ct-order-detail-main">
-          <div id="sec-workflow">{renderWorkflowCard()}</div>
+          <div id="sec-workflow">{renderWorkflowCard()}<FreeGoodsApproval detail={detail} canApprove={can("zero_value_exception.approve")} busy={actionMutation.isPending} approve={(reason_code, note) => postAction(`/orders/${detail.id}/zero-value-exception/approve`, { reason_code, note })} /></div>
           <div id="sec-items">{renderItemsCard()}</div>
           <div id="sec-payment">{renderPaymentEvidenceCard()}</div>
           <div id="sec-comms">{renderCustomerCommsSection()}</div>
