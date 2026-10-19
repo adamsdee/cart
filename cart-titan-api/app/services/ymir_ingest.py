@@ -402,7 +402,7 @@ def _update_existing_operation_from_ymir(
         updated = True
     updated = _apply_source_terminal_status(db, operation=operation, payload=payload, envelope=envelope, occurred_at=occurred_at) or updated
     _maybe_auto_submit_fez_from_woo_completed(db, operation=operation, payload=payload, envelope=envelope)
-    if updated and commit:
+    if commit:
         db.commit()
     if allow_auto_reconcile and not mapping_reasons and operation.current_status == "needs_reconciliation":
         _attempt_auto_source_reconciliation(db, operation=operation, occurred_at=occurred_at)
@@ -426,12 +426,9 @@ def _maybe_auto_submit_fez_from_woo_completed(db: Session, *, operation: OrderOp
     if not _is_woo_completed_ingest(payload=payload, envelope=envelope):
         return
     db.flush()
-    try:
-        from app.services.fez_locker import auto_submit_fez_locker_order
+    from app.services.fez_locker import auto_submit_fez_locker_order
 
-        auto_submit_fez_locker_order(db, operation=operation, actor_ref="woocommerce_order_completed")
-    except Exception:
-        logger.exception("FEZ locker auto-submit from Woo completed failed for operation %s", operation.id)
+    auto_submit_fez_locker_order(db, operation=operation, actor_ref="woocommerce_order_completed", commit=False)
 
 
 def _is_after_latest_operational_event(operation: OrderOperation, occurred_at: datetime) -> bool:

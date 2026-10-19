@@ -6,6 +6,7 @@ import pytest
 from app.api.routes.ingest import _latest_provider_status_code
 from app.main import app
 from app.models import OrderOperation, ProviderOrderSubmission
+from app.services.fez_locker import deliver_pending_fez_bookings
 from app.services.ymir_ingest import ingest_ymir_normalized_order
 from test_fez_locker_submission import _build_session, _client, _seed_fez_foundation, _settings
 
@@ -41,6 +42,8 @@ def test_recovered_locker_replay_preserves_one_booking_and_holds_conflicting_upd
         source = envelope()
         op_id, _ = ingest_ymir_normalized_order(db, source)
         ingest_ymir_normalized_order(db, deepcopy(source))
+        assert creates == []
+        deliver_pending_fez_bookings(db)
         assert len(creates) == 1
         assert creates[0]["lockerID"] == "2100016566"
         source["payload"].update(route_code="standard_delivery", locker_location_code=None)

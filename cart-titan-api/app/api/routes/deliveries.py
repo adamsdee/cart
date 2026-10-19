@@ -11,6 +11,7 @@ from app.schemas.operations import (
     DeliveryAssignmentOptionsResponse,
     DeliveryCostRequest,
     FezLockerSubmissionResponse,
+    FezBookingReconcileRequest,
     HandoverRequest,
     OrderQueueResponse,
     PickupCompletionRequest,
@@ -19,7 +20,7 @@ from app.schemas.operations import (
     StatusNoteRequest,
     WorkflowMutationResponse,
 )
-from app.services.fez_locker import submit_fez_locker_order
+from app.services.fez_locker import submit_fez_locker_order, reconcile_fez_booking
 from app.services.operations import (
     add_provider_status_update,
     assign_provider,
@@ -214,6 +215,20 @@ def fez_locker_submit(
     if not can_access_logistics_workspace(auth):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     result = submit_fez_locker_order(db, order_operation_id=order_operation_id, actor_ref=auth.email)
+    return FezLockerSubmissionResponse(**result.__dict__)
+
+
+@router.post("/{order_operation_id}/fez-locker/reconcile", response_model=FezLockerSubmissionResponse)
+def fez_locker_reconcile(
+    order_operation_id: UUID,
+    payload: FezBookingReconcileRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("provider.assign")),
+) -> FezLockerSubmissionResponse:
+    if not can_access_logistics_workspace(auth):
+        raise HTTPException(status_code=403, detail="forbidden")
+    result = reconcile_fez_booking(db, order_operation_id=order_operation_id, provider_reference=payload.provider_reference,
+                                   note=payload.note, actor_ref=auth.email)
     return FezLockerSubmissionResponse(**result.__dict__)
 
 

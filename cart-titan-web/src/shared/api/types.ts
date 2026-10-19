@@ -251,6 +251,7 @@ export type OrderDetail = {
   assignments: Assignment[];
   resolutions: ResolutionCase[];
   payment_snapshots: PaymentSnapshot[];
+  provider_order_submissions?: Array<{ provider_code: string; submission_status: string; provider_reference?: string | null; failure_reason?: string | null }>;
   notification_handoffs?: Array<{ id: string; event_type: string; status: string; attempt_count: number; last_error?: string | null }>;
   print_batch_ids: string[];
   feedback?: {

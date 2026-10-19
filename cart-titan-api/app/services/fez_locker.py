@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
-from uuid import UUID
+import re
+from uuid import UUID, uuid4
 
 import httpx
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.domain.workflow import TERMINAL_ORDER_STATUSES
 from app.models.operations import (
     FulfillmentEvent,
     FulfillmentLogicRule,
@@ -38,74 +40,213 @@ class FezLockerSubmissionResult:
 
 
 def auto_submit_fez_locker_order(db: Session, *, operation: OrderOperation, actor_ref: str, commit: bool = True) -> FezLockerSubmissionResult | None:
-    settings = get_settings()
-    if not settings.fez_auto_submit_enabled:
+    # The business action owns the commit. No provider HTTP in its transaction.
+    if not get_settings().fez_auto_submit_enabled or not _is_eligible_fez_locker_operation(operation):
         return None
-    if not _is_eligible_fez_locker_operation(operation):
+    if not operation.is_actionable or operation.payment_state != "cleared":
         return None
-    return submit_fez_locker_order(db, order_operation_id=operation.id, actor_ref=actor_ref, commit=commit)
+    return _enqueue_booking(db, order_operation_id=operation.id, actor_ref=actor_ref)
+
+
+def _enqueue_booking(db: Session, *, order_operation_id: UUID, actor_ref: str) -> FezLockerSubmissionResult:
+    # Every entry point locks the order first, then accesses its one submission.
+    operation = db.scalar(select(OrderOperation).where(OrderOperation.id == order_operation_id).with_for_update())
+    if operation is None:
+        raise HTTPException(status_code=404, detail="order operation not found")
+    _assert_eligible_operation(operation)
+    submission = _get_or_create_submission(db, operation=operation, actor_ref=actor_ref)
+    if submission.provider_reference:
+        return _result_from_submission(submission, status_value="already_submitted")
+    if submission.submission_status == "blocked":
+        # No order POST was made. A deliberate later trigger can recheck prerequisites.
+        submission.submission_status = "pending"
+        submission.failure_reason = None
+    return _result_from_submission(submission)
 
 
 def submit_fez_locker_order(db: Session, *, order_operation_id: UUID, actor_ref: str, commit: bool = True) -> FezLockerSubmissionResult:
+    result = _enqueue_booking(db, order_operation_id=order_operation_id, actor_ref=actor_ref)
+    if not commit:
+        return result
+    db.commit()
+    # Preserve the manual API's response when it can finish now, using the same
+    # committed intent and executor as QC and Woo completion.
+    if result.status == "pending":
+        deliver_pending_fez_bookings(db, limit=1, submission_id=result.submission_id)
+        db.expire_all()
+        return _result_from_submission(db.get(ProviderOrderSubmission, result.submission_id))
+    return result
+
+
+def deliver_pending_fez_bookings(db: Session, *, limit: int = 20, submission_id: UUID | None = None) -> int:
+    processed = 0
+    now = datetime.now(UTC)
+    # Lost responses and crashed senders are uncertain, never automatic retries.
+    db.execute(update(ProviderOrderSubmission).where(
+        ProviderOrderSubmission.provider_code == FEZ_PROVIDER_CODE,
+        ProviderOrderSubmission.submission_status == "submitting",
+        ProviderOrderSubmission.execution_deadline <= now,
+    ).values(submission_status="unknown", execution_token=None, execution_deadline=None,
+             failure_reason="Booking outcome unknown after an interrupted request. Check FEZ before any new booking."))
+    db.commit()
+    for _ in range(limit):
+        query = select(ProviderOrderSubmission.id, ProviderOrderSubmission.order_operation_id).where(
+            ProviderOrderSubmission.provider_code == FEZ_PROVIDER_CODE,
+            ProviderOrderSubmission.submission_status == "pending",
+        ).order_by(ProviderOrderSubmission.submitted_at, ProviderOrderSubmission.id)
+        if submission_id is not None:
+            query = query.where(ProviderOrderSubmission.id == submission_id)
+        candidate = db.execute(query.limit(1)).first()
+        if candidate is None:
+            db.rollback()
+            break
+        operation = db.scalar(select(OrderOperation).where(OrderOperation.id == candidate.order_operation_id).with_for_update(skip_locked=True).execution_options(populate_existing=True))
+        row = db.scalar(select(ProviderOrderSubmission).where(ProviderOrderSubmission.id == candidate.id).with_for_update(skip_locked=True).execution_options(populate_existing=True)) if operation else None
+        if row is None or row.submission_status != "pending":
+            db.rollback()
+            break
+        settings = get_settings()
+        rule = _approved_fez_locker_rule(db, operation)
+        lines = _operation_lines(db, operation.id)
+        failure = None
+        try:
+            _assert_eligible_operation(operation)
+        except HTTPException as exc:
+            failure = str(exc.detail)
+        if not failure and (rule is None or not rule.provider_location_id):
+            failure = "Approved FEZ locker mapping is missing a provider lockerID."
+        if not failure:
+            failure = _settings_error(settings)
+        if not failure and (not lines or any(line.quantity_ordered <= 0 or line.line_total_amount < 0 for line in lines)):
+            failure = "Valid item quantities and amounts are required before booking."
+        if not failure and sum((line.line_total_amount for line in lines), Decimal("0")) <= 0:
+            failure = "Free merchandise needs verified FEZ declared-value handling before booking. No price has been invented."
+        if row.provider_reference:
+            row.submission_status = "succeeded"
+            db.commit()
+            continue
+        if failure:
+            row.submission_status = "blocked"
+            row.failure_reason = failure
+            _record_submission_event(db, operation, event_type="fez_locker_booking_blocked", actor_ref=row.submitted_by, note=failure)
+            db.commit()
+            processed += 1
+            continue
+        payload = [_build_fez_order_payload(operation, lines=lines, rule=rule)]
+        token = uuid4().hex
+        row_id, order_id, actor_ref = row.id, operation.id, row.submitted_by
+        row.submission_status = "submitting"
+        row.execution_token = token
+        row.execution_deadline = datetime.now(UTC) + timedelta(seconds=max(120, 4 * settings.fez_request_timeout_seconds + 30))
+        row.request_payload_json = payload
+        row.provider_location_id = rule.provider_location_id
+        row.attempt_count += 1
+        row.last_attempted_at = datetime.now(UTC)
+        db.commit()  # Release order and submission locks before network I/O.
+        response = None
+        reference = None
+        try:
+            auth = _authenticate(settings)
+        except (FezApiError, httpx.RequestError):
+            result_status = "blocked"
+            failure = "FEZ authentication unavailable; no booking request was sent."
+        else:
+            # Authentication can be slow. Recheck payment, holds, identity and the
+            # claim immediately before the potentially irreversible create call.
+            current = db.scalar(select(OrderOperation).where(OrderOperation.id == order_id).with_for_update().execution_options(populate_existing=True))
+            active_token = db.scalar(select(ProviderOrderSubmission.execution_token).where(
+                ProviderOrderSubmission.id == row_id, ProviderOrderSubmission.submission_status == "submitting"))
+            failure = None
+            if active_token != token:
+                failure = "Booking claim is no longer active; request was not sent."
+            else:
+                try:
+                    _assert_eligible_operation(current)
+                except HTTPException as exc:
+                    failure = str(exc.detail)
+                current_rule = _approved_fez_locker_rule(db, current)
+                if not failure and (current_rule is None or [_build_fez_order_payload(current, lines=_operation_lines(db, order_id), rule=current_rule)] != payload):
+                    failure = "Order or locker selection changed during authentication; review before sending."
+            db.commit()
+            if failure:
+                result_status = "blocked"
+            else:
+                try:
+                    response = _submit_order(settings, auth=auth, payload=payload)
+                    reference = _extract_provider_reference(response, unique_id=payload[0]["uniqueID"])
+                    if not reference:
+                        raise FezApiError("No booking reference received")
+                    result_status, failure = "succeeded", None
+                except (FezApiError, httpx.RequestError):
+                    result_status = "unknown"
+                    failure = "FEZ has not confirmed a booking reference. Check the provider before retrying; a parcel may already exist."
+        acknowledged = db.execute(update(ProviderOrderSubmission).where(
+            ProviderOrderSubmission.id == row_id,
+            ProviderOrderSubmission.submission_status == "submitting",
+            ProviderOrderSubmission.execution_token == token,
+        ).values(submission_status=result_status, provider_reference=reference,
+                 response_payload_json=_safe_booking_receipt(response, reference), failure_reason=failure,
+                 execution_token=None, execution_deadline=None))
+        if acknowledged.rowcount:
+            _record_submission_event(db, db.get(OrderOperation, order_id),
+                event_type="fez_locker_submitted" if reference else "fez_locker_booking_" + result_status,
+                actor_ref=actor_ref, note=f"FEZ booking confirmed. Ref: {reference}" if reference else failure)
+        db.commit()
+        processed += 1
+    return processed
+
+
+def _safe_booking_receipt(response: dict | None, reference: str | None) -> dict | None:
+    # Carrier responses can contain collection/drop-off codes. Retain no raw payload.
+    if response is None:
+        return None
+    return {"status": response.get("status"), "orderNo": reference}
+
+
+def reconcile_fez_booking(db: Session, *, order_operation_id: UUID, provider_reference: str, note: str, actor_ref: str) -> FezLockerSubmissionResult:
+    """Link an existing receipt only when FEZ confirms the exact Cart order marker."""
+    reference = provider_reference.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", reference) or not note.strip():
+        raise HTTPException(status_code=422, detail="a valid FEZ reference and review note are required")
     operation = db.get(OrderOperation, order_operation_id)
-    if operation is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="order operation not found")
-    _assert_eligible_operation(operation)
-
-    submission = _get_or_create_submission(db, operation=operation, actor_ref=actor_ref)
-    if submission.submission_status == "succeeded" and submission.provider_reference:
-        return _result_from_submission(submission, status_value="already_submitted")
-
-    rule = _approved_fez_locker_rule(db, operation)
-    if rule is None or not rule.provider_location_id:
-        failure = "approved FEZ locker mapping is missing a provider lockerID"
-        _mark_submission_failed(db, submission, failure_reason=failure, commit=commit)
-        return _result_from_submission(submission)
-
+    if operation is None or operation.route_code != ABUJA_FEZ_ROUTE_CODE or operation.storefront_code != "woocommerce":
+        raise HTTPException(status_code=409, detail="order is not an Abuja FEZ locker order")
+    external_ref = operation.external_order_ref
+    db.rollback()  # Provider lookup cannot hold an order transaction open.
     settings = get_settings()
-    config_error = _settings_error(settings)
-    if config_error is not None:
-        _mark_submission_failed(db, submission, failure_reason=config_error, provider_location_id=rule.provider_location_id, commit=commit)
-        return _result_from_submission(submission)
-
-    lines = _operation_lines(db, operation.id)
-    payload = [_build_fez_order_payload(operation, lines=lines, rule=rule)]
-    submission.provider_location_id = rule.provider_location_id
-    submission.request_payload_json = payload
-    submission.attempt_count += 1
-    submission.last_attempted_at = datetime.now(UTC)
-    db.flush()
-
     try:
         auth = _authenticate(settings)
-        body = _submit_order(settings, auth=auth, payload=payload)
-    except FezApiError as exc:
-        _mark_submission_failed(
-            db,
-            submission,
-            failure_reason=str(exc),
-            commit=commit,
-            provider_location_id=rule.provider_location_id,
-        )
-        return _result_from_submission(submission)
-
-    unique_id = payload[0]["uniqueID"]
-    provider_reference = _extract_provider_reference(body, unique_id=unique_id)
+        result = httpx.get(f"{settings.fez_api_base_url.rstrip('/')}/orders/{reference}",
+            headers={"Authorization": f"Bearer {auth['auth_token']}", "secret-key": auth["secret_key"]},
+            timeout=settings.fez_request_timeout_seconds)
+        body = _response_body(result)
+        if result.status_code >= 400 or body.get("status") != "Success":
+            raise FezApiError("Reference not verified")
+    except (FezApiError, httpx.RequestError):
+        raise HTTPException(status_code=409, detail="FEZ reference could not be verified. No booking was created or changed.")
+    details = body.get("orderDetails")
+    match = next((item for item in details if isinstance(item, dict) and item.get("orderNo") == reference), None) if isinstance(details, list) else None
+    marker = r"Cart Titan order " + re.escape(external_ref) + r"(?![A-Za-z0-9_-])"
+    if not match or not (str(match.get("uniqueID") or "") == external_ref or re.search(marker, str(match.get("additionalNote") or ""))):
+        raise HTTPException(status_code=409, detail="FEZ does not identify this exact Cart order on that reference. Name or phone matches alone are insufficient.")
+    operation = db.scalar(select(OrderOperation).where(OrderOperation.id == order_operation_id).with_for_update())
+    existing_ref = db.scalar(select(ProviderOrderSubmission).where(ProviderOrderSubmission.provider_code == FEZ_PROVIDER_CODE, ProviderOrderSubmission.provider_reference == reference))
+    if existing_ref is not None and existing_ref.order_operation_id != operation.id:
+        raise HTTPException(status_code=409, detail="FEZ reference is already linked to a different order")
+    submission = _get_or_create_submission(db, operation=operation, actor_ref=actor_ref)
+    if submission.provider_reference and submission.provider_reference != reference:
+        raise HTTPException(status_code=409, detail="order already has a different FEZ reference")
+    if submission.submission_status == "submitting":
+        raise HTTPException(status_code=409, detail="booking request is still in progress; refresh after it finishes")
+    submission.provider_reference = reference
     submission.submission_status = "succeeded"
-    submission.provider_reference = provider_reference
-    submission.provider_location_id = rule.provider_location_id
-    submission.response_payload_json = body
+    submission.execution_token = None
+    submission.execution_deadline = None
     submission.failure_reason = None
-    _record_submission_event(
-        db,
-        operation,
-        event_type="fez_locker_submitted",
-        actor_ref=actor_ref,
-        note=f"Submitted to FEZ locker {rule.provider_location_id}."
-        + (f" Ref: {provider_reference}" if provider_reference else ""),
-    )
-    if commit:
-        db.commit()
+    submission.response_payload_json = {"orderNo": reference, "orderStatus": match.get("orderStatus")}
+    _record_submission_event(db, operation, event_type="fez_locker_booking_reconciled", actor_ref=actor_ref,
+                             note=f"Verified existing FEZ reference {reference}. {note.strip()}")
+    db.commit()
     return _result_from_submission(submission)
 
 
@@ -117,12 +258,16 @@ def ingest_fez_status_update(db: Session, *, payload: dict[str, Any], actor_ref:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="FEZ order reference does not map to a Cart Titan operation")
 
     submission = _find_submission_for_operation(db, operation.id)
-    provider_status = _first_text(payload, "status", "orderStatus", "order_status", "deliveryStatus", "delivery_status") or "unknown"
+    provider_status = _first_text(payload, "orderStatus", "order_status", "deliveryStatus", "delivery_status", "status") or "unknown"
     normalized_status = _normalize_fez_status(provider_status)
     if submission is not None:
-        submission.response_payload_json = payload
+        submission.response_payload_json = {"orderStatus": provider_status, "orderNo": provider_reference}
         if provider_reference and not submission.provider_reference:
             submission.provider_reference = provider_reference
+            submission.submission_status = "succeeded"
+            submission.execution_token = None
+            submission.execution_deadline = None
+            submission.failure_reason = None
         if normalized_status in {"failed", "cancelled"}:
             submission.submission_status = "failed"
             submission.failure_reason = _first_text(payload, "description", "message", "reason") or provider_status
@@ -300,7 +445,8 @@ def _is_eligible_fez_locker_operation(operation: OrderOperation) -> bool:
     return (
         operation.route_code == ABUJA_FEZ_ROUTE_CODE
         and operation.pickup_location_code in APPROVED_ABUJA_FEZ_LOCKER_CODES
-        and operation.current_status != "needs_reconciliation"
+        and operation.current_status not in TERMINAL_ORDER_STATUSES | {"needs_reconciliation"}
+        and not operation.reconciliation_block_reasons
     )
 
 
@@ -343,29 +489,6 @@ def _get_or_create_submission(db: Session, *, operation: OrderOperation, actor_r
     db.add(row)
     db.flush()
     return row
-
-
-def _mark_submission_failed(
-    db: Session,
-    submission: ProviderOrderSubmission,
-    *,
-    failure_reason: str,
-    provider_location_id: str | None = None,
-    commit: bool = True,
-) -> None:
-    submission.submission_status = "failed"
-    submission.failure_reason = failure_reason
-    submission.provider_location_id = provider_location_id or submission.provider_location_id
-    submission.last_attempted_at = datetime.now(UTC)
-    _record_submission_event(
-        db,
-        db.get(OrderOperation, submission.order_operation_id),
-        event_type="fez_locker_submission_failed",
-        actor_ref=submission.submitted_by,
-        note=failure_reason,
-    )
-    if commit:
-        db.commit()
 
 
 def _record_submission_event(

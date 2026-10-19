@@ -221,6 +221,21 @@ else
   echo "fail: notification handoff heartbeat or release image"
   failures=$((failures + 1))
 fi
+check_compose_service_running cart-titan-fez-booking
+fez_healthy=false
+for _ in $(seq 1 "$RETRY_ATTEMPTS"); do
+  if [ "$(docker inspect --format '{{.State.Health.Status}}' cart-titan-fez-booking 2>/dev/null || true)" = healthy ]; then
+    fez_healthy=true
+    break
+  fi
+  sleep "$RETRY_DELAY_SECONDS"
+done
+if [ "$fez_healthy" = true ] && [ "$(docker inspect --format '{{.Image}}' cart-titan-fez-booking)" = "$(docker inspect --format '{{.Image}}' cart-titan-api)" ] && [ "$(docker inspect --format '{{.State.OOMKilled}}' cart-titan-fez-booking)" = false ]; then
+  echo "ok: FEZ booking heartbeat, release image and memory state"
+else
+  echo "fail: FEZ booking heartbeat, release image or memory state"
+  failures=$((failures + 1))
+fi
 check_compose_service_running cart-titan-web
 check_compose_service_running cart-titan-postgres
 check_compose_service_running cart-titan-redis
@@ -272,4 +287,5 @@ export PUBLIC_API_BASE_URL ADMIN_TOKEN
 export BACKEND_ENV="${DEPLOY_ROOT}/backend.env"
 python3 "${DEPLOY_ROOT}/scripts/post_deploy_regression.py"
 
+docker exec -i cart-titan-api python - < "${DEPLOY_ROOT}/scripts/verify_fez_runtime.py"
 echo "healthcheck passed"
