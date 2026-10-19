@@ -416,6 +416,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
         copy={config.copy}
         actions={
           <div className="hero-actions">
+            {kind === "logistics" && hasPermission(user, "provider.assign") ? <button type="button" className="dub-button" onClick={() => navigate("/logistics/new")}>New delivery</button> : null}
             {kind === "orders" && hasPermission(user, "order.pack.mark") ? (
               <button className="dub-button dub-button-outline" type="button" onClick={() => setQuickPickOpen((open) => !open)}>
                 Quick pick scan

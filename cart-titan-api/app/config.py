@@ -39,6 +39,7 @@ class RuntimeSettings(BaseSettings):
     ymir_admin_base_url: str | None = None
     ymir_api_token: str | None = None
     ymir_request_timeout_seconds: int = 10
+    woo_fulfillment_sync_enabled: bool = False
     storefront_shared_secret: str | None = "storefront-secret"
     interstate_provider_rate_card_enabled: bool = True
     cache_redis_url: str | None = None

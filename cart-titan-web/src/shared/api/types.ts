@@ -210,6 +210,7 @@ export type ResolutionCase = {
 
 export type OrderDetail = {
   can_receive_return?: boolean;
+  woo_fulfillment_sync?: {target_status:string;status:string;attempt_count:number;last_error:string|null;acknowledged_at:string|null}|null;
   id: string;
   external_order_ref: string;
   storefront_code: string;

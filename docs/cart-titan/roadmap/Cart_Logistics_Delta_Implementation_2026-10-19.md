@@ -51,3 +51,20 @@ Local full frontend: 113 passed and production build passed. All 18 standalone W
 Implemented CT-020.4 using the existing Returned queue and fulfillment events. Existing logistics status-update permission is required. Capture parcel condition, return reason and explicit physical receipt; server supplies actor/time. A completed carrier handover and return/exception state are mandatory. Matching retries record once; conflicting corrections require review. Provider updates cannot reopen a received return. The source-processing replay guard now preserves returned_complete and source ingest takes the same order lock to avoid racing physical actions. No payments, inventory, refunds, carrier bookings or notifications are created by receipt.
 
 New tests cover receipt validation and roles, duplicate/racing submissions, commercial-fact preservation, source replay and form reset when changing parcel. Both review axes completed; the replay and form-reuse findings were fixed. Existing tests unchanged in this batch.
+
+
+### Verified releases: batches 1 and 2
+
+Batch 1 PR #22: implementation 836a9793e8a4ffdec50aa274d6fa38a162de9eec, production a746f7d826bfe3917290616d49f6d0b36bc4e288. PR regression 39334247948, Woo compatibility 39334247842, staging 39334247805, production 39335739367: all successful. Public build identity verified.
+
+Batch 2 PR #23: implementation 756756f6bd7da32a2380f60a723fedc36009b6af, production 1af4d92d03874b0bf885be5199fa3b45f8d1c095. PR regression 39335452837, staging 39335749421 and production 39337112467 all successful. Public build identity verified.
+
+### Batch 3: existing-sale intake and verified Woo milestones
+
+CT-020.5 adds one focused New delivery page using the normal shell, cards and form patterns. A read-only Ymir/Odoo lookup verifies an exact paid POS receipt and original amounts/items. Staff enter destination and purchase origin and confirm goods remain at BuyBetter. A source revision prevents creating from stale review; create-only ingestion plus the existing source uniqueness constraint prevents competing submissions from overwriting the first address. Unsupported refund, fractional quantity, negative adjustment or missing-SKU receipts require review before creation. International areas are excluded from this Nigeria-only form. Payment and inventory stay on the original source sale.
+
+CT-020.6 persists one current Woo milestone per order with the physical action. The existing bounded handoff process relays after commit, retries lost acknowledgements, and uses leases and event identity to reject stale responses. Woo row locks protect against concurrent native cancellation/hold writes; amount and currency checks protect source facts. Woo completion stock hooks and reservation release are suppressed for reflection. Normal Woo hooks remain intact for unrelated actions. Cart detail polls active synchronization and shows a bounded retry action for failed handoffs. Verified FEZ collection uses the existing durable notification ledger for its feedback request, keeping one message owner.
+
+The only new table is the per-order Woo acknowledgement record; no generic job framework, new carrier API, new payment flow, historical booking replay, or workflow replacement. Existing tests in this batch are unchanged. Added backend source/race/worker/FEZ notification coverage, a focused intake UI test file, and a standalone Woo contract test. Native Woo 11.2.1/PHP 8.2.34 checks used unsaved objects and an isolated temporary InnoDB table: direct and queued email suppressed, stock marker preserved, actual row-lock semantics verified, cancellation wins after lock release, and no live orders/products/messages changed. This verifies native hooks and locking with redirected persistence, not a real customer-order write.
+
+Release order: Ymir PR #123 based on verified live 152df4a through staging and production; approved Woo 0.1.35 full versioned package; final Cart release through staging and production. Cart staging's outbound Woo and FEZ workers remain disabled. All existing regression gates remain enabled. Record final release identities after deployment.

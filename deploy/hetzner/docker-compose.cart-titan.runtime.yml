@@ -43,6 +43,8 @@ services:
     command: ["python", "-m", "app.cli.notification_handoff"]
     env_file:
       - ./backend.env
+    environment:
+      CART_TITAN_WOO_FULFILLMENT_SYNC_ENABLED: ${CART_TITAN_WOO_FULFILLMENT_SYNC_ENABLED:-false}
     depends_on:
       - cart-titan-api
     mem_limit: 256m

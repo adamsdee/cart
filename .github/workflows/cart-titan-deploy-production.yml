@@ -214,6 +214,7 @@ jobs:
             export CART_TITAN_WEB_IMAGE='ghcr.io/buybetterltd/cart-titan-web:${IMAGE_TAG}'
             export CART_TITAN_BUILD_GIT_SHA='${BUILD_GIT_SHA}'
             export CART_TITAN_FEZ_BOOKING_WORKER_ENABLED='true'
+            export CART_TITAN_WOO_FULFILLMENT_SYNC_ENABLED='true'
             export CART_TITAN_BUILD_TIMESTAMP_UTC='$(date -u +%Y-%m-%dT%H:%M:%SZ)'
             bash /srv/cart-titan/deploy/hetzner/scripts/remote_deploy.sh /srv/cart-titan/deploy/hetzner
           "

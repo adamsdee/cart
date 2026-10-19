@@ -1157,6 +1157,7 @@ def get_overdue_summary(db: Session, *, auth: AuthContext) -> dict:
 def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailResponse:
     from app.services.notification_handoff import list_notification_handoffs
     from app.services.logistics_records import can_receive_return
+    from app.services.woo_fulfillment_sync import sync_summary
     context = get_order_operation_context(db, order_operation_id)
     if context is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="order operation not found")
@@ -1300,6 +1301,7 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
         print_batch_ids=context.print_batch_ids,
         notification_handoffs=list_notification_handoffs(db, operation.id),
         can_receive_return=can_receive_return(context),
+        woo_fulfillment_sync=sync_summary(db, operation.id),
         feedback=get_order_feedback_summary(db, order_operation_id=operation.id),
     )
 
@@ -3944,7 +3946,7 @@ def _transition_operation(
     previous_status = operation.current_status
     operation.current_status = to_status
     operation.latest_operational_event_at = datetime.now(UTC)
-    create_fulfillment_event(
+    event = create_fulfillment_event(
         db,
         FulfillmentEvent(
             order_operation_id=operation.id,
@@ -3956,3 +3958,6 @@ def _transition_operation(
             note=note,
         ),
     )
+
+    from app.services.woo_fulfillment_sync import enqueue_milestone
+    enqueue_milestone(db, operation, event)
