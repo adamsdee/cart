@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import get_db, require_permission
+from app.api.dependencies import get_db, require_permission, require_any_permission
 from app.schemas.operations import (
     DeliveryAssignmentOptionsResponse,
     DeliveryCostRequest,
@@ -19,7 +19,9 @@ from app.schemas.operations import (
     ProviderStatusUpdateRequest,
     StatusNoteRequest,
     WorkflowMutationResponse,
+    WaybillRequest,
 )
+from app.services.logistics_records import record_waybill
 from app.services.fez_locker import submit_fez_locker_order, reconcile_fez_booking
 from app.services.operations import (
     add_provider_status_update,
@@ -27,6 +29,7 @@ from app.services.operations import (
     can_access_logistics_workspace,
     list_delivery_assignment_options,
     list_deliveries_queue,
+    queue_provider_filters,
     mark_collected,
     record_actual_delivery_cost,
     record_handover,
@@ -39,6 +42,17 @@ from app.services.token_auth import AuthContext
 router = APIRouter(prefix="/deliveries", tags=["deliveries"])
 
 
+@router.post("/{order_operation_id}/waybill", response_model=WorkflowMutationResponse)
+def save_waybill(
+    order_operation_id: UUID,
+    payload: WaybillRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_any_permission("provider.assign", "provider_status.update")),
+) -> WorkflowMutationResponse:
+    record_waybill(db, auth=auth, order_id=order_operation_id, **payload.model_dump())
+    return WorkflowMutationResponse(status="waybill_saved", order_operation_id=order_operation_id)
+
+
 @router.get("", response_model=OrderQueueResponse)
 def list_deliveries(
     bucket: str = Query(default="ready"),
@@ -46,6 +60,7 @@ def list_deliveries(
     fulfillment: str | None = Query(default=None),
     service_level: str | None = Query(default=None),
     route_filter: str | None = Query(default=None),
+    provider_filter: str | None = Query(default=None, max_length=1000),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
     owner_filter: str = Query(default="all_work"),
@@ -62,6 +77,7 @@ def list_deliveries(
         fulfillment=fulfillment,
         service_level=service_level,
         route_filter=route_filter,
+        provider_filter=provider_filter,
         date_from=date_from,
         date_to=date_to,
         owner_filter=owner_filter,
@@ -74,6 +90,7 @@ def list_deliveries(
         fulfillment_filters=fulfillment_filters,
         service_level_filters=service_level_filters,
         route_filters=route_filters,
+        provider_filters=queue_provider_filters(db),
         items=items,
         total=total,
         limit=limit,

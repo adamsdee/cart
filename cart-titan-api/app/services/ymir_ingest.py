@@ -42,6 +42,11 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         _update_existing_operation_from_ymir(db, operation=existing, payload=payload, envelope=envelope)
         return existing.id, False
 
+    try:
+        placed_at = _parse_datetime(payload.get("placed_at"))
+    except (ValueError, TypeError) as exc:
+        raise YmirOrderIngestValidationError("placed_at must be a valid ISO purchase timestamp") from exc
+
     # Keep explicitly flagged new orders visible in the existing review queue.
     # Updates to an existing order are always validated before any mutation.
     checkout_mode = None if payload.get("fulfillment_mapping_issue") else _validate_checkout_fulfillment(payload)
@@ -123,7 +128,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         source_charge_breakdown=normalize_charges(payload.get("commercial_charges")),
         odoo_sale_order_ref=_text_or_none(payload.get("odoo_sale_order_ref")),
         odoo_delivery_ref=_text_or_none(payload.get("odoo_delivery_ref")),
-        placed_at=occurred_at,
+        placed_at=placed_at or occurred_at,
         payment_cleared_at=occurred_at if payment_state == "cleared" else None,
         active_attempt_key=f"{storefront_code}:{external_order_id}:1",
     )

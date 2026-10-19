@@ -328,13 +328,36 @@ def get_route_breakdown(db: Session, *, auth: AuthContext) -> dict:
     }
 
 
+def _latest_assignment_value(column):
+    return (select(column).where(ProviderAssignment.order_operation_id == OrderOperation.id)
+            .order_by(ProviderAssignment.assigned_at.desc()).limit(1).correlate(OrderOperation).scalar_subquery())
+
+
+def queue_provider_filters(db: Session) -> list[dict]:
+    return [{"key": "unassigned", "label": "Unassigned"}] + [
+        {"key": p.provider_code, "label": p.provider_name} for p in list_providers(db)
+    ]
+
+
 def _operation_base_clauses(
     *,
     search: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
+    provider_filter: str | None = None,
 ) -> list:
     clauses: list = []
+    if provider_filter:
+        selected = {value.strip().lower() for value in provider_filter.split(",") if value.strip()}
+        provider = _latest_assignment_value(ProviderAssignment.provider_code)
+        choices = []
+        if "unassigned" in selected:
+            choices.append(provider.is_(None))
+        selected.discard("unassigned")
+        if selected:
+            choices.append(provider.in_(selected))
+        if choices:
+            clauses.append(or_(*choices))
     normalized_search = (search or "").strip()
     if normalized_search:
         pattern = f"%{normalized_search}%"
@@ -344,6 +367,7 @@ def _operation_base_clauses(
                 OrderOperation.customer_name_snapshot.ilike(pattern),
                 OrderOperation.route_code.ilike(pattern),
                 OrderOperation.channel_code.ilike(pattern),
+                _latest_assignment_value(ProviderAssignment.provider_reference).ilike(pattern),
             )
         )
     if date_from is not None:
@@ -706,6 +730,7 @@ def list_orders_queue(
     fulfillment: str | None = None,
     service_level: str | None = None,
     route_filter: str | None = None,
+    provider_filter: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
     owner_filter: str = "all_work",
@@ -728,6 +753,7 @@ def list_orders_queue(
             fulfillment=fulfillment,
             service_level=service_level,
             route_filter=route_filter,
+            provider_filter=provider_filter,
             date_from=date_from,
             date_to=date_to,
             owner_filter=owner_filter,
@@ -744,7 +770,7 @@ def list_orders_queue(
     normalized_owner_filter = _normalize_owner_filter(owner_filter)
     visible_buckets = _visible_order_buckets(auth)
     base_clauses = [
-        *_operation_base_clauses(search=search, date_from=date_from, date_to=date_to),
+        *_operation_base_clauses(search=search, date_from=date_from, date_to=date_to, provider_filter=provider_filter),
         *_operation_owner_filter_clauses(auth, normalized_owner_filter),
     ]
     counts = {
@@ -806,6 +832,7 @@ def list_finance_orders_queue(
     fulfillment: str | None = None,
     service_level: str | None = None,
     route_filter: str | None = None,
+    provider_filter: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
     owner_filter: str = "all_work",
@@ -826,10 +853,10 @@ def list_finance_orders_queue(
 
     normalized_owner_filter = _normalize_owner_filter(owner_filter)
     owner_clauses = _operation_owner_filter_clauses(auth, normalized_owner_filter)
-    if owner_clauses:
-        operations = list(db.scalars(select(OrderOperation).where(*_operation_base_clauses(search=search, date_from=date_from, date_to=date_to), *owner_clauses)))
-    else:
-        operations = _filter_operations_by_placed_date(list_order_operations(db, search=search), date_from=date_from, date_to=date_to)
+    operations = list(db.scalars(select(OrderOperation).where(
+        *_operation_base_clauses(search=search, date_from=date_from, date_to=date_to, provider_filter=provider_filter),
+        *owner_clauses,
+    ).order_by(OrderOperation.latest_operational_event_at.desc(), OrderOperation.created_at.desc())))
     contexts = list_contexts_for_operations(db, operations)
     normalized_fulfillment = _normalize_fulfillment_filter(fulfillment)
     normalized_service_level = _normalize_service_level_filter(service_level)
@@ -903,6 +930,7 @@ def list_deliveries_queue(
     fulfillment: str | None = None,
     service_level: str | None = None,
     route_filter: str | None = None,
+    provider_filter: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
     owner_filter: str = "all_work",
@@ -925,7 +953,7 @@ def list_deliveries_queue(
     normalized_route_filter = _normalize_route_filter(route_filter)
     normalized_owner_filter = _normalize_owner_filter(owner_filter)
     base_clauses = [
-        *_operation_base_clauses(search=search, date_from=date_from, date_to=date_to),
+        *_operation_base_clauses(search=search, date_from=date_from, date_to=date_to, provider_filter=provider_filter),
         *_operation_owner_filter_clauses(auth, normalized_owner_filter),
     ]
     counts = {
@@ -1807,12 +1835,6 @@ def mark_ready(db: Session, *, auth: AuthContext, order_operation_id: UUID, qc_r
 
 def _require_independent_qc_actor(db: Session, *, context: OrderOperationContext, auth: AuthContext) -> None:
     actor = auth.email.casefold()
-    printed_by_actor = db.scalar(
-        select(PrintBatch.id)
-        .join(PrintBatchItem, PrintBatchItem.print_batch_id == PrintBatch.id)
-        .where(PrintBatchItem.order_operation_id == context.operation.id, func.lower(PrintBatch.printed_by) == actor)
-        .limit(1)
-    )
     picked_by_actor = db.scalar(
         select(FulfillmentEvent.id)
         .where(
@@ -1822,10 +1844,10 @@ def _require_independent_qc_actor(db: Session, *, context: OrderOperationContext
         )
         .limit(1)
     )
-    if printed_by_actor or picked_by_actor:
+    if picked_by_actor:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="QC must be completed by someone who did not print or pick this order",
+            detail="QC must be completed by someone who did not pick this order",
         )
 
 
@@ -2670,6 +2692,7 @@ def _build_queue_item(
         order_total_amount=context.operation.order_total_amount,
         checkout_delivery_charge_amount=context.operation.checkout_delivery_charge_amount,
         latest_operational_event_at=context.operation.latest_operational_event_at,
+        placed_at=context.operation.placed_at,
         latest_provider_code=latest_assignment.provider_code if latest_assignment else None,
         latest_provider_name=provider.provider_name if provider else None,
         latest_provider_reference=latest_assignment.provider_reference if latest_assignment else None,
