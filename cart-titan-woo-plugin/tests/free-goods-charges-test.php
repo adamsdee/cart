@@ -39,7 +39,7 @@ final class WC_Order {
     public function get_billing_email(): string { return 'fixture@example.invalid'; }
     public function get_billing_phone(): string { return '08000000000'; }
     public function get_items(string $type): array {
-        if ($type !== 'shipping') { return [new WC_Order_Item_Product()]; }
+        if ($type !== 'shipping') { return [12001 => new WC_Order_Item_Product()]; }
         return array_map(static fn ($title) => new class($title) {
             public function __construct(private string $title) {}
             public function get_method_title(): string { return $this->title; }
@@ -59,6 +59,7 @@ $build = new ReflectionMethod($ingest, 'build_ingest_payload');
 $payload = static fn ($order) => $build->invoke($ingest, $order, 'order_ingest_completed')['payload'];
 $order = new WC_Order([], ['AP Filling Station, Apo']);
 $p = $payload($order);
+check(array_is_list($p['line_items']), 'Woo item IDs must serialize as a JSON list, not an object');
 check($p['total'] === 2637.50, 'Preserve the actual paid total');
 check($p['commercial_charges'] === ['shipping' => '2500.00', 'fees' => '137.50', 'tax' => '0.00'], 'Keep explicit charges including fees');
 check($p['line_items'][0]['unit_price'] === 0.0 && $p['line_items'][0]['quantity'] === 1.0, 'Do not invent a merchandise value');

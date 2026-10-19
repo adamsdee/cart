@@ -78,7 +78,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     source_terminal_status = _source_terminal_order_status(payload=payload, envelope=envelope)
     current_status = source_terminal_status or ("needs_reconciliation" if reconciliation_block_reasons else "needs_printing")
     occurred_at = _parse_datetime(payload.get("occurred_at") or envelope.get("occurred_at"))
-    payment_state = _normalize_payment_state(payload.get("payment_state")) or "cleared"
+    payment_state = _normalize_payment_state(payload.get("payment_state")) or ("pending" if order_total > 0 and line_total <= 0 else "cleared")
     area = _resolve_delivery_area(db, store_code=store_code, delivery_area_code=delivery_area_code)
     if state_code is None and area is not None:
         state_code = area.state_code
@@ -1128,7 +1128,7 @@ def _commercial_reconciliation_block_reasons(
         reasons.append("missing_positive_quantity_line_items")
     if line_items and any(_decimal_or_zero(row.get("quantity")) <= 0 for row in raw_line_items):
         reasons.append("invalid_line_quantity")
-    if any(_decimal_or_zero(row.get("unit_price")) < 0 for row in raw_line_items):
+    if (order_total > 0 and line_total <= 0 and any(row.get("unit_price") in (None, "") for row in line_items)) or any(_decimal_or_zero(row.get("unit_price")) < 0 for row in raw_line_items):
         reasons.append("invalid_line_amount")
     if line_total <= 0:
         reasons.append("missing_positive_line_total")

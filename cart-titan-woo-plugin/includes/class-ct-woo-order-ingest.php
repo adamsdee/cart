@@ -171,7 +171,7 @@ final class CT_Woo_Order_Ingest
                     'email' => $order->get_billing_email(),
                     'phone' => $order->get_billing_phone(),
                 ],
-                'line_items' => array_map(
+                'line_items' => array_values(array_map(
                     static function (WC_Order_Item_Product $item): array {
                         $product = $item->get_product();
 
@@ -185,7 +185,7 @@ final class CT_Woo_Order_Ingest
                         ];
                     },
                     $order->get_items('line_item')
-                ),
+                )),
                 'consult_recommendation_attribution' => $this->build_consult_attribution($order),
                 'quote_snapshot' => $snapshot,
             ],

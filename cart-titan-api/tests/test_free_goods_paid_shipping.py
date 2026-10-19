@@ -148,3 +148,16 @@ def test_unchanged_partial_payment_update_keeps_approval(setup):
     op = db.get(OrderOperation, order_id)
     assert op.approved_zero_value_exception and op.is_actionable
     assert op.current_status == "needs_printing"
+
+
+@pytest.mark.parametrize("missing", ["payment_state", "unit_price"])
+def test_missing_source_evidence_is_not_an_approval(setup, missing):
+    db, client = setup
+    data = source()
+    if missing == "payment_state":
+        del data["payload"][missing]
+    else:
+        del data["payload"]["line_items"][0][missing]
+    order_id, _ = ingest_ymir_normalized_order(db, data)
+    assert approve(client, order_id).status_code == 409
+    assert not db.get(OrderOperation, order_id).approved_zero_value_exception
