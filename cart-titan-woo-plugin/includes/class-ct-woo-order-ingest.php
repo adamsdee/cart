@@ -141,7 +141,7 @@ final class CT_Woo_Order_Ingest
                 'payment_state' => $order->is_paid() ? 'cleared' : 'pending',
                 'is_actionable' => $order->is_paid(),
                 'store_code' => $this->normalize_string($order->get_meta('_ct_store_code', true) ?: $this->settings->get('store_code')),
-                'fulfillment_mapping_issue' => $locker_selection['issue'],
+                'fulfillment_mapping_issue' => $fulfillment['mapping_issue'] ?? $locker_selection['issue'],
                 'route_code' => $fulfillment['route_code'],
                 'route_name' => $fulfillment['route_name'],
                 'fulfillment_method_code' => $fulfillment['fulfillment_method_code'],
@@ -291,31 +291,45 @@ final class CT_Woo_Order_Ingest
 
     private function build_fulfillment_fields(WC_Order $order): array
     {
-        $mode = $this->normalize_string($order->get_meta('_ct_fulfillment_mode', true)) ?: 'delivery';
-        $pickup_location_code = $this->normalize_string($order->get_meta('_ct_pickup_location_code', true));
-        $locker_location_code = $this->normalize_string($order->get_meta('_ct_locker_location_code', true));
-        $service_level_code = $this->normalize_string($order->get_meta('_ct_service_level_code', true));
+        $snapshot = $this->decode_json_meta($order->get_meta('_ct_quote_snapshot_json', true));
+        $option = is_array($snapshot['option'] ?? null) ? $snapshot['option'] : [];
+        $meta_mode = $this->normalize_string($order->get_meta('_ct_fulfillment_mode', true));
+        $quote_mode = $this->normalize_string($option['mode'] ?? null);
+        $saved_mode = $meta_mode ?: $quote_mode;
+        $mode = $saved_mode ?: 'delivery';
+        $pickup_location_code = $this->normalize_string($order->get_meta('_ct_pickup_location_code', true)) ?: $this->normalize_string($option['pickup_location_code'] ?? null);
+        $locker_location_code = $this->normalize_string($order->get_meta('_ct_locker_location_code', true)) ?: $this->normalize_string($option['locker_location_code'] ?? null);
+        $service_level_code = $this->normalize_string($order->get_meta('_ct_service_level_code', true)) ?: $this->normalize_string($option['service_level_code'] ?? null);
+        $mapping_issue = $meta_mode && $quote_mode && $meta_mode !== $quote_mode
+            ? 'Saved fulfillment choices conflict; review the checkout selection.'
+            : null;
+        $legacy_store = $this->legacy_store_pickup_code($order);
+        if ($saved_mode === 'delivery') {
+            $pickup_location_code = null;
+            $locker_location_code = null;
+            if ($legacy_store !== null) {
+                $mapping_issue = 'Saved delivery choice conflicts with a store pickup shipping line; review the selection.';
+            }
+        }
 
         $selection = CT_Woo_Locker_Selection::resolve($order);
-        if ($selection['code'] !== null && $selection['issue'] === null) {
+        if ($selection['code'] !== null && $selection['issue'] === null && $mapping_issue === null) {
             $mode = 'locker_pickup';
             $locker_location_code = $selection['code'];
             $service_level_code = 'locker';
         }
 
-        // Keep the existing local pickup fallback; ambiguous lockers require review.
+        // Labels can recover a known legacy location only without a saved mode.
         $shipping_text = $this->shipping_lines_text($order);
         $inferred_store_pickup = false;
-        if ($mode === 'delivery' && $pickup_location_code === null && $locker_location_code === null) {
+        if ($saved_mode === null && $mode === 'delivery' && $pickup_location_code === null && $locker_location_code === null) {
             if ($selection['issue'] === null && str_contains($shipping_text, 'lekki') && ($service_level_code === 'locker' || str_contains($shipping_text, 'locker'))) {
                 $mode = 'locker_pickup';
                 $locker_location_code = 'lekki_smart_locker';
-            } elseif ($selection['issue'] === null && ($service_level_code === 'pickup' || str_contains($shipping_text, 'pickup') || str_contains($shipping_text, 'pick up'))) {
+            } elseif ($selection['issue'] === null && $legacy_store !== null) {
                 $mode = 'store_pickup';
                 $inferred_store_pickup = true;
-                $pickup_location_code = (str_contains($shipping_text, 'surulere') || str_contains($shipping_text, 'suru'))
-                    ? 'surulere_store'
-                    : 'lekki_store';
+                $pickup_location_code = $legacy_store;
             }
         }
 
@@ -323,6 +337,7 @@ final class CT_Woo_Order_Ingest
             $location = $this->pickup_location_context($pickup_location_code);
 
             return [
+                'mapping_issue' => $mapping_issue,
                 'route_code' => $location['route_code'],
                 'route_name' => $location['route_name'],
                 'fulfillment_method_code' => 'store_pickup',
@@ -339,6 +354,7 @@ final class CT_Woo_Order_Ingest
             $location = $this->locker_location_context($locker_location_code);
 
             return [
+                'mapping_issue' => $mapping_issue,
                 'route_code' => $location['route_code'],
                 'route_name' => $location['route_name'],
                 'fulfillment_method_code' => 'locker_pickup',
@@ -352,6 +368,7 @@ final class CT_Woo_Order_Ingest
         }
 
         return [
+            'mapping_issue' => $mapping_issue,
             'route_code' => 'standard_delivery',
             'route_name' => 'Standard delivery',
             'fulfillment_method_code' => 'provider_delivery',
@@ -362,6 +379,21 @@ final class CT_Woo_Order_Ingest
             'locker_location_code' => null,
             'locker_location_label' => null,
         ];
+    }
+
+    private function legacy_store_pickup_code(WC_Order $order): ?string
+    {
+        foreach ((array) $order->get_items('shipping') as $item) {
+            if (! is_object($item) || ! method_exists($item, 'get_method_title')) {
+                continue;
+            }
+            $title = strtolower(trim((string) $item->get_method_title()));
+            if (preg_match('/^(?:shift (?:one|two) - )?(lekki|surulere)(?: store| lagos)? pick ?up(?:$| \()/u', $title, $match)) {
+                return $match[1] . '_store';
+            }
+        }
+
+        return null;
     }
 
     private function pickup_location_context(?string $location_code): array

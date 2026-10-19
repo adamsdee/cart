@@ -135,8 +135,8 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ghcr.io/adminbuybetter/cart-titan-api:${{ env.IMAGE_TAG }}
-            ghcr.io/adminbuybetter/cart-titan-api:staging-latest
+            ghcr.io/buybetterltd/cart-titan-api:${{ env.IMAGE_TAG }}
+            ghcr.io/buybetterltd/cart-titan-api:staging-latest
 
       - name: Build and push Cart Titan web image
         id: build_web
@@ -149,8 +149,8 @@ jobs:
           build-args: |
             VITE_CART_TITAN_API_URL=/api
           tags: |
-            ghcr.io/adminbuybetter/cart-titan-web:${{ env.IMAGE_TAG }}
-            ghcr.io/adminbuybetter/cart-titan-web:staging-latest
+            ghcr.io/buybetterltd/cart-titan-web:${{ env.IMAGE_TAG }}
+            ghcr.io/buybetterltd/cart-titan-web:staging-latest
 
   deploy:
     runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
@@ -243,8 +243,8 @@ jobs:
         run: |
           set -euo pipefail
           ssh -i "${{ steps.ssh.outputs.identity }}" -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new "${CART_TITAN_USER}@${CART_TITAN_HOST}" "
-            export CART_TITAN_API_IMAGE='ghcr.io/adminbuybetter/cart-titan-api:${IMAGE_TAG}'
-            export CART_TITAN_WEB_IMAGE='ghcr.io/adminbuybetter/cart-titan-web:${IMAGE_TAG}'
+            export CART_TITAN_API_IMAGE='ghcr.io/buybetterltd/cart-titan-api:${IMAGE_TAG}'
+            export CART_TITAN_WEB_IMAGE='ghcr.io/buybetterltd/cart-titan-web:${IMAGE_TAG}'
             export CART_TITAN_BUILD_GIT_SHA='${BUILD_GIT_SHA}'
             export CART_TITAN_FEZ_BOOKING_WORKER_ENABLED='false'
             export CART_TITAN_BUILD_TIMESTAMP_UTC='$(date -u +%Y-%m-%dT%H:%M:%SZ)'
@@ -277,9 +277,9 @@ jobs:
             printf '%s observed repo digests:\n%s\n' "$service" "$repo_digests"
           }
 
-          verify_service cart-titan-api "ghcr.io/adminbuybetter/cart-titan-api:${IMAGE_TAG}" "${API_DIGEST}"
-          verify_service cart-titan-fez-booking "ghcr.io/adminbuybetter/cart-titan-api:${IMAGE_TAG}" "${API_DIGEST}"
-          verify_service cart-titan-web "ghcr.io/adminbuybetter/cart-titan-web:${IMAGE_TAG}" "${WEB_DIGEST}"
+          verify_service cart-titan-api "ghcr.io/buybetterltd/cart-titan-api:${IMAGE_TAG}" "${API_DIGEST}"
+          verify_service cart-titan-fez-booking "ghcr.io/buybetterltd/cart-titan-api:${IMAGE_TAG}" "${API_DIGEST}"
+          verify_service cart-titan-web "ghcr.io/buybetterltd/cart-titan-web:${IMAGE_TAG}" "${WEB_DIGEST}"
           EOF
 
       - name: Public smoke checks
