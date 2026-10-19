@@ -14,6 +14,7 @@ from app.domain.workflow import TERMINAL_ORDER_STATUSES
 from app.models.operations import DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation, OrderOperationLine, Provider, ProviderAssignment
 from app.models.resolutions import PaymentTransactionSnapshot
 from app.repositories.operations import get_order_operation_by_source
+from app.services.zero_value_approval import approval_snapshot, has_approved_exception, normalize_charges
 from app.services.service_levels import canonical_service_level_code
 from app.services.source_reconciliation import fetch_source_reconciliation_envelope
 
@@ -77,7 +78,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     source_terminal_status = _source_terminal_order_status(payload=payload, envelope=envelope)
     current_status = source_terminal_status or ("needs_reconciliation" if reconciliation_block_reasons else "needs_printing")
     occurred_at = _parse_datetime(payload.get("occurred_at") or envelope.get("occurred_at"))
-    payment_state = _normalize_payment_state(payload.get("payment_state")) or "cleared"
+    payment_state = _normalize_payment_state(payload.get("payment_state")) or ("pending" if order_total > 0 and line_total <= 0 else "cleared")
     area = _resolve_delivery_area(db, store_code=store_code, delivery_area_code=delivery_area_code)
     if state_code is None and area is not None:
         state_code = area.state_code
@@ -114,6 +115,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         order_total_amount=order_total,
         checkout_delivery_charge_amount=checkout_delivery_charge,
         reconciliation_block_reasons=reconciliation_block_reasons,
+        source_charge_breakdown=normalize_charges(payload.get("commercial_charges")),
         odoo_sale_order_ref=_text_or_none(payload.get("odoo_sale_order_ref")),
         odoo_delivery_ref=_text_or_none(payload.get("odoo_delivery_ref")),
         placed_at=occurred_at,
@@ -187,6 +189,8 @@ def _update_existing_operation_from_ymir(
 ) -> None:
     updated = False
     mapping_reasons = _fulfillment_mapping_reasons(payload, operation=operation)
+    previous_approval = operation.approved_zero_value_exception
+    approved_facts = operation.zero_value_exception_snapshot
     occurred_at = _parse_datetime(payload.get("occurred_at") or envelope.get("occurred_at"))
     raw_line_items = _normalize_line_items(payload.get("line_items"))
     line_items = _positive_quantity_line_items(raw_line_items)
@@ -215,7 +219,7 @@ def _update_existing_operation_from_ymir(
             else incoming_line_total + (incoming_checkout_delivery_charge or operation.checkout_delivery_charge_amount or Decimal("0"))
         ),
     )
-    if incoming_reasons and not existing_has_valid_snapshot:
+    if incoming_reasons and not existing_has_valid_snapshot and not line_items and not (previous_approval and "line_items" not in payload):
         _hold_for_source_reconciliation(
             db,
             operation=operation,
@@ -344,6 +348,14 @@ def _update_existing_operation_from_ymir(
         operation.latest_operational_event_at = occurred_at
         updated = True
 
+    if previous_approval and not line_items and incoming_order_total is not None:
+        operation.order_total_amount = incoming_order_total
+        updated = True
+
+    if "commercial_charges" in payload:
+        operation.source_charge_breakdown = normalize_charges(payload["commercial_charges"])
+        updated = True
+
     if line_items:
         line_total = _replace_operation_lines(db, operation=operation, line_items=line_items)
         operation.order_total_amount = (
@@ -354,11 +366,23 @@ def _update_existing_operation_from_ymir(
         if incoming_checkout_delivery_charge is not None:
             operation.checkout_delivery_charge_amount = incoming_checkout_delivery_charge
         next_reasons = _commercial_reconciliation_block_reasons(
-            raw_line_items=line_items,
+            raw_line_items=raw_line_items,
             line_items=line_items,
             line_total=line_total,
             order_total=operation.order_total_amount,
         )
+        if previous_approval:
+            db.flush()
+            current_lines = db.query(OrderOperationLine).filter_by(order_operation_id=operation.id).all()
+            unchanged = approved_facts is not None and approved_facts == approval_snapshot(operation, current_lines)
+            # Legacy approvals had no evidence snapshot; preserve only their original all-zero scope.
+            legacy_zero = approved_facts is None and operation.order_total_amount == 0 and not mapping_reasons
+            if (unchanged or legacy_zero) and has_approved_exception(operation):
+                next_reasons = [reason for reason in next_reasons if reason not in {"missing_positive_line_total", "zero_order_total"}]
+            else:
+                operation.approved_zero_value_exception = False
+                next_reasons.append("free_goods_approval_requires_review")
+                db.add(FulfillmentEvent(order_operation_id=operation.id, event_type="zero_value_exception_invalidated", actor_type="system", actor_ref="ymir_ingest", note="Order facts or required payment changed after free-goods approval."))
         next_reasons += mapping_reasons
         operation.reconciliation_block_reasons = next_reasons
         if next_reasons:
@@ -382,7 +406,7 @@ def _update_existing_operation_from_ymir(
                     )
                 )
             operation.is_actionable = (
-                operation.payment_state == "cleared" and operation.current_status not in TERMINAL_ORDER_STATUSES
+                (operation.payment_state == "cleared" or has_approved_exception(operation)) and operation.current_status not in TERMINAL_ORDER_STATUSES
             )
         updated = True
 
@@ -396,6 +420,17 @@ def _update_existing_operation_from_ymir(
         )
         or updated
     )
+    if previous_approval and operation.approved_zero_value_exception and not line_items:
+        current_lines = db.query(OrderOperationLine).filter_by(order_operation_id=operation.id).all()
+        changed = (approved_facts is not None and approved_facts != approval_snapshot(operation, current_lines)) or ("line_items" in payload)
+        if changed or not has_approved_exception(operation):
+            operation.approved_zero_value_exception = False
+            db.add(FulfillmentEvent(order_operation_id=operation.id, event_type="zero_value_exception_invalidated", actor_type="system", actor_ref="ymir_ingest", note="Order facts or required payment changed after free-goods approval."))
+    if previous_approval and not operation.approved_zero_value_exception:
+        operation.approved_zero_value_exception = False
+        reasons = list(dict.fromkeys([*(operation.reconciliation_block_reasons or []), "free_goods_approval_requires_review"]))
+        _hold_for_source_reconciliation(db, operation=operation, reasons=reasons, occurred_at=occurred_at)
+        updated = True
     if mapping_reasons:
         reasons = list(dict.fromkeys([*(operation.reconciliation_block_reasons or []), *mapping_reasons]))
         _hold_for_source_reconciliation(db, operation=operation, reasons=reasons, occurred_at=occurred_at)
@@ -1091,6 +1126,10 @@ def _commercial_reconciliation_block_reasons(
         reasons.append("missing_line_items")
     if not _has_positive_quantity_line(line_items):
         reasons.append("missing_positive_quantity_line_items")
+    if line_items and any(_decimal_or_zero(row.get("quantity")) <= 0 for row in raw_line_items):
+        reasons.append("invalid_line_quantity")
+    if (order_total > 0 and line_total <= 0 and any(row.get("unit_price") in (None, "") for row in line_items)) or any(_decimal_or_zero(row.get("unit_price")) < 0 for row in raw_line_items):
+        reasons.append("invalid_line_amount")
     if line_total <= 0:
         reasons.append("missing_positive_line_total")
     if order_total <= 0:
@@ -1099,6 +1138,7 @@ def _commercial_reconciliation_block_reasons(
 
 
 SOURCE_RECONCILIATION_REASON_LABELS = {
+    "free_goods_approval_requires_review": "The order changed after free-goods approval; an authorized reviewer must check it again.",
     "fulfillment_mapping_requires_review": "Shipping selection is missing or conflicts with the saved locker. Review the source order before booking.",
     "missing_line_items": "No order line items were received from Woo.",
     "missing_positive_quantity_line_items": "No item on the order has a quantity greater than zero.",

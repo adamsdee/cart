@@ -136,6 +136,8 @@ final class CT_Woo_Order_Ingest
                 'source_order_status' => method_exists($order, 'get_status') ? $this->normalize_string($order->get_status()) : null,
                 'source_ingest_context' => $context,
                 'currency_code' => $order->get_currency(),
+                'total' => method_exists($order, 'get_total') ? $order->get_total() : null,
+                'commercial_charges' => $this->commercial_charges($order),
                 'payment_state' => $order->is_paid() ? 'cleared' : 'pending',
                 'is_actionable' => $order->is_paid(),
                 'store_code' => $this->normalize_string($order->get_meta('_ct_store_code', true) ?: $this->settings->get('store_code')),
@@ -169,7 +171,7 @@ final class CT_Woo_Order_Ingest
                     'email' => $order->get_billing_email(),
                     'phone' => $order->get_billing_phone(),
                 ],
-                'line_items' => array_map(
+                'line_items' => array_values(array_map(
                     static function (WC_Order_Item_Product $item): array {
                         $product = $item->get_product();
 
@@ -183,7 +185,7 @@ final class CT_Woo_Order_Ingest
                         ];
                     },
                     $order->get_items('line_item')
-                ),
+                )),
                 'consult_recommendation_attribution' => $this->build_consult_attribution($order),
                 'quote_snapshot' => $snapshot,
             ],
@@ -225,6 +227,20 @@ final class CT_Woo_Order_Ingest
                 wc_get_logger()->error($exception->getMessage(), ['source' => 'cart-titan-woo', 'context' => $context . '_consult_convert']);
             }
         }
+    }
+
+    private function commercial_charges(WC_Order $order): ?array
+    {
+        foreach (['get_shipping_total', 'get_total_fees', 'get_total_tax'] as $method) {
+            if (! method_exists($order, $method)) {
+                return null;
+            }
+        }
+        return [
+            'shipping' => (string) $order->get_shipping_total(),
+            'fees' => (string) $order->get_total_fees(),
+            'tax' => (string) $order->get_total_tax(),
+        ];
     }
 
     private function build_consult_attribution(WC_Order $order): ?array

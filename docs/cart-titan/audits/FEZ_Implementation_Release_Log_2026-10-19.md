@@ -19,3 +19,12 @@ CT-022.3 approval, CT-022.4 Cart detail, CT-022.5 provider contract and CT-022.6
 Implementation candidate: reuse the submission ledger; queue with QC/Woo transactions; claim/commit before HTTP; preserve the manual endpoint through the same executor; quarantine uncertainty without blind retries; verify a supplied existing reference against the exact order marker before linking. Cart detail shows the outcome and provides permission-controlled request/verification actions. No raw carrier collection codes are stored in new booking receipts.
 
 User approved the exact two-test additions in `outputs/fez-implementation-20261019/proposed-existing-test-additions.patch`. Those additions were applied exactly: pending/no-HTTP checks and a committed-work drain before original assertions. All original assertions remain. Newly added tests from this implementation were extended for queued execution. Local validation: 40 targeted API tests including PostgreSQL concurrency/crash/migration checks; 103 web tests and production build. Full CI and deployed-image checks remain required.
+
+
+## Batch 3 — free merchandise with paid delivery
+
+Reuse the existing zero-value exception permission, reason, note and audit event. The source relay now supplies actual order total plus shipping/fees/tax and serializes Woo item IDs as a JSON list. Missing free-item price or payment evidence cannot imply approval. An explicit approval can release zero-priced merchandise only when payment is cleared and those verified charges explain the entire total. The order-detail control shows these facts to authorized reviewers. No prices, payment flags or shipment history are fabricated.
+
+Two nullable order columns preserve source charges and the approved facts. Unchanged replays retain approval and packing progress; changed items, currency, charges or payment revoke it. Printing, picking and QC reject a changed approved snapshot. Existing fully waived exceptions remain supported. FEZ still blocks zero declared merchandise value until provider acceptance is established; commercial approval does not bypass that independent requirement.
+
+New files cover API/UI, PostgreSQL/SQLite migration and Woo charge forwarding. No existing test file is edited in this batch. A deployed-image fixture exercises approval, print, unchanged replay and payment revocation in memory with network access disabled. Local verification: 122 targeted API tests, 109 web tests, web production build and 16 Woo scripts. Full release gates will be recorded below.
