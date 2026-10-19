@@ -38,3 +38,11 @@ Required release evidence: full PR suites with PostgreSQL/Redis, staging deploym
 After deployment, any operational repair must freshly re-read the 27 previously confirmed ABC candidates, preserve status/cancellation, prices, items, payment, provider references and existing QC/handover history, and record a mapping-only audit event. Do not bulk replay completed orders. Keep the 222 historical disagreements, three conflicting checkout records, 101 metadata-limited records and 11 financial discrepancies outside automatic repair.
 
 Local evidence: `outputs/cart-fulfillment-repair-20261019/`. The separate read-only incident-depth report remains the source for the candidate population and historical attribution.
+
+## Deployment namespace correction
+
+The repository was transferred to `Buybetterltd` while the deployment workflows and runtime fallback image names still referred to `ghcr.io/adminbuybetter`. Staging run `39285192921` passed its API/web/Woo test jobs, then failed publishing the API image: `permission_denied: The requested installation does not exist`.
+
+Updated the staging and production image tags, their expected-image checks, and the runtime compose fallback names to `ghcr.io/buybetterltd/cart-titan-{api,web}`. Existing image tag/SHA checks, full suites, worker settings and deployment sequence remain intact. This changes the registry destination for this repository; it does not change application behavior or other systems. Re-run staging on the new commit before production. No privileged token workaround or direct live patch is used.
+
+GitHub also reported an Actions/Pages/Webhooks incident starting at 15:49 UTC on 19 October. Its API reports remain queued after runner jobs finish; preserve direct runner evidence and do not mistake the stale status for test execution failure. https://www.githubstatus.com/incidents/8tzbpcnl75jp

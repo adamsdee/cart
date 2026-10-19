@@ -17,7 +17,7 @@ services:
     command: ["redis-server", "--save", "", "--appendonly", "no"]
 
   cart-titan-api:
-    image: ${CART_TITAN_API_IMAGE:-ghcr.io/adminbuybetter/cart-titan-api:prod-latest}
+    image: ${CART_TITAN_API_IMAGE:-ghcr.io/buybetterltd/cart-titan-api:prod-latest}
     container_name: cart-titan-api
     restart: unless-stopped
     env_file:
@@ -37,7 +37,7 @@ services:
       - ymir_internal
 
   cart-titan-notification-handoff:
-    image: ${CART_TITAN_API_IMAGE:-ghcr.io/adminbuybetter/cart-titan-api:prod-latest}
+    image: ${CART_TITAN_API_IMAGE:-ghcr.io/buybetterltd/cart-titan-api:prod-latest}
     container_name: cart-titan-notification-handoff
     restart: unless-stopped
     command: ["python", "-m", "app.cli.notification_handoff"]
@@ -57,7 +57,7 @@ services:
       - ymir_internal
 
   cart-titan-fez-booking:
-    image: ${CART_TITAN_API_IMAGE:-ghcr.io/adminbuybetter/cart-titan-api:prod-latest}
+    image: ${CART_TITAN_API_IMAGE:-ghcr.io/buybetterltd/cart-titan-api:prod-latest}
     container_name: cart-titan-fez-booking
     restart: unless-stopped
     command: ["python", "-m", "app.cli.fez_booking"]
@@ -79,7 +79,7 @@ services:
       - ymir_internal
 
   cart-titan-web:
-    image: ${CART_TITAN_WEB_IMAGE:-ghcr.io/adminbuybetter/cart-titan-web:prod-latest}
+    image: ${CART_TITAN_WEB_IMAGE:-ghcr.io/buybetterltd/cart-titan-web:prod-latest}
     container_name: cart-titan-web
     restart: unless-stopped
     depends_on:
