@@ -74,6 +74,9 @@ final class CT_Woo_Order_Ingest
 
     private function send_order_ingest(WC_Order $order, string $context): void
     {
+        if (in_array($order->get_status(), ['shipped', 'completed'], true) && $order->get_meta('_ct_fulfillment_reflected_status') === $order->get_status()) {
+            return; // Cart owns this fulfillment event; do not replay it back.
+        }
         try {
             $response = $this->client->ingest_order($this->build_ingest_payload($order, $context));
             $this->persist_ingest_response($order, $response);

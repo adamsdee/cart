@@ -104,6 +104,15 @@ lines = [line for line in path.read_text().splitlines() if not line.startswith(k
 path.write_text("\n".join([*lines, key + sys.argv[2]]) + "\n")
 PYCONFIG
 
+# The release pipeline opts production into the verified Woo bridge only.
+python3 - "$STACK_ENV" "${CART_TITAN_WOO_FULFILLMENT_SYNC_ENABLED:-false}" <<'PYWOO'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+key = "CART_TITAN_WOO_FULFILLMENT_SYNC_ENABLED="
+lines = [line for line in path.read_text().splitlines() if not line.startswith(key)]
+path.write_text("\n".join([*lines, key + sys.argv[2]]) + "\n")
+PYWOO
+
 echo "==> applying cart titan runtime stack"
 compose up -d --remove-orphans --pull never
 

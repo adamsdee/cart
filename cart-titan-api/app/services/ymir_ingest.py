@@ -34,7 +34,7 @@ class YmirSourceReconciliationRetryResult:
     block_reasons: list[str]
 
 
-def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, bool]:
+def ingest_ymir_normalized_order(db: Session, envelope: dict, *, commit: bool = True, update_existing: bool = True) -> tuple[UUID, bool]:
     payload = envelope.get("payload") or {}
     external_order_id = str(payload.get("external_order_id") or envelope["external_id"])
     storefront_code = str(envelope.get("source_system") or "ymir")
@@ -42,7 +42,9 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         OrderOperation.storefront_code == storefront_code, OrderOperation.external_order_ref == external_order_id,
     ).with_for_update().execution_options(populate_existing=True))
     if existing is not None:
-        _update_existing_operation_from_ymir(db, operation=existing, payload=payload, envelope=envelope)
+        if not update_existing:
+            return existing.id, False
+        _update_existing_operation_from_ymir(db, operation=existing, payload=payload, envelope=envelope, commit=commit)
         return existing.id, False
 
     try:
@@ -187,7 +189,8 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     if reconciliation_block_reasons and not _fulfillment_mapping_reasons(payload):
         _attempt_auto_source_reconciliation(db, operation=operation, occurred_at=occurred_at)
     _maybe_auto_submit_fez_from_woo_completed(db, operation=operation, payload=payload, envelope=envelope)
-    db.commit()
+    if commit:
+        db.commit()
     return operation.id, True
 
 

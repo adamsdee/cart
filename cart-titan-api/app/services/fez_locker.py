@@ -598,8 +598,7 @@ def _advance_from_fez_status(db: Session, *, operation: OrderOperation, normaliz
     previous_status = operation.current_status
     operation.current_status = "pickup_completed"
     operation.latest_operational_event_at = datetime.now(UTC)
-    db.add(
-        FulfillmentEvent(
+    event = FulfillmentEvent(
             order_operation_id=operation.id,
             event_type="fez_locker_pickup_completed",
             from_status=previous_status,
@@ -608,4 +607,18 @@ def _advance_from_fez_status(db: Session, *, operation: OrderOperation, normaliz
             actor_ref=actor_ref,
             note="FEZ confirmed customer locker pickup.",
         )
+    db.add(event)
+    db.flush()
+    from app.services.woo_fulfillment_sync import enqueue_milestone
+    enqueue_milestone(db, operation, event)
+    # Verified locker collection owns the same feedback handoff as store collection.
+    from app.services.operations import _require_operation_context
+    from app.services.order_feedback import request_order_feedback_notification
+    from app.services.token_auth import AuthContext
+    request_order_feedback_notification(
+        db, context=_require_operation_context(db, operation.id),
+        route=db.get(FulfillmentRoute, operation.route_code),
+        trigger_event_type="pickup_completed",
+        auth=AuthContext(user_id=0, email=actor_ref, name="FEZ", provider_code="fez", role_codes=(), permissions=frozenset()),
+        provider=None, defer=True,
     )

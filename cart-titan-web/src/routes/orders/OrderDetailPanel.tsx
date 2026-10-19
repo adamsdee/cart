@@ -285,7 +285,8 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const detailQuery = useQuery({
     queryKey: ["orders", orderId, "detail"],
     queryFn: () => api<OrderDetail>(`/orders/${orderId}`),
-    refetchInterval: (query) => query.state.data?.notification_handoffs?.some((row) => row.status !== "accepted") ? 10000 : false,
+    refetchInterval: (query) => query.state.data?.notification_handoffs?.some((row) => row.status !== "accepted")
+      || ["pending", "sending", "retrying"].includes(query.state.data?.woo_fulfillment_sync?.status || "") ? 10000 : false,
   });
   const workflowEligibilityQuery = useQuery({
     queryKey: ["workflow-eligibility", orderId, detailQuery.dataUpdatedAt],
@@ -635,6 +636,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
         <span className="ct-card-state-pill ct-pill-blue">{statusLabel(detail.current_status)}</span>
       </div>
       {renderFulfillmentSummary()}
+      {detail.woo_fulfillment_sync ? <div className="ct-detail-note"><strong>Woo status: {detail.woo_fulfillment_sync.status === "updated" ? "Updated" : detail.woo_fulfillment_sync.status === "needs_attention" ? "Needs attention" : "Pending"}</strong><p>{titleCase(detail.woo_fulfillment_sync.target_status)}{detail.woo_fulfillment_sync.last_error ? ` · ${detail.woo_fulfillment_sync.last_error}` : ""}</p>{["needs_attention", "retrying"].includes(detail.woo_fulfillment_sync.status) && (can("provider_status.update") || can("pickup.collection.record")) ? <button type="button" className="dub-button dub-button-outline" disabled={actionMutation.isPending} onClick={() => postAction(`/deliveries/${detail.id}/retry-woo-sync`, {})}>Retry Woo update</button> : null}</div> : null}
       <ReturnReceipt orderId={detail.id} available={Boolean(detail.can_receive_return) && can("provider_status.update")} />
       <Waybill key={detail.id} orderId={detail.id} assignment={detail.assignments?.[0]} canEdit={can("provider.assign") || can("provider_status.update")} />
       <FezBookingStatus reconcile={can("provider.assign") && routeKind === "logistics" ? (reference, note) => postAction(`/deliveries/${detail.id}/fez-locker/reconcile`, { provider_reference: reference, note }) : undefined} detail={detail} refresh={() => { void detailQuery.refetch(); }} submit={can("provider.assign") && routeKind === "logistics" ? () => postAction(`/deliveries/${detail.id}/fez-locker/submit`, { note: "Manual FEZ booking requested from order detail" }) : undefined} busy={actionMutation.isPending || detailQuery.isFetching} />
