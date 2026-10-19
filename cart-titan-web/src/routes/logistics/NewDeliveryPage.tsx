@@ -61,7 +61,11 @@ export function NewDeliveryPage() {
         title="New delivery"
         copy="Find an existing paid POS sale and add its delivery destination."
         actions={
-          <Link className="dub-button dub-button-secondary" to="/logistics">
+          <Link
+            className="dub-button dub-button-secondary"
+            style={{ textDecoration: "none" }}
+            to="/logistics"
+          >
             Back to Logistics
           </Link>
         }
@@ -135,7 +139,12 @@ export function NewDeliveryPage() {
                   <tr key={line.source_line_id}>
                     <td>
                       {line.name}
-                      <small className="row-subtitle">{line.sku}</small>
+                      <small
+                        className="row-subtitle"
+                        style={{ display: "block" }}
+                      >
+                        {line.sku}
+                      </small>
                     </td>
                     <td>{line.quantity}</td>
                     <td>{Number(line.line_total).toLocaleString("en-NG")}</td>
@@ -171,7 +180,7 @@ export function NewDeliveryPage() {
                 });
               }}
             >
-              <h3>Delivery destination</h3>
+              <h3 className="detail-form-span">Delivery destination</h3>
               <label>
                 Purchase origin
                 <select name="origin" defaultValue="walk-in">
@@ -228,11 +237,19 @@ export function NewDeliveryPage() {
                   </button>
                 </p>
               ) : null}
-              <label>
-                <input required type="checkbox" name="goods" />
+              <label
+                className="detail-form-span"
+                style={{ display: "flex", alignItems: "center", gap: 8 }}
+              >
+                <input
+                  required
+                  type="checkbox"
+                  name="goods"
+                  style={{ width: "auto", minHeight: 0, margin: 0 }}
+                />
                 The goods are still at BuyBetter and need delivery
               </label>
-              <p className="muted">
+              <p className="muted detail-form-span">
                 The receipt total stays unchanged. Use the existing payment
                 process if a separate delivery charge is due.
               </p>
@@ -241,7 +258,7 @@ export function NewDeliveryPage() {
                   {create.error.message}
                 </p>
               ) : null}
-              <div>
+              <div className="detail-form-actions detail-form-actions-span">
                 <button
                   className="dub-button"
                   disabled={
