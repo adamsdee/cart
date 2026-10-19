@@ -1,7 +1,7 @@
 # Cart Titan FEZ booking repair and reliability Wayfinder
 
 Date: 19 October 2026
-Status: scope reviewed; execution tickets prepared; no implementation/deployment claimed.
+Status: implementation complete; production deployment verified. Historical planning details below are retained for traceability.
 Parent: [CT-022](../tickets/CT-022-fez-booking-repair-and-reliability.md)
 
 ## Destination
@@ -12,9 +12,9 @@ An approved Abuja locker selection reaches the correct FEZ locker. Legitimate fr
 
 ## Baseline and workspace
 
-Start implementation from freshly fetched main, currently `ba464aa886c226388ce96b34dc062e60c917a0be`. Production is `f91ceeedd20fd08751420683816741fdda8d139c`; staging is `206e073c199f00d8260c114745abcede461865c3`. Their application trees match; main adds documentation. Recheck actual live build and any newer commits before each batch.
+Initial implementation baseline was freshly fetched main `ba464aa886c226388ce96b34dc062e60c917a0be`. Production is `f91ceeedd20fd08751420683816741fdda8d139c`; staging is `206e073c199f00d8260c114745abcede461865c3`. Their application trees match; main adds documentation. Recheck actual live build and any newer commits before each batch.
 
-Use an isolated worktree. Do not deploy the old `cart-titan` checkout or merge the temporary `codex/cart-fez-autopsy-20261018` workflow branch. This planning branch starts from main and contains documentation only. The old root FEZ Wayfinder reused CT-019, which now names settlement work in Cart; CT-022 avoids that collision.
+Use an isolated worktree. Do not deploy the old `cart-titan` checkout or merge the temporary `codex/cart-fez-autopsy-20261018` workflow branch. Implementation used separate worktrees from that baseline and incorporated each newer main release. The old root FEZ Wayfinder reused CT-019, which now names settlement work in Cart; CT-022 avoids that collision.
 
 ## Priorities and dependencies
 
@@ -23,11 +23,11 @@ P0 = immediate parcel investigation/recovery. P1 = prevent new failures and esta
 | Ticket | Operational outcome | Priority / type | Can start / dependency |
 |---|---|---|---|
 | [CT-022.1](../tickets/CT-022.1-reconcile-affected-fez-parcels.md) | Reconcile existing references and recover only genuinely missing bookings | P0 / HITL for parcel facts | Read-only reconciliation now; writes depend on exact parcel evidence and applicable code fixes |
-| [CT-022.2](../tickets/CT-022.2-preserve-approved-locker-selection.md) | Prevent approved Abuja locker orders becoming ordinary delivery | P1 / AFK | Ready |
-| [CT-022.3](../tickets/CT-022.3-approve-free-goods-with-paid-shipping.md) | Fulfill approved free goods without inventing a product price or bypassing payment | P1 / AFK | Code ready; actual FEZ creation for this case requires the relevant CT-022.5 declared-value finding |
-| [CT-022.4](../tickets/CT-022.4-show-truthful-fez-booking-status.md) | Show booking reference and actionable reason in existing Woo/Cart surfaces | P1 / AFK | Ready; test missing-metadata display together with CT-022.2 |
-| [CT-022.5](../tickets/CT-022.5-verify-fez-reconciliation-contract.md) | Establish what FEZ guarantees before retrying uncertain bookings | P1 / evidence-led | Discovery ready; sandbox/FEZ evidence may be needed |
-| [CT-022.6](../tickets/CT-022.6-durable-fez-booking-and-safe-recovery.md) | Save booking intent durably and recover failures without duplicate bookings | P1 / conditional AFK | CT-022.5 reconciliation decision; CT-022.4 truthful pending/unknown display; integrate .2/.3 current eligibility |
+| [CT-022.2](../tickets/CT-022.2-preserve-approved-locker-selection.md) | Prevent approved Abuja locker orders becoming ordinary delivery | P1 / AFK | Released; see release record |
+| [CT-022.3](../tickets/CT-022.3-approve-free-goods-with-paid-shipping.md) | Fulfill approved free goods without inventing a product price or bypassing payment | P1 / AFK | Released; real zero-value FEZ creation remains gated |
+| [CT-022.4](../tickets/CT-022.4-show-truthful-fez-booking-status.md) | Show booking reference and actionable reason in existing Woo/Cart surfaces | P1 / AFK | Released together with .2 and .6 |
+| [CT-022.5](../tickets/CT-022.5-verify-fez-reconciliation-contract.md) | Establish what FEZ guarantees before retrying uncertain bookings | P1 / evidence-led | Decision implemented; sandbox/provider guarantees remain open |
+| [CT-022.6](../tickets/CT-022.6-durable-fez-booking-and-safe-recovery.md) | Save booking intent durably and recover failures without duplicate bookings | P1 / conditional AFK | Released with unknown-outcome quarantine and exact-reference verification |
 
 AFK means implementation is sufficiently specified to proceed autonomously within the user's existing authorization. It does not waive tests or evidence dependencies. HITL in .1 concerns facts only an operator/parcel record may establish; it does not reopen already granted deployment authorization. No messages to staff or FEZ are authorized by these tickets.
 
@@ -70,10 +70,14 @@ Checkout prices, currency/naira units, fees, payment verification, inventory and
 - .6 additionally proves concurrent QC/manual/Woo triggers, provider rejection, timeout before/after acceptance, crash boundaries, lease recovery, stale acknowledgement and no DB lock held during network I/O. Mock transport; use real isolated PostgreSQL for races.
 - Staging FEZ auto-submit is enabled in the recorded baseline. Use isolated provider endpoints/fixtures and controlled notification sinks; staging alone is not isolation. Production verification is read-only.
 - Promote the reviewed release through normal pipelines; compare the final merged source/artifact to the staged candidate if merge SHAs differ. Run the necessary gates on any final artifact and record runtime SHA, health and deployment digests. No direct live patches.
-- Roll back application/Woo packages to their immediately preceding verified releases. Retain audit and pending submission data. If a reliability worker is introduced, stop claims safely; do not run an old synchronous creator against unknown/pending work or destructively downgrade the ledger.
+- For FEZ reliability rollback, stop worker claims and retain the API uncertainty guard and audit ledger. Do not restore the earlier synchronous creator over pending/unknown records; use a reviewed forward correction through staging/production. Woo rollback uses the preceding complete verified package.
 
 ## Open findings, not assumed implementation tasks
 
 .5 also verifies provider webhook authentication/registration and the meanings of collected, deposited and delivered. The lack of status events for 542823 does not prove a webhook outage. Open a targeted status-repair ticket only if that audit proves one; start with the existing callback path rather than adding a polling service.
 
 Parcel recovery remains incomplete until current physical/waybill evidence is available for ambiguous later records. A planning document is not a claim that those parcels were recovered.
+
+## Executed sequence and closeout
+
+The actual release sequence was mapping/Woo status, durable booking/Cart status, then free-goods approval/source charges. Each used latest main, PR/CI and staging before production. The [release record](../audits/FEZ_Implementation_Release_Log_2026-10-19.md) owns final commits, test counts, deployment evidence and operational limits. No generic queue framework, unrelated workflow rewrite, table deletion, Odoo change or Ymir FEZ adapter was added. Historical parcel identity, zero declared-value acceptance and callback semantics remain explicit evidence items.
