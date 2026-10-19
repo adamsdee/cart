@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, postJson } from "../../shared/api/client";
-import type { FulfillmentFilter, OrderQueueItem, QueueResponse, ServiceLevelFilter } from "../../shared/api/types";
+import type { OrderQueueItem, QueueResponse } from "../../shared/api/types";
 import { money, dateTime, titleCase } from "../../shared/formatting/format";
 import { PageHeader } from "../../shared/ui/PageHeader";
 import { QueueRail } from "../../shared/ui/QueueRail";
@@ -73,7 +73,7 @@ const downloadCsv = (rows: OrderQueueItem[], filename: string) => {
   URL.revokeObjectURL(url);
 };
 
-type QueueFilterOption = FulfillmentFilter | ServiceLevelFilter;
+type QueueFilterOption = { key: string; label: string; count?: number };
 type BatchAction = {
   label: string;
   disabled?: boolean;
@@ -237,6 +237,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const fulfillment = params.get("fulfillment") || "";
   const serviceLevel = params.get("service_level") || "";
   const routeFilter = params.get("route_filter") || "";
+  const providerFilter = params.get("provider_filter") || "";
   const ownerFilter = params.get("owner_filter") || "";
   const dateFrom = params.get("date_from") || "";
   const dateTo = params.get("date_to") || "";
@@ -267,13 +268,14 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   }, [params, setParams]);
 
   const query = useQuery({
-    queryKey: [config.queryKey, bucket, search, fulfillment, serviceLevel, routeFilter, ownerFilter, dateFrom, dateTo, limit, offset],
+    queryKey: [config.queryKey, bucket, search, fulfillment, serviceLevel, routeFilter, providerFilter, ownerFilter, dateFrom, dateTo, limit, offset],
     queryFn: () => {
       const requestParams = new URLSearchParams({ bucket, limit: String(limit), offset: String(offset) });
       if (search) requestParams.set("search", search);
       if (fulfillment) requestParams.set("fulfillment", fulfillment);
       if (serviceLevel) requestParams.set("service_level", serviceLevel);
       if (routeFilter) requestParams.set("route_filter", routeFilter);
+      if (providerFilter) requestParams.set("provider_filter", providerFilter);
       if (ownerFilter) requestParams.set("owner_filter", ownerFilter);
       if (dateFrom) requestParams.set("date_from", dateFrom);
       if (dateTo) requestParams.set("date_to", dateTo);
@@ -300,7 +302,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     return () => window.clearTimeout(timeoutId);
   }, [params, search, searchDraft, setParams]);
 
-  useEffect(() => { setSelected(new Set()); }, [kind, bucket, search, fulfillment, serviceLevel, routeFilter, ownerFilter, dateFrom, dateTo, offset, limit]);
+  useEffect(() => { setSelected(new Set()); }, [kind, bucket, search, fulfillment, serviceLevel, routeFilter, providerFilter, ownerFilter, dateFrom, dateTo, offset, limit]);
 
   const printMutation = useMutation({
     mutationFn: async ({ ids, packingSlipFormat = "letter" }: { ids: string[]; packingSlipFormat?: PackingSlipFormat }) => {
@@ -388,6 +390,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
         <div>
           <strong>{row.external_order_ref}</strong>
           <p className="row-subtitle">{row.customer_name}</p>
+          {row.placed_at ? <p className="row-subtitle">Placed {new Date(row.placed_at).toLocaleDateString("en-NG", { timeZone: "Africa/Lagos", day: "numeric", month: "short", year: "numeric" })}</p> : null}
         </div>
       ),
     },
@@ -487,7 +490,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                     onChange={(event) => { setSelected(new Set()); setSearchDraft(event.target.value); }}
                     placeholder={
                       kind === "logistics"
-                        ? "Search delivery, customer, route, or channel"
+                        ? "Search delivery, customer, waybill, or route"
                         : kind === "finance"
                           ? "Search order, customer, or payment reference"
                           : "Search order, customer, channel, or route"
@@ -523,6 +526,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                     onChange={(next) => setRouteState({ route_filter: next, offset: 0 })}
                   />
                 ) : null}
+                {kind !== "finance" ? <FilterDropdown label="Carrier" value={providerFilter} filters={queueData.provider_filters || []} onChange={next => setRouteState({ provider_filter: next, offset: 0 })} /> : null}
                 <DateFilterDropdown
                   dateFrom={dateFrom}
                   dateTo={dateTo}

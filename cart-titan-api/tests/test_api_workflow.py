@@ -687,7 +687,7 @@ def test_print_mark_picked_and_mark_ready_flow_moves_between_queues() -> None:
         assert [row["event_type"] for row in timeline.json()] == ["qc_passed", "order_picked", "slip_printed"]
 
 
-def test_qc_pass_requires_different_actor_from_printer_or_picker() -> None:
+def test_qc_pass_rejects_actor_who_printed_and_picked() -> None:
     with _build_session() as session:
         operation = _seed_foundation(session)
         processor = _client_with_seed(session)
@@ -700,7 +700,7 @@ def test_qc_pass_requires_different_actor_from_printer_or_picker() -> None:
 
         blocked = processor.post(f"/orders/{operation.id}/mark-ready", json={"qc_note": "self check"})
         assert blocked.status_code == 409
-        assert blocked.json()["detail"] == "QC must be completed by someone who did not print or pick this order"
+        assert blocked.json()["detail"] == "QC must be completed by someone who did not pick this order"
 
 
 def test_order_processing_lead_can_qc_order_picked_by_another_processor() -> None:

@@ -125,6 +125,7 @@ final class CT_Woo_Order_Ingest
                 $fulfillment['service_level_code'],
                 $this->normalize_string($order->get_meta('_ct_coverage_code', true))
             );
+        $created = method_exists($order, 'get_date_created') ? $order->get_date_created() : null;
 
         return [
             'external_id' => 'woo_order:' . $order->get_id(),
@@ -133,6 +134,7 @@ final class CT_Woo_Order_Ingest
             'occurred_at' => gmdate('c'),
             'payload' => [
                 'external_order_id' => (string) $order->get_id(),
+                'placed_at' => $created instanceof DateTimeInterface ? $created->format(DATE_ATOM) : null,
                 'source_order_status' => method_exists($order, 'get_status') ? $this->normalize_string($order->get_status()) : null,
                 'source_ingest_context' => $context,
                 'currency_code' => $order->get_currency(),

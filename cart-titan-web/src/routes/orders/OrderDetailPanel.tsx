@@ -31,6 +31,7 @@ import { useAuth } from "../../shared/auth/AuthContext";
 import { getPrintBlockReason, getPrintReadiness, openPackingSlipPdf, type PackingSlipFormat } from "../../shared/orders/packingSlips";
 import { CloseableDetails } from "../../shared/ui/CloseableDetails";
 import { FreeGoodsApproval } from "./FreeGoodsApproval";
+import { Waybill } from "./Waybill";
 import { FezBookingStatus } from "./FezBookingStatus";
 import { FulfillmentCorrectionNote } from "./FulfillmentCorrectionNote";
 
@@ -90,6 +91,7 @@ const statusLabels: Record<string, string> = {
 const statusLabel = (status: string) => statusLabels[status] || titleCase(status);
 
 const timelineEventLabels: Record<string, string> = {
+  waybill_recorded: "Waybill saved",
   checkout_fulfillment_corrected: "Fulfillment corrected from checkout",
   slip_printed: "Slip printed",
   order_picked: "Marked picked",
@@ -631,6 +633,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
         <span className="ct-card-state-pill ct-pill-blue">{statusLabel(detail.current_status)}</span>
       </div>
       {renderFulfillmentSummary()}
+      <Waybill orderId={detail.id} assignment={detail.assignments?.[0]} canEdit={can("provider.assign") || can("provider_status.update")} />
       <FezBookingStatus reconcile={can("provider.assign") && routeKind === "logistics" ? (reference, note) => postAction(`/deliveries/${detail.id}/fez-locker/reconcile`, { provider_reference: reference, note }) : undefined} detail={detail} refresh={() => { void detailQuery.refetch(); }} submit={can("provider.assign") && routeKind === "logistics" ? () => postAction(`/deliveries/${detail.id}/fez-locker/submit`, { note: "Manual FEZ booking requested from order detail" }) : undefined} busy={actionMutation.isPending || detailQuery.isFetching} />
     </section>
   );

@@ -126,6 +126,7 @@ export type OrderQueueItem = {
   order_total_amount: string | number;
   checkout_delivery_charge_amount?: string | number | null;
   latest_operational_event_at: string;
+  placed_at?: string | null;
   latest_provider_code?: string | null;
   latest_provider_name?: string | null;
   latest_provider_reference?: string | null;
@@ -143,6 +144,7 @@ export type QueueResponse = {
   fulfillment_filters: FulfillmentFilter[];
   service_level_filters?: ServiceLevelFilter[];
   route_filters?: ServiceLevelFilter[];
+  provider_filters?: { key: string; label: string }[];
   items: OrderQueueItem[];
   total: number;
   limit: number;

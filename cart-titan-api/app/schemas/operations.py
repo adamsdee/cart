@@ -47,6 +47,7 @@ class OrderQueueItem(BaseModel):
     order_total_amount: Decimal
     checkout_delivery_charge_amount: Decimal | None
     latest_operational_event_at: datetime
+    placed_at: datetime | None = None
     latest_provider_code: str | None
     latest_provider_name: str | None = None
     latest_provider_reference: str | None
@@ -61,12 +62,18 @@ class OrderQueueItem(BaseModel):
     sla_target_at: datetime | None = None
 
 
+class QueueProviderFilter(BaseModel):
+    key: str
+    label: str
+
+
 class OrderQueueResponse(BaseModel):
     buckets: list[QueueBucketSummary]
     active_bucket: str
     fulfillment_filters: list[FulfillmentFilterSummary]
     service_level_filters: list[FulfillmentFilterSummary] = []
     route_filters: list[FulfillmentFilterSummary] = []
+    provider_filters: list[QueueProviderFilter] = []
     items: list[OrderQueueItem]
     total: int
     limit: int
@@ -536,6 +543,13 @@ class ProviderAssignmentRequest(BaseModel):
     provider_mode: str | None = None
     estimated_delivery_cost_amount: Decimal | None = None
     note: str | None = None
+
+
+class WaybillRequest(BaseModel):
+    assignment_id: UUID
+    reference: str = Field(min_length=1, max_length=255)
+    expected_reference: str | None = Field(default=None, max_length=255)
+    note: str | None = Field(default=None, max_length=1000)
 
 
 class HandoverRequest(BaseModel):
