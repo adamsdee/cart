@@ -289,6 +289,7 @@ class OrderDetailResponse(BaseModel):
     payment_snapshots: list[PaymentSnapshotResponse]
     provider_order_submissions: list[ProviderOrderSubmissionResponse] = []
     notification_handoffs: list[dict] = []
+    can_receive_return: bool = False
     print_batch_ids: list[UUID]
     feedback: OrderFeedbackSummaryResponse | None = None
 
@@ -543,6 +544,12 @@ class ProviderAssignmentRequest(BaseModel):
     provider_mode: str | None = None
     estimated_delivery_cost_amount: Decimal | None = None
     note: str | None = None
+
+
+class ReturnReceiptRequest(BaseModel):
+    physically_received: Literal[True]
+    condition: Literal["intact", "damaged", "items_missing"]
+    reason: str = Field(min_length=1, max_length=1000)
 
 
 class WaybillRequest(BaseModel):

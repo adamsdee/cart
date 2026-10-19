@@ -33,3 +33,32 @@ def record_waybill(db: Session, *, auth: AuthContext, order_id: UUID, assignment
         actor_type="user", actor_ref=auth.email,
         note=f"{assignment.provider_code}: {current or 'Not recorded'} → {reference}. {(note or '').strip()}"))
     db.commit()
+
+
+def can_receive_return(context) -> bool:
+    return context.operation.current_status in {"returned", "delivery_exception"} and any(
+        row.handover_mode == "provider_dispatch" and row.handover_party_type == "provider"
+        and row.handover_status == "completed" for row in context.handovers
+    )
+
+
+def receive_return(db: Session, *, auth: AuthContext, order_id: UUID,
+                   physically_received: bool, condition: str, reason: str) -> None:
+    from sqlalchemy import select
+    from app.services.operations import _transition_operation
+
+    reason = reason.strip()
+    if physically_received is not True or not reason or condition not in {"intact", "damaged", "items_missing"}:
+        raise HTTPException(status_code=422, detail="Confirm physical receipt, parcel condition and the return reason")
+    context = _require_operation_context(db, order_id, lock=True)
+    note = f"Received back at BuyBetter. Condition: {condition.replace('_', ' ')}. Reason: {reason}"
+    prior = db.scalar(select(FulfillmentEvent).where(FulfillmentEvent.order_operation_id == order_id,
+        FulfillmentEvent.event_type == "returned_parcel_received"))
+    if prior:
+        if context.operation.current_status == "returned_complete" and prior.note == note:
+            return
+        raise HTTPException(status_code=409, detail="This parcel already has a return receipt. Review its audit history.")
+    if not can_receive_return(context):
+        raise HTTPException(status_code=409, detail="A dispatched parcel must be reported returned or in a delivery exception before recording its receipt")
+    _transition_operation(db, context.operation, "returned_complete", "returned_parcel_received", auth.email, note)
+    db.commit()
