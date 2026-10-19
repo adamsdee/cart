@@ -2,6 +2,8 @@
 
 A carrier's “terminal pickup” label could override the customer's saved delivery selection and classify the order as Lekki store pickup. Woo 0.1.30 introduced this behavior by carrying an old repository fallback into the then-current live package; 0.1.32 still contained it. Order 543285 also exposed two pre-existing Cart ingest weaknesses: obsolete pickup fields survived explicit delivery corrections, and a contradictory incoming route could overwrite the correction.
 
+**Release complete:** the targeted fix is deployed to staging and production, Woo 0.1.33 is active, and all 27 confirmed ABC mappings have been independently verified after correction. Existing test files remain unchanged.
+
 ## Targeted change
 
 Woo 0.1.33 reads the saved checkout mode, falling back to the saved quote when metadata is absent. Shipping titles recover only recognized legacy BuyBetter store/locker locations when there is no saved mode. A generic carrier “pickup” title never selects Lekki. Conflicting saved modes or a delivery choice accompanied by an explicit local-store shipping line require review.
@@ -48,3 +50,31 @@ The repository was transferred to `Buybetterltd` while the deployment workflows 
 Updated the staging and production image tags, their expected-image checks, and the runtime compose fallback names to `ghcr.io/buybetterltd/cart-titan-{api,web}`. Existing image tag/SHA checks, full suites, worker settings and deployment sequence remain intact. This changes the registry destination for this repository; it does not change application behavior or other systems. Re-run staging on the new commit before production. No privileged token workaround or direct live patch is used.
 
 GitHub also reported an Actions/Pages/Webhooks incident starting at 15:49 UTC on 19 October. Its API reports remain queued after runner jobs finish; preserve direct runner evidence and do not mistake the stale status for test execution failure. https://www.githubstatus.com/incidents/8tzbpcnl75jp
+
+## Verified release and operational recovery
+
+| Gate / artifact | Verified result |
+| --- | --- |
+| [PR #20](https://github.com/Buybetterltd/cart-titan/pull/20) | Merged through the normal PR path. Final candidate `8070349c2bdeb0ba1db8490c198a4ff80d14c636`; production merge `623b5bec0d8770f6a88267b140b767850fb44f46`. Their complete trees matched before promotion. |
+| [Full PR regression](https://github.com/Buybetterltd/cart-titan/actions/runs/39287467564) | **484 API tests and 109 frontend tests passed**, with no failures or skips. PostgreSQL and Redis checks ran against disposable CI services. |
+| [Woo compatibility](https://github.com/Buybetterltd/cart-titan/actions/runs/39287467718) | **17 PHP test scripts passed**. Baseline test files and assertions were not edited. |
+| [Staging release](https://github.com/Buybetterltd/cart-titan/actions/runs/39287487891) | Final candidate deployed; full suites, image checks, public quote/pricing smoke and isolated FEZ/free-goods/checkout runtime checks passed. FEZ booking worker remained disabled in staging. |
+| [Production release](https://github.com/Buybetterltd/cart-titan/actions/runs/39288975735) | Merge commit deployed; full suites and all runtime checks passed. Public API reports the expected SHA. API contract remains `cart-titan-2026-08-04.1`. |
+| Woo 0.1.33 package | Built from merged main. All **13 installed runtime files** match the manifest. Six existing orders retained exactly the same totals, shipping charges, currencies and quote IDs across installation. |
+| Native Woo verification | WooCommerce **11.2.1**, PHP **8.2.34**. Unsaved fixtures passed delivery precedence, both FEZ lockers and free-goods checks. No customer orders were created or outbound requests made by the fixtures. |
+| Live source verification | The installed plugin produced standard delivery, no local pickup/locker destination, ABC provider and extended service for all **27 real source orders**, with their original totals and merchandise counts. Payload construction was read-only; orders were not replayed. |
+
+Package SHA-256: `9e0c705a2121957a015def1075933b6a86db1fe8065c2fe8d2562c47a3ec859c`.
+
+The 27-order source choices were freshly confirmed in Woo before repair. The production plan used row identity, expected current mapping, source state/area/service, last-update timestamp and a fingerprint of every non-mapping order field plus related records. It required the expected deployed build and source evidence less than ten minutes old. Changed records would be skipped, not overwritten.
+
+- [Read-only production plan](https://github.com/Buybetterltd/cart-titan/actions/runs/39289922509): 27 eligible records.
+- [First correction](https://github.com/Buybetterltd/cart-titan/actions/runs/39290444217): 543285 corrected, followed by an independent read. It remains **Ready**, payment cleared and actionable, with **five items**, **₦66,847.42 total**, **₦6,500 delivery charge**, and no processing block.
+- [Remaining batch](https://github.com/Buybetterltd/cart-titan/actions/runs/39290787499): 26 corrected; 543285 already correct and left unchanged.
+- [Independent final readback](https://github.com/Buybetterltd/cart-titan/actions/runs/39291124927): all **27** have `standard_delivery` with null pickup code and label. All 27 non-mapping fingerprints still match the pre-repair snapshot, including payment, quantities, prices, addresses, provider references, QC/handover records, notification records and earlier fulfillment history. Status distribution remains **25 needs_printing, one ready, one cancelled_complete**.
+
+Only `route_code`, `pickup_location_code` and `pickup_location_label` were corrected, plus the normal row update timestamp. Each changed order received the existing `checkout_fulfillment_corrected` audit event, with actor `authorized_fulfillment_recovery_20261019`, recorded before/after values and an unchanged status transition. No complete source orders were replayed, prices reset, parcels booked or customer/staff messages sent by this repair.
+
+The earlier historical disagreements, contradictory checkout choices, metadata-limited orders and shipping-charge discrepancies remain outside this bounded correction. The 27 repaired records include pre-cleanup drift; the repair does not identify the exact historical writer or attribute every record to the 18 October release.
+
+Final evidence directory in the shared workspace: `/Users/kamsi/Downloads/odoo1/outputs/cart-fulfillment-repair-20261019/`. Key files: `api-focused-final.xml`, `baseline-test-preservation.txt`, CI logs/gate receipts, `woo-0.1.33-manifest.json`, `woo-0.1.33-live-deployment.json`, `woo-live-cohort-proof.json`, `repair-plan-final/inspect.json`, `repair-first/first.json`, `repair-remaining/remaining.json`, `repair-final-check/inspect.json`, `order-543285-after.json`, and `final-verification.json`.
