@@ -10,7 +10,7 @@ Recovery uses a staff-supplied existing FEZ reference and a read-only provider l
 
 No new real FEZ parcel was created for this investigation. A usable isolated FEZ sandbox account has not been established. Free merchandise therefore remains blocked from real automated FEZ booking until declared-value acceptance is verified; its commercial approval and printing are separate. A value is never fabricated.
 
-Webhook configuration/registration is not inferred from absent events. Existing `Delivered` normalization is retained, not newly asserted as proof of locker collection. Additional callback configuration evidence remains to be recorded; no speculative registration or polling job was added.
+Webhook configuration/registration is not inferred from absent events. Existing `Delivered` normalization is retained, not newly asserted as proof of locker collection. The 19 October read-only audit confirmed webhook secrets are configured in production and staging. No events attributed to `fez_webhook` were found; provider registration/delivery and deposit-versus-collection semantics remain unverified. No speculative registration or polling job was added.
 
 ## Implementation and operational scope
 
