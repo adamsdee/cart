@@ -68,6 +68,12 @@ foreach (['Apo', 'Maitama'] as $place) {
     $p = $payload([], 'AP Filling Station, ' . $place);
     $check($p['route_code'] === 'abuja_fez_locker_pickup' && $p['locker_location_code'] === 'abuja_' . strtolower($place) . '_ap_locker' && $p['fulfillment_mapping_issue'] === null, 'FEZ locker recovery is preserved');
 }
+foreach ([['mode' => 'store_pickup', 'pickup_location_code' => 'surulere_store', 'service_level_code' => 'pickup'], ['mode' => 'locker_pickup', 'locker_location_code' => 'abuja_apo_ap_locker', 'service_level_code' => 'locker', 'provider_hint' => 'fez']] as $choice) {
+    $p = $payload(['_ct_quote_snapshot_json' => json_encode(['option' => $choice])], 'Saved checkout selection');
+    $check($p['fulfillment_mode'] === $choice['mode'] && $p['fulfillment_mapping_issue'] === null, 'Quote-only store and FEZ locker choices remain valid');
+    $field = $choice['mode'] === 'store_pickup' ? 'pickup_location_code' : 'locker_location_code';
+    $check($p[$field] === $choice[$field], 'Quote-only destination remains exact');
+}
 $p = $payload([], 'ABC Logistics Terminal Pickup (5-7 working days)');
 $check($p['route_code'] === 'standard_delivery', 'Carrier pickup without metadata cannot default to a BuyBetter store');
 $p = $payload($meta + ['_ct_pickup_location_code' => 'lekki_store'], 'ABC Logistics Terminal Pickup (5-7 working days)');

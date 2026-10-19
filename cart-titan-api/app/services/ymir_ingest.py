@@ -35,6 +35,7 @@ class YmirSourceReconciliationRetryResult:
 
 def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, bool]:
     payload = envelope.get("payload") or {}
+    checkout_mode = _validate_checkout_fulfillment(payload)
     external_order_id = str(payload.get("external_order_id") or envelope["external_id"])
     storefront_code = str(envelope.get("source_system") or "ymir")
     existing = get_order_operation_by_source(db, storefront_code=storefront_code, external_order_ref=external_order_id)
@@ -47,6 +48,8 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     fulfillment_method_code = _text_or_none(payload.get("fulfillment_method_code"))
     pickup_location_code = _text_or_none(payload.get("pickup_location_code") or payload.get("locker_location_code"))
     pickup_location_label = _text_or_none(payload.get("pickup_location_label") or payload.get("locker_location_label"))
+    if checkout_mode == "delivery":
+        pickup_location_code = pickup_location_label = None
     _ensure_route(
         db,
         route_code=route_code,
@@ -187,6 +190,7 @@ def _update_existing_operation_from_ymir(
     allow_auto_reconcile: bool = True,
     commit: bool = True,
 ) -> None:
+    checkout_mode = _validate_checkout_fulfillment(payload)
     updated = False
     mapping_reasons = _fulfillment_mapping_reasons(payload, operation=operation)
     previous_approval = operation.approved_zero_value_exception
@@ -271,6 +275,9 @@ def _update_existing_operation_from_ymir(
     fulfillment_method_code = _text_or_none(payload.get("fulfillment_method_code"))
     pickup_location_code = _text_or_none(payload.get("pickup_location_code") or payload.get("locker_location_code"))
     pickup_location_label = _text_or_none(payload.get("pickup_location_label") or payload.get("locker_location_label"))
+    clear_pickup = checkout_mode == "delivery" and not mapping_reasons
+    if clear_pickup:
+        pickup_location_code = pickup_location_label = None
     if route_code and not mapping_reasons:
         _ensure_route(
             db,
@@ -282,10 +289,10 @@ def _update_existing_operation_from_ymir(
         if operation.route_code != route_code:
             operation.route_code = route_code
             updated = True
-    if not mapping_reasons and pickup_location_code and operation.pickup_location_code != pickup_location_code:
+    if not mapping_reasons and (pickup_location_code or clear_pickup) and operation.pickup_location_code != pickup_location_code:
         operation.pickup_location_code = pickup_location_code
         updated = True
-    if not mapping_reasons and pickup_location_label and operation.pickup_location_label != pickup_location_label:
+    if not mapping_reasons and (pickup_location_label or clear_pickup) and operation.pickup_location_label != pickup_location_label:
         operation.pickup_location_label = pickup_location_label
         updated = True
 
@@ -335,7 +342,11 @@ def _update_existing_operation_from_ymir(
         "delivery_postcode": delivery_address.get("postcode"),
         "delivery_country": delivery_address.get("country"),
     }.items():
-        if value and getattr(operation, field_name) != value:
+        explicit_optional_clear = (
+            (field_name == "delivery_address_line_2" and "address_2" in delivery_address)
+            or (field_name == "delivery_postcode" and "postcode" in delivery_address)
+        )
+        if (value or explicit_optional_clear) and getattr(operation, field_name) != value:
             setattr(operation, field_name, value)
             updated = True
 
@@ -441,6 +452,34 @@ def _update_existing_operation_from_ymir(
         db.commit()
     if allow_auto_reconcile and not mapping_reasons and operation.current_status == "needs_reconciliation":
         _attempt_auto_source_reconciliation(db, operation=operation, occurred_at=occurred_at)
+
+
+def _validate_checkout_fulfillment(payload: dict) -> str | None:
+    """Reject contradictory choices before a replay can mutate an existing order."""
+    snapshot = payload.get("quote_snapshot")
+    option = snapshot.get("option") if isinstance(snapshot, dict) else None
+    modes = {_text_or_none(payload.get("fulfillment_mode"))}
+    if isinstance(option, dict):
+        modes.add(_text_or_none(option.get("mode")))
+    modes.discard(None)
+    if not modes:
+        return None  # Older partial envelopes remain compatible.
+    method_mode = {
+        "provider_delivery": "delivery",
+        "store_pickup": "store_pickup",
+        "locker_pickup": "locker_pickup",
+    }.get(payload.get("fulfillment_method_code"))
+    route_mode = {
+        "standard_delivery": "delivery",
+        "lekki_pickup": "store_pickup",
+        "surulere_pickup": "store_pickup",
+        "lekki_locker_pickup": "locker_pickup",
+        "abuja_fez_locker_pickup": "locker_pickup",
+    }.get(payload.get("route_code"))
+    modes.update(mode for mode in (method_mode, route_mode) if mode)
+    if len(modes) != 1:
+        raise YmirOrderIngestValidationError("fulfillment choices conflict with the saved checkout selection")
+    return modes.pop()
 
 
 def _fulfillment_mapping_reasons(payload: dict, *, operation: OrderOperation | None = None) -> list[str]:
@@ -1283,7 +1322,7 @@ def _infer_coverage_code(area: DeliveryArea | None) -> str | None:
     return None
 
 
-def _resolve_delivery_address_snapshot(payload: dict) -> dict[str, str]:
+def _resolve_delivery_address_snapshot(payload: dict) -> dict[str, str | None]:
     for key in ("shipping_address", "billing_address"):
         candidate = payload.get(key)
         if not isinstance(candidate, dict):
@@ -1291,5 +1330,6 @@ def _resolve_delivery_address_snapshot(payload: dict) -> dict[str, str]:
         snapshot = {field: _text_or_none(candidate.get(field)) for field in ("address_1", "address_2", "city", "state", "postcode", "country")}
         cleaned = {field: value for field, value in snapshot.items() if value}
         if cleaned:
+            cleaned.update({field: snapshot[field] for field in ("address_2", "postcode") if field in candidate})
             return cleaned
     return {}

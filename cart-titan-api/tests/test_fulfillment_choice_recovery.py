@@ -1,9 +1,14 @@
 """Checkout corrections survive both Woo ingest and normalized-source replay."""
 from copy import deepcopy
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from app.api.dependencies import get_db
+from app.api.routes.ingest import router
 from app.models import FulfillmentEvent, FulfillmentRoute, OrderOperation, OrderOperationLine, Provider, ProviderAssignment, ProviderOrderSubmission
 from app.models.operations import NotificationHandoff, QualityCheck
 from app.services.ymir_ingest import ingest_ymir_normalized_order, YmirOrderIngestValidationError
@@ -110,3 +115,65 @@ def test_first_ingest_cannot_create_wrong_route_from_conflicting_checkout():
         with pytest.raises(YmirOrderIngestValidationError, match="fulfillment"):
             ingest_ymir_normalized_order(db, data)
         assert db.query(OrderOperation).count() == 0
+
+
+@pytest.mark.parametrize("bad_field", ["route_code", "fulfillment_method_code", "fulfillment_mode"])
+def test_individual_route_method_or_mode_conflict_is_rejected_before_mutation(seeded, bad_field):
+    db, op = seeded
+    data = source()
+    data["payload"][bad_field] = "lekki_pickup" if bad_field == "route_code" else "store_pickup"
+    with pytest.raises(YmirOrderIngestValidationError, match="fulfillment"):
+        ingest_ymir_normalized_order(db, data)
+    assert op.route_code == "standard_delivery"
+    unchanged_facts(db, op)
+
+
+@pytest.mark.parametrize("empty_value", [None, ""])
+def test_quote_only_delivery_clears_explicit_empty_address_fields(seeded, empty_value):
+    db, op = seeded
+    op.pickup_location_code = "lekki_store"
+    op.pickup_location_label = "Lekki Store Pickup"
+    op.delivery_address_line_2 = "Old line"
+    op.delivery_postcode = "Old postcode"
+    db.commit()
+    data = source()
+    data["payload"].pop("fulfillment_mode")
+    data["payload"]["shipping_address"].update(address_2=empty_value, postcode=empty_value)
+    original = deepcopy(data)
+    ingest_ymir_normalized_order(db, data)
+    assert data == original
+    assert op.pickup_location_code is None and op.pickup_location_label is None
+    assert op.delivery_address_line_2 is None and op.delivery_postcode is None
+    unchanged_facts(db, op)
+
+
+def test_omitted_optional_address_fields_survive_complete_delivery_update(seeded):
+    db, op = seeded
+    op.delivery_address_line_2 = "Keep this line"
+    op.delivery_postcode = "Keep this postcode"
+    db.commit()
+    data = source()
+    data["payload"]["shipping_address"].pop("address_2")
+    ingest_ymir_normalized_order(db, data)
+    assert op.delivery_address_line_2 == "Keep this line" and op.delivery_postcode == "Keep this postcode"
+    unchanged_facts(db, op)
+
+
+def test_http_ingest_rejects_conflict_and_accepts_corrected_retry(seeded, monkeypatch):
+    db, op = seeded
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_db] = lambda: db
+    monkeypatch.setattr("app.api.routes.ingest.get_settings", lambda: SimpleNamespace(ymir_ingest_secret="fixture-secret"))
+    data = source()
+    data["occurred_at"] = data["payload"]["occurred_at"]
+    bad = deepcopy(data)
+    bad["payload"].update(route_code="lekki_pickup", fulfillment_mode="store_pickup", fulfillment_method_code="store_pickup")
+    with TestClient(app) as client:
+        response = client.post("/ingest/ymir/orders", json=bad, headers={"X-Cart-Titan-Ingest-Secret": "fixture-secret"})
+        assert response.status_code == 422 and "fulfillment" in response.json()["detail"]
+        assert op.route_code == "standard_delivery"
+        unchanged_facts(db, op)
+        response = client.post("/ingest/ymir/orders", json=data, headers={"X-Cart-Titan-Ingest-Secret": "fixture-secret"})
+        assert response.status_code == 202 and response.json()["status"] == "existing"
+        unchanged_facts(db, op)
