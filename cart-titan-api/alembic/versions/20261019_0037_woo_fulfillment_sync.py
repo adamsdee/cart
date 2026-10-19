@@ -10,6 +10,9 @@ depends_on = None
 
 
 def upgrade():
+    # Fresh databases are bootstrapped from current metadata by revision 0001.
+    if sa.inspect(op.get_bind()).has_table("woo_fulfillment_sync"):
+        return
     op.create_table(
         "woo_fulfillment_sync",
         sa.Column(
@@ -40,4 +43,4 @@ def upgrade():
 
 
 def downgrade():
-    op.drop_table("woo_fulfillment_sync")
+    pass  # Retain acknowledgement evidence across application rollback.
