@@ -177,3 +177,29 @@ def test_http_ingest_rejects_conflict_and_accepts_corrected_retry(seeded, monkey
         response = client.post("/ingest/ymir/orders", json=data, headers={"X-Cart-Titan-Ingest-Secret": "fixture-secret"})
         assert response.status_code == 202 and response.json()["status"] == "existing"
         unchanged_facts(db, op)
+
+
+def test_new_explicitly_flagged_checkout_conflict_remains_visible_for_review():
+    with _build_session() as db:
+        data = source()
+        data["payload"].update(
+            route_code="abuja_fez_locker_pickup", fulfillment_mode="locker_pickup",
+            fulfillment_method_code="locker_pickup", locker_location_code="abuja_apo_ap_locker",
+            service_level_code="locker", provider_hint="fez",
+            fulfillment_mapping_issue="Saved fulfillment mode conflicts with the locker selection.",
+        )
+        oid, created = ingest_ymir_normalized_order(db, data)
+        op = db.get(OrderOperation, oid)
+        assert created and op.current_status == "needs_reconciliation" and not op.is_actionable
+        assert "fulfillment_mapping_requires_review" in op.reconciliation_block_reasons
+        assert db.query(ProviderOrderSubmission).count() == db.query(NotificationHandoff).count() == 0
+
+
+def test_flagged_conflict_cannot_overwrite_an_existing_ready_order(seeded):
+    db, op = seeded
+    data = source()
+    data["payload"].update(route_code="lekki_pickup", fulfillment_mode="store_pickup", fulfillment_method_code="store_pickup", fulfillment_mapping_issue="Conflicting saved choices require review")
+    with pytest.raises(YmirOrderIngestValidationError, match="fulfillment"):
+        ingest_ymir_normalized_order(db, data)
+    assert op.route_code == "standard_delivery"
+    unchanged_facts(db, op)

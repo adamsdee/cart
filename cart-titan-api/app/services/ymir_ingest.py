@@ -35,7 +35,6 @@ class YmirSourceReconciliationRetryResult:
 
 def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, bool]:
     payload = envelope.get("payload") or {}
-    checkout_mode = _validate_checkout_fulfillment(payload)
     external_order_id = str(payload.get("external_order_id") or envelope["external_id"])
     storefront_code = str(envelope.get("source_system") or "ymir")
     existing = get_order_operation_by_source(db, storefront_code=storefront_code, external_order_ref=external_order_id)
@@ -43,6 +42,9 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
         _update_existing_operation_from_ymir(db, operation=existing, payload=payload, envelope=envelope)
         return existing.id, False
 
+    # Keep explicitly flagged new orders visible in the existing review queue.
+    # Updates to an existing order are always validated before any mutation.
+    checkout_mode = None if payload.get("fulfillment_mapping_issue") else _validate_checkout_fulfillment(payload)
     route_code = _text_or_none(payload.get("route_code")) or "standard_delivery"
     route_name = _text_or_none(payload.get("route_name"))
     fulfillment_method_code = _text_or_none(payload.get("fulfillment_method_code"))

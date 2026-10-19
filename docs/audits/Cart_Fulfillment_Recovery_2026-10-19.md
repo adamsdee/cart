@@ -6,7 +6,7 @@ A carrier's “terminal pickup” label could override the customer's saved deli
 
 Woo 0.1.33 reads the saved checkout mode, falling back to the saved quote when metadata is absent. Shipping titles recover only recognized legacy BuyBetter store/locker locations when there is no saved mode. A generic carrier “pickup” title never selects Lekki. Conflicting saved modes or a delivery choice accompanied by an explicit local-store shipping line require review.
 
-Cart validates incoming mode, saved quote mode, recognized route and fulfillment method before any order mutation. Contradictory full envelopes return the existing validation response (HTTP 422). Correct delivery updates clear obsolete pickup code/label. Explicitly empty optional address line 2/postcode clears those values; omitted fields in partial updates preserve existing values.
+Cart validates incoming mode, saved quote mode, recognized route and fulfillment method before mutating an existing order. Contradictory full envelopes return the existing validation response (HTTP 422). A new order explicitly flagged by the adapter for fulfillment review retains the existing non-actionable review queue behavior; an unflagged contradictory new envelope is rejected. Correct delivery updates clear obsolete pickup code/label. Explicitly empty optional address line 2/postcode clears those values; omitted fields in partial updates preserve existing values.
 
 This is consistency validation, not a general timestamp/version system. Old envelopes without a saved mode or quote remain compatible. We do not claim to reject every stale payload or identify the exact historical request that overwrote 543285.
 
@@ -24,6 +24,8 @@ New files:
 - `deploy/hetzner/scripts/verify_fulfillment_runtime.py`: deployed image verification using only an in-memory database and blocked network. Added to the existing shared staging/production healthcheck.
 
 All baseline test files and assertions remain unchanged. Before the implementation, the new PHP script reported 13 failures and seven of the initial eight API cases failed. The targeted implementation made those tests pass. Additional tests strengthen the boundary without relaxing any baseline assertions.
+
+A final compatibility test reproduced the previous behavior for a new FEZ order explicitly flagged for mapping review: it must stay visible and non-actionable in `needs_reconciliation`. The initial strict validator rejected it outright. Restricted the exception to creation of explicitly flagged review orders and added a paired test proving that a flagged contradictory replay still cannot mutate an existing Ready order. There are 17 new API cases in the final candidate.
 
 The existing Woo release gate already discovers every `*-test.php`; API CI already discovers every `test_*.py`. PR, staging and production workflows therefore run this coverage automatically. The added runtime check tests the running API image after deployment.
 
