@@ -1156,6 +1156,7 @@ def get_overdue_summary(db: Session, *, auth: AuthContext) -> dict:
 
 def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailResponse:
     from app.services.notification_handoff import list_notification_handoffs
+    from app.services.logistics_records import can_receive_return
     context = get_order_operation_context(db, order_operation_id)
     if context is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="order operation not found")
@@ -1298,6 +1299,7 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
         ],
         print_batch_ids=context.print_batch_ids,
         notification_handoffs=list_notification_handoffs(db, operation.id),
+        can_receive_return=can_receive_return(context),
         feedback=get_order_feedback_summary(db, order_operation_id=operation.id),
     )
 
@@ -2413,6 +2415,8 @@ def add_provider_status_update(
     commit: bool = True,
 ) -> UUID:
     context = _require_operation_context(db, order_operation_id, lock=True)
+    if context.operation.current_status == "returned_complete":
+        raise HTTPException(status_code=409, detail="Parcel receipt is complete; provider updates cannot reopen it")
     assignment = next((candidate for candidate in context.assignments if candidate.id == provider_assignment_id), None)
     if assignment is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="provider assignment not found")

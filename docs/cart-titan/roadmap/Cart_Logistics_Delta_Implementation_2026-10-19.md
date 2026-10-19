@@ -45,3 +45,9 @@ Record each implementation commit, exact staged/production revision, full test t
 Implemented CT-020.1–3. Only existing-test changes are the expressly approved QC assertion wording and test name. New regressions cover current carrier history, finance filtering, stale-waybill review, original purchase time, Lagos midnight in both PDF formats and queues, and picker independence after rework. Added pypdf to development dependencies solely to inspect generated PDFs.
 
 Local full frontend: 113 passed and production build passed. All 18 standalone Woo test scripts passed on local PHP. Initial local API suite: 468 passed, 24 PostgreSQL skips, two Redis setup errors because no disposable Redis was configured; this is not an accepted release gate. Full CI with PostgreSQL/Redis is required before merge. Focused final API regressions: 15 passed. Standards/spec reviews caught finance filter and stale-form recovery inconsistencies; both corrected with regression coverage.
+
+### Batch 2: physical carrier return receipts
+
+Implemented CT-020.4 using the existing Returned queue and fulfillment events. Existing logistics status-update permission is required. Capture parcel condition, return reason and explicit physical receipt; server supplies actor/time. A completed carrier handover and return/exception state are mandatory. Matching retries record once; conflicting corrections require review. Provider updates cannot reopen a received return. The source-processing replay guard now preserves returned_complete and source ingest takes the same order lock to avoid racing physical actions. No payments, inventory, refunds, carrier bookings or notifications are created by receipt.
+
+New tests cover receipt validation and roles, duplicate/racing submissions, commercial-fact preservation, source replay and form reset when changing parcel. Both review axes completed; the replay and form-reuse findings were fixed. Existing tests unchanged in this batch.

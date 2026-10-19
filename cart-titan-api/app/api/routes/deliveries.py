@@ -20,8 +20,9 @@ from app.schemas.operations import (
     StatusNoteRequest,
     WorkflowMutationResponse,
     WaybillRequest,
+    ReturnReceiptRequest,
 )
-from app.services.logistics_records import record_waybill
+from app.services.logistics_records import record_waybill, receive_return
 from app.services.fez_locker import submit_fez_locker_order, reconcile_fez_booking
 from app.services.operations import (
     add_provider_status_update,
@@ -51,6 +52,17 @@ def save_waybill(
 ) -> WorkflowMutationResponse:
     record_waybill(db, auth=auth, order_id=order_operation_id, **payload.model_dump())
     return WorkflowMutationResponse(status="waybill_saved", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/receive-return", response_model=WorkflowMutationResponse)
+def receive_returned_parcel(
+    order_operation_id: UUID,
+    payload: ReturnReceiptRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("provider_status.update")),
+) -> WorkflowMutationResponse:
+    receive_return(db, auth=auth, order_id=order_operation_id, **payload.model_dump())
+    return WorkflowMutationResponse(status="returned_complete", order_operation_id=order_operation_id)
 
 
 @router.get("", response_model=OrderQueueResponse)

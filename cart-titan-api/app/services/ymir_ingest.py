@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.domain.workflow import TERMINAL_ORDER_STATUSES
@@ -37,7 +38,9 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict) -> tuple[UUID, boo
     payload = envelope.get("payload") or {}
     external_order_id = str(payload.get("external_order_id") or envelope["external_id"])
     storefront_code = str(envelope.get("source_system") or "ymir")
-    existing = get_order_operation_by_source(db, storefront_code=storefront_code, external_order_ref=external_order_id)
+    existing = db.scalar(select(OrderOperation).where(
+        OrderOperation.storefront_code == storefront_code, OrderOperation.external_order_ref == external_order_id,
+    ).with_for_update().execution_options(populate_existing=True))
     if existing is not None:
         _update_existing_operation_from_ymir(db, operation=existing, payload=payload, envelope=envelope)
         return existing.id, False
@@ -556,7 +559,7 @@ def _apply_woo_processing_revival_status(
     source_status = str(payload.get("source_order_status") or payload.get("order_status") or "").strip().lower()
     if source_status != "processing":
         return False
-    if operation.current_status not in TERMINAL_ORDER_STATUSES:
+    if operation.current_status not in TERMINAL_ORDER_STATUSES or operation.current_status == "returned_complete":
         return False
 
     previous_status = operation.current_status

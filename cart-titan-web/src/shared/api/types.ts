@@ -209,6 +209,7 @@ export type ResolutionCase = {
 };
 
 export type OrderDetail = {
+  can_receive_return?: boolean;
   id: string;
   external_order_ref: string;
   storefront_code: string;
