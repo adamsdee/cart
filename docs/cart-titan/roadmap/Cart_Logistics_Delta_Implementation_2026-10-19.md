@@ -1,6 +1,6 @@
 # Cart logistics delta: implementation and design
 
-Status: implementation in progress. Baseline main 8e8efe7; deployed application 623b5be; Woo 0.1.33. Parent CT-020.
+Status: all six tickets implemented and deployed live. Production acceptance passed. The external Odoo staging source-lookup proof remains blocked by the pre-existing unavailable staging hostname, detailed below. Original baseline main 8e8efe7. Parent CT-020.
 
 ## Scope and layout
 
@@ -67,4 +67,48 @@ CT-020.6 persists one current Woo milestone per order with the physical action. 
 
 The only new table is the per-order Woo acknowledgement record; no generic job framework, new carrier API, new payment flow, historical booking replay, or workflow replacement. Existing tests in this batch are unchanged. Added backend source/race/worker/FEZ notification coverage, a focused intake UI test file, and a standalone Woo contract test. Native Woo 11.2.1/PHP 8.2.34 checks used unsaved objects and an isolated temporary InnoDB table: direct and queued email suppressed, stock marker preserved, actual row-lock semantics verified, cancellation wins after lock release, and no live orders/products/messages changed. This verifies native hooks and locking with redirected persistence, not a real customer-order write.
 
-Release order: Ymir PR #123 based on verified live 152df4a through staging and production; approved Woo 0.1.35 full versioned package; final Cart release through staging and production. Cart staging's outbound Woo and FEZ workers remain disabled. All existing regression gates remain enabled. Record final release identities after deployment.
+Release order: Ymir candidate b6e81e12f4c5aac378b5826d6ea3b0912c6d7dd6 based on actual production 7e1ecb55fbe80cc0882e5aa37f39033c1fa05fba through staging and production; approved Woo 0.1.35 full versioned package; final Cart release through staging and production. PR #123 reviewed the bridge, and PR #126 integrated the refreshed release ancestry. The older 152df4a-based release was cancelled before deployment because it would omit newer Zoho/auth and CI changes. Cart staging's outbound Woo and FEZ workers remain disabled. All existing regression gates remain enabled. Final release identities are recorded below.
+
+
+### Final candidate validation
+
+Cart candidate 1b415373164c0f2dd677d4fed4b5c7db43f01575: full PR regression 39339137194, Woo compatibility 39339137112 and staging 39339152104 passed. API: 523 passed, one intentional SQLite-only race skip (the corresponding PostgreSQL case runs). Frontend: 118 passed; production build passed. All 19 Woo standalone scripts passed. The staging build-info endpoint reports the exact candidate and unchanged API contract cart-titan-2026-08-04.1. Browser checks used the deployed staging assets with intercepted synthetic API data at 1440px and 390px: no page errors or horizontal overflow. These checks do not claim a real order was created.
+
+A fresh-schema migration failure caught by CI was fixed in production migration code, with a new upgrade/rollback/re-upgrade regression; no existing migration test was changed. Existing acknowledgement rows survive app rollback.
+
+Ymir's current-live candidate passed 1,367 backend tests on a fresh local PostgreSQL database. Its normal hosted staging and production release gates subsequently passed. The Gaia CI controller failed before runner registration; documented GitHub-hosted routing was enabled with the identical checks. This does not repair the controller. See Ymir's infrastructure record for restoration requirements.
+
+### Changed code and test integrity
+
+Production changes are limited to Cart worklist/waybill/source-date/QC/return/intake/fulfillment services and corresponding routes, schemas and existing UI surfaces; one Woo acknowledgement model/migration; the existing notification worker and deploy flag; Woo purchase-date payload and guarded status-reflection endpoint; and Ymir's read-only POS lookup, fulfillment relay and notification ownership marker. No new checkout, carrier integration, stock or payment workflow was added.
+
+New Cart API test files: test_logistics_worklist.py, test_qc_printer_eligibility.py, test_source_purchase_date.py, test_return_receipt.py, test_delivery_intake.py, test_woo_fulfillment_sync.py and test_woo_sync_migration.py. New frontend files: carrier-worklist.test.tsx, Waybill.test.tsx, ReturnReceipt.test.tsx and NewDeliveryPage.test.tsx. New Woo scripts: order-purchase-date-test.php and fulfillment-reflection-test.php. New Ymir files: test_delivery_sale_lookup.py and test_cart_fulfillment_bridge.py.
+
+Existing test files modified: only the expressly approved QC error wording in test_api_workflow.py and test_bulk_workflow.py and the approved first test rename. No other baseline test was modified, removed or weakened.
+
+
+Ymir release b6e81e12f4c5aac378b5826d6ea3b0912c6d7dd6 is now live: staging 39340026921 and production 39340904203 both passed all gates, including full regression, deployed image identity, remote health and Woo stock protection. The public source-lookup routes on staging and production reject unauthenticated requests. Pre-promotion runtime inventory 39340562881 confirmed the preserved baseline. Strapi, evidence workers and the Ymir web image are outside this backend-only deployment.
+
+
+Woo 0.1.35 was installed as the qualified full package after both Ymir release gates passed. The installer verified all 14 runtime file hashes and preserved shipping/total/currency/quote values on the six sampled existing Woo orders. Package SHA-256: 04f8e13d07402f3a1cd31730600dbe68fe41928f032721113d39307af959772d. No customer order status or carrier booking was changed as a smoke test.
+
+Exact source changes: [Cart implementation diff](https://github.com/Buybetterltd/cart-titan/compare/8e8efe7b494d4c1dedbc15d73f4b4d23a30a91f5...d0512c8ecb2b5dcfdd3ed7a6352ece75dff7cda7) and [Ymir bridge diff against preserved production](https://github.com/Buybetterltd/ymir/compare/7e1ecb55fbe80cc0882e5aa37f39033c1fa05fba...b6e81e12f4c5aac378b5826d6ea3b0912c6d7dd6).
+
+
+### Final live release and acceptance
+
+Cart PR #24 deployed d0512c8ecb2b5dcfdd3ed7a6352ece75dff7cda7 through normal production run [39341893195](https://github.com/Buybetterltd/cart-titan/actions/runs/39341893195). Full API/frontend regressions, builds, image verification and public smoke checks passed. The public build-info endpoint matches the revision; the API contract remains cart-titan-2026-08-04.1. Production desktop/mobile checks of the deployed assets passed with synthetic receipt responses, no page errors or horizontal overflow.
+
+Ymir post-release inventory [39341955340](https://github.com/Buybetterltd/ymir/actions/runs/39341955340) verified all seven expected backend containers on b6e81e1. The six checked web, Strapi and enrichment containers retained their prior identities. Woo remains active at 0.1.35 with the qualified package hash above.
+
+Read-only audit PRs #25 and #26 add actual worker-setting and Cart-to-Ymir-to-Odoo connection checks. Full regression runs 39342026625 and 39343013178 passed. The first audit attempt 39342820377 did not execute the added checks because Docker consumed the SSH shell input; it is explicitly **not acceptance evidence** for those checks. The corrected workflow redirects stdin for commands that do not need it.
+
+Corrected audit [39343031167](https://github.com/Buybetterltd/cart-titan/actions/runs/39343031167): production passed, with Woo and FEZ workers enabled and the read-only source lookup returning the expected not-found response from Odoo. Staging verified both workers disabled, then failed the external source lookup. No assertion was removed or weakened to make this green.
+
+### Outstanding environment limitation
+
+Ymir staging still targets the previously confirmed Odoo hostname adminbuybetter-odoo-develop-35367031.dev.odoo.com. Runtime inventory [39343632814](https://github.com/Buybetterltd/ymir/actions/runs/39343632814) confirms DNS resolves to 0.0.0.0 and TCP is refused. This same outage was documented on 18/19 October in Ymir_Architecture_Execution_2026-10-18.md, before this release. Staging source-lookup acceptance must be rerun after that Odoo environment is restored. Production connectivity does not substitute for this missing staging proof; staging was not pointed at production to bypass it.
+
+The separate Gaia controller failure remains unresolved; Ymir's documented GitHub-hosted fallback runs the unchanged regression/deployment gates. No controller permissions or ownership checks were bypassed. Restore Gaia routing only after its service is repaired and qualified.
+
+Runtime evidence, native Woo proof, installed package manifest, release JSON, browser screenshots and logs are under outputs/cart-logistics-delta-20261019/. Historical parcels are not rebooked or bulk-rewritten as part of this release; Woo reflection follows new verified physical actions.
