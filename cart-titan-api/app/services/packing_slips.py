@@ -353,7 +353,12 @@ def _draw_order_thermal_4x6(
         pickup_location_label=operation.pickup_location_label,
     )
     pickup_address = _pickup_address_lines(operation)
-    area = _title_case(operation.delivery_area_code or "") or _clean_text(operation.delivery_city) or "—"
+    if pickup_address:
+        # Pickup is sorted by its collection site, never a customer's older
+        # delivery city/area retained on the commercial source order.
+        area = _clean_text(operation.pickup_location_label) or service_label
+    else:
+        area = _title_case(operation.delivery_area_code or "") or _clean_text(operation.delivery_city) or "—"
     mode_size = 16 if stringWidth(service_label, bold, 16) <= 160 else 11
     full_mode_lines = _thermal_wrap(service_label, 160, bold, mode_size)
     full_area_lines = _thermal_wrap(area, 46, semibold, 9.495)
@@ -460,7 +465,7 @@ def _draw_order_thermal_4x6(
     fields.extend((value, regular, 7.995, 10.5) for value in address)
     if len(full_mode_lines) > 3:
         fields.append((f"Delivery mode: {service_label}", regular, 7.995, 10.5))
-    if len(full_area_lines) > 3:
+    if len(full_area_lines) > 3 and not pickup_address:
         fields.append((f"Area: {area}", regular, 7.995, 10.5))
     y = 122.25 + extra
     for value, font, size, leading in fields:

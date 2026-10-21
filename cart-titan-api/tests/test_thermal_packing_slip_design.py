@@ -229,9 +229,10 @@ def test_pickup_uses_existing_pickup_address_contract():
         assert "Lekki Store Pickup" in printed
         assert "16B Aliu Animashaun Avenue" in printed
         assert "12 Staging Delivery Street" not in printed
+        assert "Yaba" not in printed
 
 
-@pytest.mark.parametrize("case", ["oversized_item", "oversized_destination"])
+@pytest.mark.parametrize("case", ["oversized_item", "oversized_destination", "oversized_delivery_area"])
 def test_maximum_length_facts_stay_inside_printable_label_bounds(case):
     with _build_session() as db:
         operation = reference_order(db)
@@ -241,13 +242,15 @@ def test_maximum_length_facts_stay_inside_printable_label_bounds(case):
             line.variant_name_snapshot = "W" * 248 + "VAR-END"
             line.sku = "W" * 248 + "SKU-END"
             endings = ("NAME-END", "VAR-END", "SKU-END")
-        else:
+        elif case == "oversized_destination":
             operation.service_level_code = "locker"
             operation.pickup_location_code = "fez_abuja"
             operation.pickup_location_label = "W" * 247 + "SITE-END"
+            endings = ("SITE-END",)
+        else:
             operation.delivery_area_code = "w" * 112 + "AREA-END"
             # Area codes are displayed with separators normalized to spaces.
-            endings = ("SITE-END", "AREAEND")
+            endings = ("AREAEND",)
         db.commit()
         reader = render(db, operation)
         assert len(reader.pages) > 1
