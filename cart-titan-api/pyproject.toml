@@ -47,6 +47,9 @@ cart-titan-verify-storefront-rules = "app.cli.verify_storefront_rules:main"
 where = ["."]
 include = ["app*"]
 
+[tool.setuptools.package-data]
+app = ["assets/fonts/*.ttf", "assets/fonts/*.txt"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
