@@ -259,155 +259,298 @@ def _draw_order(
     )
 
 
+def _thermal_wrap(text: str, width: float, font: str, size: float) -> list[str]:
+    """Wrap every character, including long email addresses and unbroken SKUs."""
+    result: list[str] = []
+    current = ""
+    for word in str(text or "").split():
+        candidate = f"{current} {word}" if current else word
+        if stringWidth(candidate, font, size) <= width:
+            current = candidate
+            continue
+        if current:
+            result.append(current)
+        current = ""
+        for char in word:
+            if current and stringWidth(current + char, font, size) > width:
+                result.append(current)
+                current = ""
+            current += char
+    if current:
+        result.append(current)
+    return result or [""]
+
+
+def _draw_thermal_brand_mark(pdf: canvas.Canvas) -> None:
+    # Vector BB emblem from the approved reference, on a 54-unit artboard.
+    pdf.saveState()
+    pdf.translate(14.25, 432 - 14.25)
+    pdf.scale(22.5 / 54, -22.5 / 54)
+    pdf.setStrokeColor(HexColor("#000000"))
+    pdf.setLineWidth(2)
+    pdf.circle(27, 27, 25.5, stroke=1, fill=0)
+    for x in (15, 33):
+        path = pdf.beginPath()
+        path.moveTo(x, 39)
+        path.lineTo(x, 15)
+        path.lineTo(x + 6, 15)
+        path.curveTo(x + 12.67, 15, x + 12.67, 25, x + 6, 25)
+        path.lineTo(x, 25)
+        path.lineTo(x + 7, 25)
+        path.curveTo(x + 16.33, 25, x + 16.33, 39, x + 7, 39)
+        path.close()
+        pdf.drawPath(path)
+    pdf.restoreState()
+
+
+def _draw_thermal_truck(pdf: canvas.Canvas) -> None:
+    pdf.saveState()
+    pdf.translate(24, 432 - 60.75)
+    pdf.scale(22.5 / 44, -22.5 / 44)
+    pdf.setStrokeColor(HexColor("#ffffff"))
+    pdf.setFillColor(HexColor("#000000"))
+    pdf.setLineWidth(2.2)
+    pdf.setLineJoin(1)
+    pdf.rect(3, 11, 24, 20, stroke=1, fill=0)
+    path = pdf.beginPath()
+    path.moveTo(27, 17)
+    path.lineTo(35, 17)
+    path.lineTo(41, 24)
+    path.lineTo(41, 31)
+    path.lineTo(27, 31)
+    path.close()
+    pdf.drawPath(path)
+    for x in (12, 34):
+        pdf.circle(x, 33, 3.5, stroke=1, fill=1)
+    pdf.restoreState()
+
+
 def _draw_order_thermal_4x6(
     pdf: canvas.Canvas,
     operation: OrderOperation,
     lines,
 ) -> None:
-    page_width, page_height = THERMAL_4X6_PAGE_SIZE
-    margin_x = 5 * mm
-    margin_y = 5 * mm
-    content_width = page_width - (margin_x * 2)
-    top = page_height - margin_y
-    bottom_limit = margin_y + 12 * mm
+    """The approved packingslip.pdf label, in its native 288 x 432 pt frame."""
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
 
+    fonts_dir = Path(__file__).resolve().parent.parent / "assets" / "fonts"
+    for weight in ("Regular", "Medium", "SemiBold", "Bold"):
+        name = f"Jost-{weight}"
+        if name not in pdfmetrics.getRegisteredFontNames():
+            pdfmetrics.registerFont(TTFont(name, str(fonts_dir / f"{name}.ttf")))
+
+    left, right = 14.168, 273.75
+    black, muted, grey = HexColor("#000000"), HexColor("#555555"), HexColor("#999999")
+    regular, semibold, bold = "Jost-Regular", "Jost-SemiBold", "Jost-Bold"
+    qr_payload = _qr_payload_for_order(operation)
     order_date = _format_date(_as_lagos_datetime(operation.placed_at or operation.created_at))
+    external_ref = _clean_text(operation.external_order_ref) or str(operation.id)
     service_label = _service_label(
-        operation.service_level_code,
-        operation.route_code,
-        coverage_code=operation.coverage_code,
-        state_code=operation.state_code,
+        operation.service_level_code, operation.route_code,
+        coverage_code=operation.coverage_code, state_code=operation.state_code,
         pickup_location_code=operation.pickup_location_code,
         pickup_location_label=operation.pickup_location_label,
     )
+    pickup_address = _pickup_address_lines(operation)
+    if pickup_address:
+        # Pickup is sorted by its collection site, never a customer's older
+        # delivery city/area retained on the commercial source order.
+        area = _clean_text(operation.pickup_location_label) or service_label
+    else:
+        area = _title_case(operation.delivery_area_code or "") or _clean_text(operation.delivery_city) or "—"
+    mode_size = 16 if stringWidth(service_label, bold, 16) <= 160 else 11
+    full_mode_lines = _thermal_wrap(service_label, 160, bold, mode_size)
+    full_area_lines = _thermal_wrap(area, 46, semibold, 9.495)
+    mode_lines = full_mode_lines[:3]
+    area_lines = full_area_lines[:3]
+    if len(full_mode_lines) > 3:
+        mode_lines[-1] = _ellipsize_text(mode_lines[-1], max_width=160, font_name=bold, font_size=mode_size, force=True)
+    if len(full_area_lines) > 3:
+        area_lines[-1] = _ellipsize_text(area_lines[-1], max_width=46, font_name=semibold, font_size=9.495, force=True)
     item_count = sum(int(line.quantity_ordered or 0) for line in lines)
+    page_number = 1
 
-    def draw_page_header(page_label: str | None = None) -> float:
-        pdf.setFillColor(TEXT_COLOR)
-        pdf.setFont("Helvetica-Bold", 11)
-        pdf.drawString(margin_x, top - 3 * mm, "BuyBetter")
-        pdf.setFont("Helvetica-Bold", 9.5)
-        pdf.drawString(margin_x, top - 9 * mm, "PACKING SLIP")
+    def text(value, x, baseline, size=7.5, font=regular, color=black, align="left", width=None, tracking=0):
+        value = str(value)
+        if width:
+            measured = stringWidth(value, font, size)
+            if measured > width:
+                size *= width / measured
+        pdf.setFillColor(color)
+        obj = pdf.beginText()
+        obj.setFont(font, size)
+        obj.setCharSpace(tracking)
+        measured = stringWidth(value, font, size) + max(0, len(value) - 1) * tracking
+        if align == "right":
+            x -= measured
+        elif align == "center":
+            x -= measured / 2
+        obj.setTextOrigin(x, 432 - baseline)
+        obj.textOut(value)
+        pdf.drawText(obj)
 
-        external_ref = _clean_text(operation.external_order_ref) or str(operation.id)
-        pdf.setFont("Helvetica-Bold", 14)
-        _draw_fit_text(
-            pdf,
-            f"#{external_ref}",
-            x=margin_x,
-            y=top - 18 * mm,
-            max_width=content_width - 35 * mm,
-            font_name="Helvetica-Bold",
-            font_size=14,
-            min_font_size=9,
-        )
+    def rule(top, color=black):
+        pdf.setFillColor(color)
+        pdf.rect(14.25, 432 - top - .75, 259.5, .75, stroke=0, fill=1)
 
-        _draw_qr(
-            pdf,
-            _qr_payload_for_order(operation),
-            page_width - margin_x - 27 * mm,
-            top - 28 * mm,
-            27 * mm,
-        )
+    def footer():
+        rule(396)
+        text("Thank you for shopping with BuyBetter!", left, 408, 6, semibold)
+        text("Questions? Contact our customer support.", left, 416.25, 6, color=muted)
+        text("100% authentic", right, 408, 6, color=muted, align="right")
+        text("Skincare experts", right, 416.25, 6, color=muted, align="right")
 
-        details = [
-            service_label,
-            order_date,
-            f"{item_count} item{'s' if item_count != 1 else ''}",
-        ]
-        if page_label:
-            details.append(page_label)
-        pdf.setFillColor(MUTED_TEXT_COLOR)
-        pdf.setFont("Helvetica", 7.8)
-        detail_y = top - 25 * mm
-        for detail in details:
-            _draw_fit_text(
-                pdf,
-                detail,
-                x=margin_x,
-                y=detail_y,
-                max_width=content_width - 34 * mm,
-                font_name="Helvetica",
-                font_size=7.8,
-                min_font_size=6.4,
-            )
-            detail_y -= 4 * mm
+    def header():
+        _draw_thermal_brand_mark(pdf)
+        text("BuyBetter", 42.328, 30, 15, "Jost-Medium", tracking=-.225)
+        text("PACKING SLIP", right, 24, 9.495, bold, align="right", tracking=1.125)
+        text(f"#{external_ref}", right, 33.75, 6, semibold, align="right", width=158)
+        pdf.linkURL(qr_payload, (114, 432 - 37, right, 432 - 27), relative=0)
+        rule(43.5)
+        if page_number > 1:
+            # Continuations reserve space for every item rather than repeating
+            # a potentially tall address/banner on each label.
+            text(service_label, left, 60, 9, bold, width=190)
+            text(area, left, 74, 7.5, width=190)
+            text(f"Continued · {page_number}", left, 88, 6, color=muted)
+            _draw_qr(pdf, qr_payload, 224, 432 - 99, 49)
+            pdf.linkURL(qr_payload, (224, 432 - 99, 273, 432 - 50), relative=0)
+            footer()
+            return 0
+        # Bound the banner; unusually long labels are also printed in full
+        # with the address below, where they can continue onto another page.
+        banner_height = max(38.25, 20 + len(mode_lines) * 13, 19 + len(area_lines) * 10)
+        pdf.setFillColor(black)
+        pdf.roundRect(14.25, 432 - 53.25 - banner_height, 259.5, banner_height, 4.25, stroke=0, fill=1)
+        _draw_thermal_truck(pdf)
+        text("Delivery mode", 53.66, 66, 6, color=HexColor("#ffffff"))
+        for i, value in enumerate(mode_lines):
+            text(value, 53.66, 81 + i * 13, mode_size, bold, HexColor("#ffffff"))
+        text("Area", 263.92, 68.25, 6, color=HexColor("#ffffff"), align="right")
+        for i, value in enumerate(area_lines):
+            text(value, 263.92, 78.75 + i * 10, 9.495, semibold, HexColor("#ffffff"), align="right")
+        footer()
+        return banner_height - 38.25
 
-        pdf.setStrokeColor(HEADER_BLOCK_BORDER)
-        pdf.setLineWidth(0.8)
-        pdf.line(margin_x, top - 33 * mm, page_width - margin_x, top - 33 * mm)
-        return top - 39 * mm
+    def next_page():
+        nonlocal page_number
+        pdf.showPage()
+        page_number += 1
+        return header()
 
-    def draw_table_header(y: float) -> float:
-        pdf.setFillColor(LIGHT_FILL)
-        pdf.rect(margin_x, y - 7 * mm, content_width, 7 * mm, stroke=0, fill=1)
-        pdf.setFillColor(TEXT_COLOR)
-        pdf.setFont("Helvetica-Bold", 7.2)
-        pdf.drawString(margin_x + 2 * mm, y - 4.8 * mm, "Item")
-        pdf.drawRightString(page_width - margin_x - 2 * mm, y - 4.8 * mm, "Qty")
-        return y - 9 * mm
+    extra = header()
+    qr_top = 102 + extra
+    # A real protected URL replaces the decorative example QR in the reference.
+    _draw_qr(pdf, qr_payload, 214.312, 432 - qr_top - 59.438, 59.438)
+    pdf.linkURL(qr_payload, (214.312, 432 - qr_top - 59.438, right, 432 - qr_top), relative=0)
+    text("Date", 214.312, 172.5 + extra, 6, color=muted)
+    text(order_date, 233.074, 172.5 + extra, 6, semibold, width=40.676)
+    text("Items", 214.312, 181.5 + extra, 6, color=muted)
+    text(item_count, 233.074, 181.5 + extra, 6, semibold)
+    text("Ship to", left, 108 + extra, 6.495, semibold, muted)
 
-    y = draw_page_header()
-    ship_to_lines = _ship_to_lines(operation)
-    pdf.setFillColor(TEXT_COLOR)
-    pdf.setFont("Helvetica-Bold", 8)
-    pdf.drawString(margin_x, y, "Ship To")
-    y -= 4.5 * mm
-    for line in ship_to_lines[:5]:
-        wrapped = _wrap_text(line, max_width=content_width, font_name="Helvetica", font_size=7.3, max_lines=2)
-        pdf.setFillColor(TEXT_COLOR)
-        pdf.setFont("Helvetica", 7.3)
-        for text in wrapped:
-            pdf.drawString(margin_x, y, text)
-            y -= 3.6 * mm
-    y -= 1.5 * mm
+    # The source customer identifier is not necessarily an email address.
+    email = _clean_text(operation.customer_email)
+    if not email and "@" in (operation.customer_ref or ""):
+        email = _clean_text(operation.customer_ref)
+    address = pickup_address or _delivery_address_lines(operation)
+    if not pickup_address and len(address) > 1 and operation.delivery_country:
+        address = [*address[:-2], f"{address[-2]}, {address[-1]}"]
+    fields = [(operation.customer_name_snapshot or "Customer", bold, 10.995, 12.75)]
+    if operation.customer_phone:
+        fields.append((operation.customer_phone, semibold, 7.995, 10.5))
+    if email:
+        fields.append((email, regular, 7.995, 9.75))
+    fields.extend((value, regular, 7.995, 10.5) for value in address)
+    if len(full_mode_lines) > 3:
+        fields.append((f"Delivery mode: {service_label}", regular, 7.995, 10.5))
+    if len(full_area_lines) > 3 and not pickup_address:
+        fields.append((f"Area: {area}", regular, 7.995, 10.5))
+    y = 122.25 + extra
+    for value, font, size, leading in fields:
+        for wrapped in _thermal_wrap(value, 190.5, font, size):
+            if y > 375:
+                extra = next_page()
+                text("Ship to · continued", left, 108 + extra, 6.495, semibold, muted)
+                y = 122.25 + extra
+            text(wrapped, left, y, size, font)
+            y += leading
+    y += 4.5
+    sender = ", ".join(_company_lines(operation)[:-1]) + " · " + _company_lines(operation)[-1]
+    sender_lines = _thermal_wrap("From " + sender, 190.5, regular, 6.495)
+    for index, value in enumerate(sender_lines):
+        if y > 375:
+            extra = next_page()
+            y = 116 + extra
+        if index == 0:
+            text("From", left, y, 6.495, semibold)
+            text(value[4:], 28.957, y, 6.495, color=muted)
+        else:
+            text(value, left, y, 6.495, color=muted)
+        y += 9
+    y = max(y + 1.5, 200.25 + extra)
 
-    pdf.setStrokeColor(LIGHT_BORDER)
-    pdf.setLineWidth(0.5)
-    pdf.line(margin_x, y, page_width - margin_x, y)
-    y -= 4 * mm
-    y = draw_table_header(y)
+    def table_header(top):
+        rule(top, grey)
+        baseline = top + 18
+        text("#", 16.992, baseline, 6, semibold, muted)
+        text("Item", 31.16, baseline, 6, semibold, muted)
+        text("Qty", 190.49, baseline, 6, semibold, muted, align="center")
+        text("Total", 270.926, baseline, 6, semibold, muted, align="right")
+        rule(top + 23.25)
+        return top + 36
 
-    for row_index, line in enumerate(lines, start=1):
-        row_height = 11 * mm
-        name = line.product_name_snapshot or "Unnamed item"
+    if y > 330:
+        y = 110 + next_page()
+    y = table_header(y)
+    for index, line in enumerate(lines, 1):
+        name = _clean_text(line.product_name_snapshot) or "Unnamed item"
         variant = _clean_text(line.variant_name_snapshot)
-        sku = _clean_text(line.sku)
-        item_lines = _wrap_text(
-            f"{name} {variant or ''}".strip(),
-            max_width=content_width - 18 * mm,
-            font_name="Helvetica-Bold",
-            font_size=7.1,
-            max_lines=2,
-        )
+        if variant:
+            name += f" · {variant}"
+        name_lines = _thermal_wrap(name, 146, semibold, 7.5)
+        qty = int(line.quantity_ordered or 0)
+        line_total = line.line_total_amount or 0
+        unit_price = line_total / qty if qty else (line.unit_price_amount or 0)
+        detail = f"SKU {line.sku or '—'} · {_format_currency(unit_price, operation.currency_code)} each"
+        detail_lines = _thermal_wrap(detail, 146, regular, 6)
+        height = len(name_lines) * 9.75 + len(detail_lines) * 8.25 + 10.5
+        if y + height > 388:
+            y = table_header(110 + next_page())
+        text(index, 16.992, y, 7.5, width=11)
+        text(qty, 190.49, y, 7.5, align="center", width=18)
+        text(_format_currency(line_total, operation.currency_code), 270.926, y, 7.5, align="right", width=68)
+        for part, values in enumerate((name_lines, detail_lines)):
+            if part:
+                y -= 1.5
+            for value in values:
+                if y > 375:
+                    y = table_header(110 + next_page())
+                    text(f"Item {index} · continued", 31.16, y, 7.5, semibold)
+                    y += 12
+                text(value, 31.16, y, 6 if part else 7.5, regular if part else semibold, muted if part else black)
+                y += 8.25 if part else 9.75
+        rule(y, grey)
+        y += 12
 
-        if y - row_height < bottom_limit:
-            pdf.showPage()
-            y = draw_page_header(page_label="continued")
-            y = draw_table_header(y)
-
-        pdf.setFillColor(TEXT_COLOR)
-        pdf.setFont("Helvetica-Bold", 7.1)
-        for text_index, text in enumerate(item_lines):
-            pdf.drawString(margin_x + 2 * mm, y - (text_index * 3.7 * mm), text)
-
-        pdf.setFillColor(MUTED_TEXT_COLOR)
-        pdf.setFont("Helvetica", 6.8)
-        if sku:
-            pdf.drawString(margin_x + 2 * mm, y - 7.4 * mm, sku)
-
-        pdf.setFillColor(TEXT_COLOR)
-        pdf.setFont("Helvetica-Bold", 9)
-        pdf.drawRightString(page_width - margin_x - 2 * mm, y - 2.4 * mm, str(int(line.quantity_ordered or 0)))
-
-        pdf.setStrokeColor(LIGHT_BORDER)
-        pdf.setLineWidth(0.4)
-        pdf.line(margin_x, y - row_height + 1.5 * mm, page_width - margin_x, y - row_height + 1.5 * mm)
-        y -= row_height
-
-    pdf.setFillColor(MUTED_TEXT_COLOR)
-    pdf.setFont("Helvetica", 6.8)
-    pdf.drawString(margin_x, margin_y + 4 * mm, "Scan QR to open the protected Cart Titan order detail.")
+    # Totals are the order's saved commercial values, not sample amounts.
+    if y > 326:
+        next_page()
+    subtotal = sum(line.line_total_amount or 0 for line in lines)
+    delivery = operation.checkout_delivery_charge_amount or 0
+    total = operation.order_total_amount
+    if total is None:
+        total = subtotal + delivery
+    text("Subtotal", 126.434, 340.5)
+    text(_format_currency(subtotal, operation.currency_code), right, 340.5, align="right", width=105)
+    text("Delivery", 126.434, 352.5)
+    text(_format_currency(delivery, operation.currency_code), right, 352.5, align="right", width=105)
+    pdf.setStrokeColor(black)
+    pdf.setLineWidth(.75)
+    pdf.roundRect(127.125, 432 - 386.625, 146.25, 25.5, 2.8, stroke=1, fill=0)
+    text("Total", 134.262, 377.25, 9.997, bold)
+    text(_format_currency(total, operation.currency_code), 265.926, 377.25, 11.497, bold, align="right", width=104)
 
 
 def _draw_header(
