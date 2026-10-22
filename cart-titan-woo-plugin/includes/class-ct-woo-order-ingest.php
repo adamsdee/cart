@@ -184,6 +184,7 @@ final class CT_Woo_Order_Ingest
 
                         return [
                             ...CT_Woo_Product_Barcodes::for_product($product),
+                            ...self::combo_choices($item),
                             'id' => (string) $item->get_id(),
                             'sku' => $product ? $product->get_sku() : '',
                             'name' => $item->get_name(),
@@ -198,6 +199,13 @@ final class CT_Woo_Order_Ingest
                 'quote_snapshot' => $snapshot,
             ],
         ];
+    }
+
+    private static function combo_choices(WC_Order_Item_Product $item): array
+    {
+        $choices = $item->get_meta('_bb_combo_choices', true);
+        if (is_string($choices)) { $choices = json_decode($choices, true); }
+        return is_array($choices) && $choices ? ['combo_choices' => $choices] : [];
     }
 
     private function mark_consult_handoff_converted(WC_Order $order, string $context): void
