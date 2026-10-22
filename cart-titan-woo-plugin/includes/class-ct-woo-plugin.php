@@ -66,8 +66,15 @@ final class CT_Woo_Plugin
         $this->order_meta->register();
         $this->order_ingest->register();
         add_action('wpo_wcpdf_after_item_meta', [CT_Woo_Product_Barcodes::class, 'invoice_item_meta'], 10, 3);
+        add_action('wpo_wcpdf_custom_styles', [$this, 'invoice_currency_styles']);
         $this->order_admin->register();
         $this->consult_handoff->register();
+    }
+
+    public function invoice_currency_styles(): void
+    {
+        // Style Woo's actual currency span with the PDF plugin's bundled glyphs.
+        echo ".invoice .woocommerce-Price-currencySymbol { font-family: 'Currencies'; }";
     }
 
     public function add_settings_link(array $links): array
