@@ -32,7 +32,20 @@ final class CT_Woo_Product_Barcodes
         if ($document->get_type() !== 'invoice' || ($setting['type'] ?? '') !== 'product') {
             return $column;
         }
-        $values = self::for_product($item['product'] ?? null);
+        $column['data'] = ($column['data'] ?? '') . self::product_html($item['product'] ?? null);
+        return $column;
+    }
+
+    public static function invoice_item_meta($document_type, $item, $order): void
+    {
+        if ($document_type === 'invoice') {
+            echo self::product_html($item['product'] ?? null);
+        }
+    }
+
+    private static function product_html($product): string
+    {
+        $values = self::for_product($product);
         $html = '<div class="ct-product-barcodes"><strong>Barcode:</strong> '
             . esc_html($values['barcode'] ?? '') . '</div>';
         if (empty($values['barcode'])) {
@@ -42,7 +55,6 @@ final class CT_Woo_Product_Barcodes
             $html .= '<div class="ct-product-barcodes"><strong>Alternate barcodes:</strong> '
                 . implode(', ', array_map('esc_html', $values['alternate_barcodes'])) . '</div>';
         }
-        $column['data'] = ($column['data'] ?? '') . $html;
-        return $column;
+        return $html;
     }
 }
