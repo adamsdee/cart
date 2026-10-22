@@ -65,7 +65,7 @@ final class CT_Woo_Plugin
         $this->checkout->register();
         $this->order_meta->register();
         $this->order_ingest->register();
-        add_filter('wpo_wcpdf_templates_item_column_data', [CT_Woo_Product_Barcodes::class, 'invoice_column'], 10, 4);
+        add_action('wpo_wcpdf_after_item_meta', [CT_Woo_Product_Barcodes::class, 'invoice_item_meta'], 10, 3);
         $this->order_admin->register();
         $this->consult_handoff->register();
     }
