@@ -1,6 +1,6 @@
 import { apiBlob } from "../api/client";
 
-export type PackingSlipFormat = "letter" | "thermal_4x6";
+export type PackingSlipFormat = "letter" | "thermal_4x6" | "thermal_roll";
 
 type PrintableOrder = {
   id: string;

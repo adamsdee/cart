@@ -433,7 +433,7 @@ class PackingSlipPdfRequest(BaseModel):
     order_operation_ids: list[UUID]
     note: str | None = None
     record_print_batch: bool = False
-    packing_slip_format: Literal["letter", "thermal_4x6"] = "letter"
+    packing_slip_format: Literal["letter", "thermal_4x6", "thermal_roll"] = "letter"
 
 
 class StatusNoteRequest(BaseModel):

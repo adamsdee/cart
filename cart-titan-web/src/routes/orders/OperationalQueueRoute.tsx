@@ -355,6 +355,17 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
         },
       });
       actions.push({
+        label: "Print continuous slips",
+        disabled,
+        onRun: (target) => {
+          closeContainingDetails(target);
+          printMutation.mutate({
+            ids: selectedRows.map((row) => row.id),
+            packingSlipFormat: "thermal_roll",
+          });
+        },
+      });
+      actions.push({
         label: "Print 4x6 labels",
         disabled,
         onRun: (target) => {
