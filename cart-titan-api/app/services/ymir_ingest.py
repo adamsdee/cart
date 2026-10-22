@@ -731,6 +731,10 @@ def retry_ymir_source_reconciliation(
 
 
 def _replace_operation_lines(db: Session, *, operation: OrderOperation, line_items: list[dict]) -> Decimal:
+    saved_barcodes = {
+        (line.external_line_ref, line.product_ref): (line.barcode, line.alternate_barcodes)
+        for line in db.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id)
+    }
     db.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id).delete(
         synchronize_session=False
     )
@@ -740,11 +744,23 @@ def _replace_operation_lines(db: Session, *, operation: OrderOperation, line_ite
         unit_price = _decimal_or_zero(row.get("unit_price"))
         sku = str(row.get("sku") or f"unknown-{index}")
         line_total += unit_price * Decimal(quantity)
+        item_ref = str(row.get("id") or index)
+        product_ref = row.get("product_ref") or f"sku:{sku}"
+        old_primary, old_alternates = saved_barcodes.get((item_ref, product_ref), (None, None))
+        primary = _text_or_none(row.get("barcode")) if "barcode" in row else old_primary
+        alternates = old_alternates
+        if isinstance(row.get("alternate_barcodes"), list):
+            alternates = row["alternate_barcodes"]
+        if alternates is not None:
+            alternates = sorted({value.strip() for value in alternates
+                                 if isinstance(value, str) and value.strip() and value.strip() != primary})
         db.add(
             OrderOperationLine(
                 order_operation_id=operation.id,
-                external_line_ref=str(row.get("id") or index),
-                product_ref=row.get("product_ref") or f"sku:{sku}",
+                external_line_ref=item_ref,
+                product_ref=product_ref,
+                barcode=primary,
+                alternate_barcodes=alternates,
                 sku=sku,
                 product_name_snapshot=row.get("name") or sku,
                 variant_name_snapshot=row.get("variant_name"),

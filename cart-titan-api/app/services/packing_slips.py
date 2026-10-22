@@ -515,6 +515,11 @@ def _draw_order_thermal_4x6(
         unit_price = line_total / qty if qty else (line.unit_price_amount or 0)
         detail = f"SKU {line.sku or '—'} · {_format_currency(unit_price, operation.currency_code)} each"
         detail_lines = _thermal_wrap(detail, 146, regular, 6)
+        primary = _clean_text(getattr(line, "barcode", None))
+        detail_lines += _thermal_wrap(f"Barcode: {primary or 'Unavailable'}", 146, regular, 6)
+        alternates = getattr(line, "alternate_barcodes", None) or []
+        if alternates:
+            detail_lines += _thermal_wrap("Alternate barcodes: " + ", ".join(alternates), 146, regular, 6)
         height = len(name_lines) * 9.75 + len(detail_lines) * 8.25 + 10.5
         if y + height > 388:
             y = table_header(110 + next_page())

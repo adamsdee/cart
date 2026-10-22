@@ -4,6 +4,8 @@ if (! defined('ABSPATH')) {
     exit;
 }
 
+require_once __DIR__ . '/class-ct-woo-product-barcodes.php';
+
 require_once __DIR__ . '/class-ct-woo-locker-selection.php';
 
 final class CT_Woo_Order_Ingest
@@ -181,6 +183,7 @@ final class CT_Woo_Order_Ingest
                         $product = $item->get_product();
 
                         return [
+                            ...CT_Woo_Product_Barcodes::for_product($product),
                             'id' => (string) $item->get_id(),
                             'sku' => $product ? $product->get_sku() : '',
                             'name' => $item->get_name(),

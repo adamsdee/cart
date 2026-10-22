@@ -454,6 +454,8 @@ class OrderOperationLine(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), nullable=False)
     external_line_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     product_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    barcode: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    alternate_barcodes: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     sku: Mapped[str] = mapped_column(String(255), nullable=False)
     product_name_snapshot: Mapped[str] = mapped_column(String(255), nullable=False)
     variant_name_snapshot: Mapped[str | None] = mapped_column(String(255), nullable=True)
