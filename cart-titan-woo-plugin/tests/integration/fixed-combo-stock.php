@@ -9,6 +9,7 @@ function ct_combo_assert($condition, string $message): void {
 // These local Woo lifecycle fixtures use synthetic recipe IDs; the separate end-to-end
 // test uses real Odoo recipes and the normal outbound relay.
 add_filter('woocommerce_webhook_should_deliver', '__return_false');
+add_filter('pre_wp_mail', '__return_true');
 foreach (['woocommerce_checkout_order_processed', 'woocommerce_payment_complete', 'woocommerce_order_status_processing'] as $hook) {
     foreach (($GLOBALS['wp_filter'][$hook]->callbacks ?? []) as $priority => $callbacks) {
         foreach ($callbacks as $callback) {
@@ -91,6 +92,43 @@ try {
     $refund_order->update_status('cancelled');
     ct_combo_assert((int)wc_get_product($a->get_id())->get_stock_quantity() === 5 && (int)wc_get_product($b->get_id())->get_stock_quantity() === 3, 'Cancel after partial refund must restore only the remaining reduced units.');
     $refund_order->delete(true);
+    WC()->session->set('order_awaiting_payment', null);
+    $full_order_id = WC()->checkout()->create_order(['billing_first_name' => 'CT-021', 'billing_last_name' => 'Full Refund Test', 'billing_country' => 'NG', 'billing_email' => 'ct021@example.invalid']);
+    ct_combo_assert(!is_wp_error($full_order_id), 'Full-refund checkout must create an order.');
+    $full_order = wc_get_order($full_order_id); $full_order->payment_complete('CT-021-STAGING-FULL-REFUND');
+    $full_parent_id = null;
+    foreach ($full_order->get_items() as $id => $item) { if ($item->get_meta('_bb_combo_key', true)) { $full_parent_id = $id; } }
+    $full_args = ['order_id' => $full_order_id, 'amount' => (float)$full_order->get_total(), 'refund_payment' => false, 'restock_items' => true,
+        'line_items' => [$full_parent_id => ['qty' => 2, 'refund_total' => 200]]];
+    $fully_refunded_before = did_action('woocommerce_order_fully_refunded');
+    $full_refund = wc_create_refund($full_args);
+    ct_combo_assert(!is_wp_error($full_refund), 'Full combo refund must succeed.');
+    ct_combo_assert(wc_get_order($full_order_id)->get_status() === 'refunded' && did_action('woocommerce_order_fully_refunded') === $fully_refunded_before + 1, 'Full parent refund must emit the full-refund event and reach refunded status.');
+    ct_combo_assert((int)wc_get_product($a->get_id())->get_stock_quantity() === 5 && (int)wc_get_product($b->get_id())->get_stock_quantity() === 3, 'Full refund must restore all included units.');
+    do_action('woocommerce_refund_created', $full_refund->get_id(), $full_args);
+    ct_combo_assert((int)wc_get_product($b->get_id())->get_stock_quantity() === 3, 'Duplicate full-refund callback must not restock again.');
+    $full_order->delete(true);
+    $gift = new WC_Product_Simple();
+    $gift->set_name('RETIRED AFTER TEST — CT-021 Free Gift');
+    $gift->set_status('publish'); $gift->set_catalog_visibility('hidden'); $gift->set_regular_price('0');
+    $gift->save(); $products[] = $gift;
+    foreach ([true, false] as $refund_parent_quantity) {
+        WC()->cart->empty_cart(); WC()->session->set('order_awaiting_payment', null);
+        WC()->cart->add_to_cart($parent->get_id(), 1);
+        WC()->cart->add_to_cart($gift->get_id(), 1);
+        WC()->cart->calculate_totals();
+        $gift_order_id = WC()->checkout()->create_order(['billing_first_name' => 'CT-021', 'billing_last_name' => 'Free Gift Refund Test', 'billing_country' => 'NG', 'billing_email' => 'ct021@example.invalid']);
+        ct_combo_assert(!is_wp_error($gift_order_id), 'Free-gift checkout must create an order.');
+        $gift_order = wc_get_order($gift_order_id); $gift_order->payment_complete('CT-021-STAGING-GIFT-REFUND');
+        foreach ($gift_order->get_items() as $id => $item) { if ($item->get_meta('_bb_combo_key', true)) { $gift_parent_id = $id; } }
+        $gift_refund = wc_create_refund(['order_id' => $gift_order_id, 'amount' => (float)$gift_order->get_total(), 'refund_payment' => false, 'restock_items' => true,
+            'line_items' => $refund_parent_quantity ? [$gift_parent_id => ['qty' => 1, 'refund_total' => 100]] : []]);
+        ct_combo_assert(!is_wp_error($gift_refund), 'Free-gift refund must succeed.');
+        ct_combo_assert(wc_get_order($gift_order_id)->get_status() === ($refund_parent_quantity ? 'processing' : 'refunded'), 'Free commercial gifts must retain native Woo partial versus amount-only full refund behavior.');
+        // Amount-only refunds do not request physical restocking; cancel the test order to restore its stock.
+        $gift_order = wc_get_order($gift_order_id); $gift_order->update_status('cancelled'); $gift_order->delete(true);
+        ct_combo_assert((int)wc_get_product($b->get_id())->get_stock_quantity() === 3, 'Free-gift refund cleanup must restore only reduced stock.');
+    }
     WC()->cart->empty_cart();
     WC()->session->set('order_awaiting_payment', null);
     $shared = new WC_Product_Simple();
@@ -119,7 +157,7 @@ try {
     wc_update_product_stock($b, 1, 'increase');
     ct_combo_assert(wc_get_product($shared->get_id())->get_status() === 'trash', 'Component stock changes must never republish a retired combo.');
     wc_update_product_stock($b, 1, 'decrease');
-    echo wp_json_encode(['passed' => true, 'component_stock_lines' => $quantities, 'normal_checkout_order' => $order_id, 'native_reservation_reduction_repeat_cancel' => true, 'partial_refund_repeat_cancel' => true, 'production_stock_guard' => true, 'shared_combo_standalone_stock' => true, 'zero_stock_and_retired_guard' => true]);
+    echo wp_json_encode(['passed' => true, 'component_stock_lines' => $quantities, 'normal_checkout_order' => $order_id, 'native_reservation_reduction_repeat_cancel' => true, 'partial_refund_repeat_cancel' => true, 'full_refund_status_event_repeat' => true, 'free_gift_refund_semantics' => true, 'production_stock_guard' => true, 'shared_combo_standalone_stock' => true, 'zero_stock_and_retired_guard' => true]);
 } finally {
     if (WC()->cart) { WC()->cart->empty_cart(); }
     foreach ($products as $p) { $p->set_status('trash'); $p->save(); }

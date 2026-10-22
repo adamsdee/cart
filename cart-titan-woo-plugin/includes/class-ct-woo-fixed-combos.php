@@ -29,6 +29,7 @@ final class CT_Woo_Fixed_Combos
         add_action('woocommerce_variation_set_stock', [$this, 'refresh_dependents']);
         add_action('woocommerce_update_product', [$this, 'refresh_product']);
         add_action('woocommerce_create_refund', [$this, 'refund_components'], 20, 2);
+        add_filter('woocommerce_order_is_partially_refunded', [$this, 'refund_is_partial'], 20, 3);
         add_action('woocommerce_refund_created', [$this, 'restock_refund_components'], 20, 2);
     }
 
@@ -272,6 +273,25 @@ final class CT_Woo_Fixed_Combos
             $p->save();
             wc_delete_product_transients($id);
         } finally { $this->syncing = false; }
+    }
+
+    public function refund_is_partial($partial, $order_id, $refund_id): bool
+    {
+        $refund = wc_get_order($refund_id);
+        if (!$refund || !$refund->get_items()) { return (bool)$partial; }
+        $order = wc_get_order($order_id);
+        $has_components = false;
+        $has_free_commercial_item = false;
+        $remaining_items = 0;
+        foreach ($order->get_items() as $id => $item) {
+            if ($item->get_meta('_bb_combo_parent_key', true)) { $has_components = true; continue; }
+            $has_free_commercial_item = $has_free_commercial_item || (float)$item->get_total() === 0.0;
+            $remaining_items += $item->get_quantity() + $order->get_qty_refunded_for_item($id);
+        }
+        if (!$has_components) { return (bool)$partial; }
+        // Included stock rows are not separately priced gifts. Preserve Woo's
+        // full/partial refund rule for the commercial basket, including real gifts.
+        return $order->get_remaining_refund_amount() > 0 || ($has_free_commercial_item && $remaining_items > 0);
     }
 
     public function refund_components($refund, $args): void
