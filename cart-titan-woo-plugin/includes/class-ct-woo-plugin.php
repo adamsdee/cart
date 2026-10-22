@@ -74,6 +74,8 @@ final class CT_Woo_Plugin
     public function invoice_currency_styles(): void
     {
         // Style Woo's actual currency span with the PDF plugin's bundled glyphs.
+        // The fallback also covers plain symbols inside saved shipping labels.
+        echo "body.invoice { font-family: 'Open Sans', 'Currencies', sans-serif; }";
         echo ".invoice .woocommerce-Price-currencySymbol { font-family: 'Currencies'; }";
     }
 
