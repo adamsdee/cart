@@ -397,6 +397,16 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const workflowActions = [
     can("print_batch.create") && !getPrintBlockReason(detail) ? (
       <button
+        key="print-continuous"
+        className="dub-button dub-button-outline order-detail-menu-action"
+        type="button"
+        onClick={() => printMutation.mutate({ detail, packingSlipFormat: "thermal_roll" })}
+      >
+        Print continuous slip
+      </button>
+    ) : null,
+    can("print_batch.create") && !getPrintBlockReason(detail) ? (
+      <button
         key="print-thermal"
         className="dub-button dub-button-outline order-detail-menu-action"
         type="button"
@@ -486,6 +496,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
               <p className="order-detail-menu-label">Packing slip</p>
               <div className="order-detail-menu-stack">
                 <button className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => printMutation.mutate({ detail })}>Reprint slip</button>
+                <button className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => printMutation.mutate({ detail, packingSlipFormat: "thermal_roll" })}>Reprint continuous slip</button>
                 <button className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => printMutation.mutate({ detail, packingSlipFormat: "thermal_4x6" })}>Reprint 4x6 label</button>
               </div>
             </div>

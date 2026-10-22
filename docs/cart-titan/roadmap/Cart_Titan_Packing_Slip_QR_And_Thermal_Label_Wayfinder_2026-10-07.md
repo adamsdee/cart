@@ -48,3 +48,11 @@ The visible printed order number remains the human order number. The QR payload 
 - Letter packing slips still work.
 - 4x6 adhesive label packing slips fit the Brother QL-1110NWB target without clipping.
 - Long wholesale orders paginate or split cleanly instead of shrinking into unreadable text.
+
+## 22 October 2026 — Continuous paper confirmed
+
+The user confirmed continuous-roll media and requested one growing Cart slip per
+order rather than six-inch pagination. Track the missing continuous format in
+[CT-018.12](../tickets/CT-018.12-continuous-roll-packing-slips.md). It reuses the
+approved four-inch artwork and existing printing workflow; Woo is outside this
+follow-up. Pre-cut label support remains available for that distinct paper type.

@@ -115,7 +115,22 @@ def generate_packing_slips_pdf(
     pdf.setSubject("Packing slips")
 
     for index, context in enumerate(contexts):
-        if packing_slip_format == "thermal_4x6":
+        if packing_slip_format == "thermal_roll":
+            # Measure with the same layout before creating the final page.
+            measuring_pdf = canvas.Canvas(BytesIO(), pagesize=THERMAL_4X6_PAGE_SIZE)
+            height = _draw_order_thermal_4x6(
+                measuring_pdf, context.operation, context.lines, continuous=True,
+            )
+            if height > 3000 * mm:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="This order exceeds the printer's 3 metre continuous-roll limit. Use the paginated packing slip.",
+                )
+            pdf.setPageSize((THERMAL_4X6_PAGE_SIZE[0], height))
+            _draw_order_thermal_4x6(
+                pdf, context.operation, context.lines, continuous=True, page_height=height,
+            )
+        elif packing_slip_format == "thermal_4x6":
             _draw_order_thermal_4x6(pdf, context.operation, context.lines)
         else:
             _draw_order(pdf, context.operation, context.lines)
@@ -131,7 +146,7 @@ def generate_packing_slips_pdf(
 def _page_size_for_format(
     packing_slip_format: str,
 ) -> tuple[float, float]:
-    if packing_slip_format == "thermal_4x6":
+    if packing_slip_format in {"thermal_4x6", "thermal_roll"}:
         return THERMAL_4X6_PAGE_SIZE
     return LETTER_PAGE_SIZE
 
@@ -281,10 +296,10 @@ def _thermal_wrap(text: str, width: float, font: str, size: float) -> list[str]:
     return result or [""]
 
 
-def _draw_thermal_brand_mark(pdf: canvas.Canvas) -> None:
+def _draw_thermal_brand_mark(pdf: canvas.Canvas, *, page_height: float = 432) -> None:
     # Vector BB emblem from the approved reference, on a 54-unit artboard.
     pdf.saveState()
-    pdf.translate(14.25, 432 - 14.25)
+    pdf.translate(14.25, page_height - 14.25)
     pdf.scale(22.5 / 54, -22.5 / 54)
     pdf.setStrokeColor(HexColor("#000000"))
     pdf.setLineWidth(2)
@@ -303,9 +318,9 @@ def _draw_thermal_brand_mark(pdf: canvas.Canvas) -> None:
     pdf.restoreState()
 
 
-def _draw_thermal_truck(pdf: canvas.Canvas) -> None:
+def _draw_thermal_truck(pdf: canvas.Canvas, *, page_height: float = 432) -> None:
     pdf.saveState()
-    pdf.translate(24, 432 - 60.75)
+    pdf.translate(24, page_height - 60.75)
     pdf.scale(22.5 / 44, -22.5 / 44)
     pdf.setStrokeColor(HexColor("#ffffff"))
     pdf.setFillColor(HexColor("#000000"))
@@ -329,8 +344,11 @@ def _draw_order_thermal_4x6(
     pdf: canvas.Canvas,
     operation: OrderOperation,
     lines,
-) -> None:
-    """The approved packingslip.pdf label, in its native 288 x 432 pt frame."""
+    *,
+    continuous: bool = False,
+    page_height: float = 432,
+) -> float:
+    """The approved four-inch layout, on fixed labels or a continuous roll."""
     from reportlab.pdfbase import pdfmetrics
     from reportlab.pdfbase.ttfonts import TTFont
 
@@ -386,27 +404,27 @@ def _draw_order_thermal_4x6(
             x -= measured
         elif align == "center":
             x -= measured / 2
-        obj.setTextOrigin(x, 432 - baseline)
+        obj.setTextOrigin(x, page_height - baseline)
         obj.textOut(value)
         pdf.drawText(obj)
 
     def rule(top, color=black):
         pdf.setFillColor(color)
-        pdf.rect(14.25, 432 - top - .75, 259.5, .75, stroke=0, fill=1)
+        pdf.rect(14.25, page_height - top - .75, 259.5, .75, stroke=0, fill=1)
 
-    def footer():
-        rule(396)
-        text("Thank you for shopping with BuyBetter!", left, 408, 6, semibold)
-        text("Questions? Contact our customer support.", left, 416.25, 6, color=muted)
-        text("100% authentic", right, 408, 6, color=muted, align="right")
-        text("Skincare experts", right, 416.25, 6, color=muted, align="right")
+    def footer(top=396):
+        rule(top)
+        text("Thank you for shopping with BuyBetter!", left, top + 12, 6, semibold)
+        text("Questions? Contact our customer support.", left, top + 20.25, 6, color=muted)
+        text("100% authentic", right, top + 12, 6, color=muted, align="right")
+        text("Skincare experts", right, top + 20.25, 6, color=muted, align="right")
 
     def header():
-        _draw_thermal_brand_mark(pdf)
+        _draw_thermal_brand_mark(pdf, page_height=page_height)
         text("BuyBetter", 42.328, 30, 15, "Jost-Medium", tracking=-.225)
         text("PACKING SLIP", right, 24, 9.495, bold, align="right", tracking=1.125)
         text(f"#{external_ref}", right, 33.75, 6, semibold, align="right", width=158)
-        pdf.linkURL(qr_payload, (114, 432 - 37, right, 432 - 27), relative=0)
+        pdf.linkURL(qr_payload, (114, page_height - 37, right, page_height - 27), relative=0)
         rule(43.5)
         if page_number > 1:
             # Continuations reserve space for every item rather than repeating
@@ -414,23 +432,24 @@ def _draw_order_thermal_4x6(
             text(service_label, left, 60, 9, bold, width=190)
             text(area, left, 74, 7.5, width=190)
             text(f"Continued · {page_number}", left, 88, 6, color=muted)
-            _draw_qr(pdf, qr_payload, 224, 432 - 99, 49)
-            pdf.linkURL(qr_payload, (224, 432 - 99, 273, 432 - 50), relative=0)
+            _draw_qr(pdf, qr_payload, 224, page_height - 99, 49)
+            pdf.linkURL(qr_payload, (224, page_height - 99, 273, page_height - 50), relative=0)
             footer()
             return 0
         # Bound the banner; unusually long labels are also printed in full
         # with the address below, where they can continue onto another page.
         banner_height = max(38.25, 20 + len(mode_lines) * 13, 19 + len(area_lines) * 10)
         pdf.setFillColor(black)
-        pdf.roundRect(14.25, 432 - 53.25 - banner_height, 259.5, banner_height, 4.25, stroke=0, fill=1)
-        _draw_thermal_truck(pdf)
+        pdf.roundRect(14.25, page_height - 53.25 - banner_height, 259.5, banner_height, 4.25, stroke=0, fill=1)
+        _draw_thermal_truck(pdf, page_height=page_height)
         text("Delivery mode", 53.66, 66, 6, color=HexColor("#ffffff"))
         for i, value in enumerate(mode_lines):
             text(value, 53.66, 81 + i * 13, mode_size, bold, HexColor("#ffffff"))
         text("Area", 263.92, 68.25, 6, color=HexColor("#ffffff"), align="right")
         for i, value in enumerate(area_lines):
             text(value, 263.92, 78.75 + i * 10, 9.495, semibold, HexColor("#ffffff"), align="right")
-        footer()
+        if not continuous:
+            footer()
         return banner_height - 38.25
 
     def next_page():
@@ -442,8 +461,8 @@ def _draw_order_thermal_4x6(
     extra = header()
     qr_top = 102 + extra
     # A real protected URL replaces the decorative example QR in the reference.
-    _draw_qr(pdf, qr_payload, 214.312, 432 - qr_top - 59.438, 59.438)
-    pdf.linkURL(qr_payload, (214.312, 432 - qr_top - 59.438, right, 432 - qr_top), relative=0)
+    _draw_qr(pdf, qr_payload, 214.312, page_height - qr_top - 59.438, 59.438)
+    pdf.linkURL(qr_payload, (214.312, page_height - qr_top - 59.438, right, page_height - qr_top), relative=0)
     text("Date", 214.312, 172.5 + extra, 6, color=muted)
     text(order_date, 233.074, 172.5 + extra, 6, semibold, width=40.676)
     text("Items", 214.312, 181.5 + extra, 6, color=muted)
@@ -470,7 +489,7 @@ def _draw_order_thermal_4x6(
     y = 122.25 + extra
     for value, font, size, leading in fields:
         for wrapped in _thermal_wrap(value, 190.5, font, size):
-            if y > 375:
+            if not continuous and y > 375:
                 extra = next_page()
                 text("Ship to · continued", left, 108 + extra, 6.495, semibold, muted)
                 y = 122.25 + extra
@@ -480,7 +499,7 @@ def _draw_order_thermal_4x6(
     sender = ", ".join(_company_lines(operation)[:-1]) + " · " + _company_lines(operation)[-1]
     sender_lines = _thermal_wrap("From " + sender, 190.5, regular, 6.495)
     for index, value in enumerate(sender_lines):
-        if y > 375:
+        if not continuous and y > 375:
             extra = next_page()
             y = 116 + extra
         if index == 0:
@@ -501,7 +520,7 @@ def _draw_order_thermal_4x6(
         rule(top + 23.25)
         return top + 36
 
-    if y > 330:
+    if not continuous and y > 330:
         y = 110 + next_page()
     y = table_header(y)
     for index, line in enumerate(lines, 1):
@@ -521,7 +540,7 @@ def _draw_order_thermal_4x6(
         if alternates:
             detail_lines += _thermal_wrap("Alternate barcodes: " + ", ".join(alternates), 146, regular, 6)
         height = len(name_lines) * 9.75 + len(detail_lines) * 8.25 + 10.5
-        if y + height > 388:
+        if not continuous and y + height > 388:
             y = table_header(110 + next_page())
         text(index, 16.992, y, 7.5, width=11)
         text(qty, 190.49, y, 7.5, align="center", width=18)
@@ -530,7 +549,7 @@ def _draw_order_thermal_4x6(
             if part:
                 y -= 1.5
             for value in values:
-                if y > 375:
+                if not continuous and y > 375:
                     y = table_header(110 + next_page())
                     text(f"Item {index} · continued", 31.16, y, 7.5, semibold)
                     y += 12
@@ -540,22 +559,27 @@ def _draw_order_thermal_4x6(
         y += 12
 
     # Totals are the order's saved commercial values, not sample amounts.
-    if y > 326:
+    if not continuous and y > 326:
         next_page()
     subtotal = sum(line.line_total_amount or 0 for line in lines)
     delivery = operation.checkout_delivery_charge_amount or 0
     total = operation.order_total_amount
     if total is None:
         total = subtotal + delivery
-    text("Subtotal", 126.434, 340.5)
-    text(_format_currency(subtotal, operation.currency_code), right, 340.5, align="right", width=105)
-    text("Delivery", 126.434, 352.5)
-    text(_format_currency(delivery, operation.currency_code), right, 352.5, align="right", width=105)
+    totals_top = max(340.5, y + 14.5) if continuous else 340.5
+    text("Subtotal", 126.434, totals_top)
+    text(_format_currency(subtotal, operation.currency_code), right, totals_top, align="right", width=105)
+    text("Delivery", 126.434, totals_top + 12)
+    text(_format_currency(delivery, operation.currency_code), right, totals_top + 12, align="right", width=105)
     pdf.setStrokeColor(black)
     pdf.setLineWidth(.75)
-    pdf.roundRect(127.125, 432 - 386.625, 146.25, 25.5, 2.8, stroke=1, fill=0)
-    text("Total", 134.262, 377.25, 9.997, bold)
-    text(_format_currency(total, operation.currency_code), 265.926, 377.25, 11.497, bold, align="right", width=104)
+    pdf.roundRect(127.125, page_height - totals_top - 46.125, 146.25, 25.5, 2.8, stroke=1, fill=0)
+    text("Total", 134.262, totals_top + 36.75, 9.997, bold)
+    text(_format_currency(total, operation.currency_code), 265.926, totals_top + 36.75, 11.497, bold, align="right", width=104)
+
+    if continuous:
+        footer(page_height - 36)
+    return totals_top + 91.5
 
 
 def _draw_header(
