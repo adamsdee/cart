@@ -4,6 +4,7 @@ if (! defined('ABSPATH')) {
     exit;
 }
 
+require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-fixed-combos.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-settings.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-client.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-session.php';
@@ -60,6 +61,7 @@ final class CT_Woo_Plugin
         $this->order_admin = new CT_Woo_Order_Admin($this->settings, $this->client);
         $this->consult_handoff = new CT_Woo_Consult_Handoff($this->settings, $this->client, $this->session);
 
+        (new CT_Woo_Fixed_Combos())->register();
         (new CT_Woo_Fulfillment_Reflection())->register();
         $this->settings->register();
         $this->checkout->register();

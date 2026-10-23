@@ -3,6 +3,7 @@ declare(strict_types=1);
 define('ABSPATH', __DIR__ . '/');
 function get_option(string $key, array $default = []): array { return ['store_code' => 'uby']; }
 final class WC_Order_Item_Product {
+    public function get_meta(string $key, bool $single = true) { return ''; }
     public function get_product() { return null; }
     public function get_id(): int { return 1; }
     public function get_name(): string { return 'Fixture merchandise'; }

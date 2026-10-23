@@ -13,6 +13,7 @@ final class CT_Woo_Session {
     public function get_selected_option(): array { return $this->selected; }
 }
 final class WC_Order_Item_Product {
+    public function get_meta(string $key, bool $single = true) { return ''; }
     public function get_product() { return null; }
     public function get_id(): int { return 1; }
     public function get_name(): string { return 'Fixture product'; }
