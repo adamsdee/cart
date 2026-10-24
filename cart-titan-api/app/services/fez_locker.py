@@ -611,6 +611,8 @@ def _advance_from_fez_status(db: Session, *, operation: OrderOperation, normaliz
     db.flush()
     from app.services.woo_fulfillment_sync import enqueue_milestone
     enqueue_milestone(db, operation, event)
+    from app.services.shopify_fulfillment_sync import enqueue_milestone as enqueue_shopify_milestone
+    enqueue_shopify_milestone(db, operation, event)
     # Verified locker collection owns the same feedback handoff as store collection.
     from app.services.operations import _require_operation_context
     from app.services.order_feedback import request_order_feedback_notification

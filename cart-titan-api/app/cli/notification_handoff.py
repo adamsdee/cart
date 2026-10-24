@@ -6,6 +6,7 @@ import time
 from app.db.session import SessionLocal
 from app.services.notification_handoff import deliver_pending_notifications
 from app.services.woo_fulfillment_sync import deliver_pending_milestones
+from app.services.shopify_fulfillment_sync import deliver_pending_milestones as deliver_shopify_milestones
 
 
 def main():
@@ -20,6 +21,8 @@ def main():
                 logging.info("Ymir accepted %s notification handoffs", accepted)
             with SessionLocal() as db:
                 accepted += deliver_pending_milestones(db, limit=1)
+            with SessionLocal() as db:
+                accepted += deliver_shopify_milestones(db, limit=1)
             Path("/tmp/notification-handoff-heartbeat").touch()
         except Exception:
             logging.exception("Notification handoff pass failed; committed work remains available")

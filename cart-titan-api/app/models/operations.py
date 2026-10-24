@@ -699,3 +699,20 @@ class WooFulfillmentSync(TimestampMixin, Base):
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ShopifyFulfillmentSync(TimestampMixin, Base):
+    """Latest verified Cart milestone awaiting acknowledgement by Shopify."""
+    __tablename__ = "shopify_fulfillment_sync"
+    order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id"), primary_key=True)
+    event_id: Mapped[UUID] = mapped_column(ForeignKey("fulfillment_event.id"), nullable=False)
+    target_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True, nullable=False)
+    lease_token: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    payload_json: Mapped[dict] = mapped_column(JSON, nullable=False)

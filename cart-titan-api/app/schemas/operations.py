@@ -291,6 +291,7 @@ class OrderDetailResponse(BaseModel):
     notification_handoffs: list[dict] = []
     can_receive_return: bool = False
     woo_fulfillment_sync: dict | None = None
+    shopify_fulfillment_sync: dict | None = None
     print_batch_ids: list[UUID]
     feedback: OrderFeedbackSummaryResponse | None = None
 
