@@ -51,6 +51,14 @@ def retry_woo_sync(order_operation_id: UUID, db: Session = Depends(get_db),
     return WorkflowMutationResponse(status="pending", order_operation_id=order_operation_id)
 
 
+@router.post("/{order_operation_id}/retry-shopify-sync", response_model=WorkflowMutationResponse)
+def retry_shopify_sync(order_operation_id: UUID, db: Session = Depends(get_db),
+                       auth: AuthContext = Depends(require_any_permission("provider_status.update", "pickup.collection.record"))):
+    from app.services.shopify_fulfillment_sync import retry_sync
+    retry_sync(db, order_operation_id)
+    return WorkflowMutationResponse(status="pending", order_operation_id=order_operation_id)
+
+
 @router.post("/{order_operation_id}/waybill", response_model=WorkflowMutationResponse)
 def save_waybill(
     order_operation_id: UUID,
