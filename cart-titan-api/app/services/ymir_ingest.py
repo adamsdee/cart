@@ -114,7 +114,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict, *, commit: bool = 
         current_status=current_status,
         payment_state=payment_state,
         is_actionable=False
-        if source_terminal_status or reconciliation_block_reasons
+        if source_terminal_status or reconciliation_block_reasons or _shopify_packing_hold(payload, envelope)
         else _derive_is_actionable(payload.get("is_actionable"), payment_state=payment_state),
         customer_ref=customer.get("email") or customer.get("phone"),
         customer_email=_text_or_none(customer.get("email")),
@@ -460,6 +460,10 @@ def _update_existing_operation_from_ymir(
         _hold_for_source_reconciliation(db, operation=operation, reasons=reasons, occurred_at=occurred_at)
         updated = True
     updated = _apply_source_terminal_status(db, operation=operation, payload=payload, envelope=envelope, occurred_at=occurred_at) or updated
+    # Verified payment does not release a source fulfillment or integration hold.
+    if _shopify_packing_hold(payload, envelope) and operation.is_actionable:
+        operation.is_actionable = False
+        updated = True
     _maybe_auto_submit_fez_from_woo_completed(db, operation=operation, payload=payload, envelope=envelope)
     if commit:
         db.commit()
@@ -1280,6 +1284,10 @@ def _bool_or_none(value: object) -> bool | None:
     if isinstance(value, bool):
         return value
     return None
+
+
+def _shopify_packing_hold(payload: dict, envelope: dict) -> bool:
+    return str(envelope.get("source_system") or "").lower() == "shopify" and payload.get("is_actionable") is False
 
 
 def _derive_is_actionable(raw_flag: object, *, payment_state: str) -> bool:
