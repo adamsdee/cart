@@ -10,6 +10,7 @@ require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-client.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-session.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-quote-cache.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-checkout.php';
+require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-gift-card-fees.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-order-meta.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-order-ingest.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-order-admin.php';
@@ -65,6 +66,7 @@ final class CT_Woo_Plugin
         (new CT_Woo_Fulfillment_Reflection())->register();
         $this->settings->register();
         $this->checkout->register();
+        (new CT_Woo_Gift_Card_Fees())->register();
         $this->order_meta->register();
         $this->order_ingest->register();
         add_action('wpo_wcpdf_after_item_meta', [CT_Woo_Product_Barcodes::class, 'invoice_item_meta'], 10, 3);
