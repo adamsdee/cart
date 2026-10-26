@@ -23,6 +23,7 @@ final class CT_Woo_Checkout
     {
         add_action('woocommerce_before_order_notes', [$this, 'render_fulfillment_mode_fields'], 5);
         add_action('woocommerce_checkout_update_order_review', [$this, 'capture_checkout_state']);
+        add_action('woocommerce_checkout_create_order', [$this, 'validate_final_order_shipping'], 10);
         add_action('woocommerce_after_checkout_validation', [$this, 'validate_checkout_before_payment'], 20, 2);
         add_filter('option_woocommerce_shipping_cost_requires_address', [$this, 'disable_address_required_for_store_pickup'], 20);
         add_filter('woocommerce_cart_shipping_packages', [$this, 'stamp_intent_into_packages'], 20);
@@ -193,13 +194,39 @@ final class CT_Woo_Checkout
         if ($displayed_amount === null || $fresh_amount === null
             || round((float) $displayed_amount, 2) !== round((float) $fresh_amount, 2)
             || ($selected_option['option']['currency'] ?? get_woocommerce_currency()) !== get_woocommerce_currency()) {
-            if (WC()->session) {
-                WC()->session->set('refresh_totals', true);
-                foreach (array_keys(WC()->shipping()->get_packages()) as $package_key) {
-                    WC()->session->set('shipping_for_package_' . $package_key, null);
-                }
-            }
+            $this->refresh_shipping_totals();
             wc_add_notice(__('The delivery price has changed. Please review the updated total before placing your order.', 'cart-titan-woo-plugin'), 'error');
+        }
+    }
+
+    public function validate_final_order_shipping(WC_Order $order): void
+    {
+        if (! $this->settings->is_enabled('enable_quotes')) {
+            return;
+        }
+
+        $selection = $this->session->get_selected_option();
+        if (empty($selection)) {
+            return;
+        }
+
+        $option = $selection['option'] ?? [];
+        $amount = $option['checkout_delivery_charge_amount'] ?? null;
+        if ($amount === null
+            || round((float) $order->get_shipping_total(), 2) !== round((float) $amount, 2)
+            || ($option['currency'] ?? get_woocommerce_currency()) !== $order->get_currency()) {
+            $this->refresh_shipping_totals();
+            throw new Exception(__('The delivery price has changed. Please review the updated total before placing your order.', 'cart-titan-woo-plugin'));
+        }
+    }
+
+    private function refresh_shipping_totals(): void
+    {
+        if (WC()->session) {
+            WC()->session->set('refresh_totals', true);
+            foreach (array_keys(WC()->shipping()->get_packages()) as $package_key) {
+                WC()->session->set('shipping_for_package_' . $package_key, null);
+            }
         }
     }
 

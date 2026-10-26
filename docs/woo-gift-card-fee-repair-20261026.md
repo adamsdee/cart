@@ -1,0 +1,11 @@
+# Woo checkout fee repair — 26 October 2026
+
+Scope: final checkout shipping must match the confirmed quote before payment. Full gift-card coverage has no transaction fee; partial coverage charges the existing customer surcharge (1.5% + 100 naira) on the cash remainder only. Ordinary fees and tax configuration stay unchanged. This is not an exact provider-fee pass-through; provider repricing is outside scope.
+
+Reuse: existing checkout refresh guard, native Woo fee API and YITH redemption; no balance writes or live snippet edits. The gift hook touches only the existing Transaction fees item for identified YITH gift coupons. Native order coupon credit beyond product discounts is separately recorded as delivery credit; Ymir validates it before importing net delivery, retaining gross delivery evidence. No new service, queue, schema or accounting configuration.
+
+Verification: unchanged existing PHP scripts plus new checkout-final-shipping-test.php and gift-card-transaction-fee-test.php pass. Run verification/gift-card-native-acceptance.php only in the isolated, outbound-blocked staging fixture specified by its guard. Verified installed versions: WordPress 7.1.3, Woo 11.2.1, YITH 4.36.0. Four full/partial goods/delivery cases pass, including repeated calculation, saved order, native gift debit and actual REST payload normalization in Ymir. Do not run this fixture on a customer database.
+
+Release: normal source PR and required checks; versioned plugin ZIP 0.1.39. Qualify compatible Ymir backend on staging, then promote that backend before installing the plugin through the normal WordPress plugin installer. Compare all live plugin runtime hashes with the base commit immediately before installation; stop for unrelated differences. Preserve WordPress options, surcharge snippet, balances and historical orders. Cart API/web images are outside this release. No existing test or workflow edits are authorized. Record release commits, checks and verification before marking complete.
+
+Historical orders 546581/546582 require separate evidence-backed Odoo corrections; retries do not rewrite existing invoices. No historical charge, gift debit or stock replay is part of this code release.
