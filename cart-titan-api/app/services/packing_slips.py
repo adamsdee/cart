@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.models.operations import OrderOperation
 from app.repositories.operations import get_order_operation_context
+from app.services.reference_geography import NIGERIA_REFERENCE_STATES
 from app.services.service_levels import canonical_service_level_code
 
 
@@ -376,6 +377,9 @@ def _draw_order_thermal_4x6(
         # delivery city/area retained on the commercial source order.
         area = _clean_text(operation.pickup_location_label) or service_label
     else:
+        destination_state = _destination_state_name(operation)
+        if destination_state:
+            service_label = f"{destination_state} ({service_label.removesuffix(' Delivery')})"
         area = _title_case(operation.delivery_area_code or "") or _clean_text(operation.delivery_city) or "—"
     mode_size = 16 if stringWidth(service_label, bold, 16) <= 160 else 11
     full_mode_lines = _thermal_wrap(service_label, 160, bold, mode_size)
@@ -1459,6 +1463,17 @@ def _pickup_address_lines(
     return [label] if label else []
 
 
+def _destination_state_name(operation: OrderOperation) -> str | None:
+    state = _clean_text(operation.delivery_state) or _clean_text(operation.state_code)
+    if not state or (operation.delivery_country or "NG").strip().lower() not in {"ng", "nigeria"}:
+        return state
+    code = state.upper().removeprefix("NG-")
+    for reference in NIGERIA_REFERENCE_STATES:
+        if code == reference["state_code"] or state.casefold() == reference["state_name"].casefold():
+            return reference["state_name"]
+    return state
+
+
 def _delivery_address_lines(
     operation: OrderOperation,
 ) -> list[str]:
@@ -1477,9 +1492,7 @@ def _delivery_address_lines(
             _clean_text(
                 operation.delivery_city
             ),
-            _clean_text(
-                operation.delivery_state
-            ),
+            _destination_state_name(operation),
         ]
         if value
     )
