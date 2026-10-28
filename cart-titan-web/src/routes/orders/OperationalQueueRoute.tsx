@@ -538,7 +538,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                     onChange={(next) => setRouteState({ route_filter: next, offset: 0 })}
                   />
                 ) : null}
-                {kind !== "finance" ? <FilterDropdown label="Carrier" value={providerFilter} filters={queueData.provider_filters || []} onChange={next => setRouteState({ provider_filter: next, offset: 0 })} /> : null}
+                {kind !== "finance" ? <FilterDropdown label="Provider" value={providerFilter} filters={queueData.provider_filters || []} onChange={next => setRouteState({ provider_filter: next, offset: 0 })} /> : null}
                 <DateFilterDropdown
                   dateFrom={dateFrom}
                   dateTo={dateTo}
