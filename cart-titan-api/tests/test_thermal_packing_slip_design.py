@@ -66,7 +66,7 @@ def test_reference_design_has_live_contact_area_money_and_protected_clickable_qr
         printed = text(reader)
         for value in (
             "PACKING SLIP", "#STG-NEEDS-PRINT-DEL-04", "Delivery mode",
-            "Mainland Delivery", "Area", "Yaba", "Ship to", "Staging Delivery Customer 4",
+            "Lagos (Mainland)", "Area", "Yaba", "Ship to", "Staging Delivery Customer 4",
             "08090000004", "staging.del.4@example.com", "12 Staging Delivery Street",
             "Yaba, Lagos 101212, NG", "09/09/2026", "Items", "Cosrx Fulfillment Test Essence",
             "SKU STG-SRCH-004", "NGN 9,800.00 each", "Subtotal", "Delivery",
@@ -96,6 +96,7 @@ def test_other_orders_never_inherit_the_reference_sample_values():
         operation.coverage_code = "interstate"
         operation.state_code = "FC"
         operation.delivery_city = "Abuja"
+        operation.delivery_state = "FCT"
         operation.placed_at = datetime(2026, 10, 20, 23, 30, tzinfo=UTC)
         operation.order_total_amount = Decimal("37000")
         operation.checkout_delivery_charge_amount = Decimal("4000")
@@ -109,7 +110,7 @@ def test_other_orders_never_inherit_the_reference_sample_values():
         db.commit()
         printed = text(render(db, operation))
         for value in ("LIVE-OTHER-987", "Different Customer", "different@example.test", "08123456789",
-                      "Interstate Delivery", "Gwarinpa", "21/10/2026", "Different Serum", "50 ml",
+                      "FCT (Interstate)", "Gwarinpa", "21/10/2026", "Different Serum", "50 ml",
                       "OTHER-SKU", "NGN 11,000.00 each", "NGN 33,000.00", "NGN 37,000.00"):
             assert value in printed
         for sample in ("STG-NEEDS-PRINT-DEL-04", "Staging Delivery Customer 4", "Cosrx", "NGN 12,300.00"):
