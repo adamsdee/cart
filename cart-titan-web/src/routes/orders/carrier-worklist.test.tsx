@@ -14,7 +14,7 @@ it("shows the purchase date and filters carrier work on the server while clearin
   vi.stubGlobal("fetch",fetcher);
   render(<QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})}><MemoryRouter initialEntries={["/logistics"]}><OperationalQueueRoute kind="logistics" /></MemoryRouter></QueryClientProvider>);
   expect(await screen.findByText(/Placed 18 Oct 2026/)).toBeInTheDocument();
-  expect(screen.getByText("Carrier: All")).toBeInTheDocument();
+  expect(screen.getByText("Provider: All")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("checkbox",{name:"Select WOO-1"}));
   expect(screen.getByRole("checkbox",{name:"Select WOO-1"})).toBeChecked();
   fireEvent.click(screen.getByLabelText("Fez"));
