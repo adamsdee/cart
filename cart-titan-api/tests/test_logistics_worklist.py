@@ -64,6 +64,21 @@ def test_carrier_filter_uses_current_assignment_not_previous_carrier(workspace):
     assert client.get('/deliveries?bucket=ready&provider_filter=island_only').json()['items'][0]['id'] == str(first.id)
 
 
+def test_provider_filter_combines_with_destination_service_fulfillment_and_dates(workspace):
+    _, client, first, _, _ = workspace
+    filters = {"bucket": "ready", "provider_filter": "fez", "fulfillment": "delivery",
+               "service_level": "standard", "route_filter": "lagos_mainland",
+               "date_from": "2026-09-15", "date_to": "2026-09-15"}
+    response = client.get("/deliveries", params=filters)
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()["items"]] == [str(first.id)]
+    for changed in [{"provider_filter": "unassigned"}, {"route_filter": "lagos_island"},
+                    {"date_from": "2026-09-16", "date_to": "2026-09-16"}]:
+        response = client.get("/deliveries", params={**filters, **changed})
+        assert response.status_code == 200
+        assert response.json()["total"] == 0
+
+
 def test_waybill_save_replay_correct_and_search_preserve_order_facts(workspace):
     db, client, first, _, assignment = workspace
     before = (first.current_status, first.payment_state, first.order_total_amount, first.placed_at)

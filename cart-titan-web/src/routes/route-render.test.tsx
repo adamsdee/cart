@@ -711,6 +711,43 @@ describe("route-owned Cart Titan frontend", () => {
     expect(screen.getByLabelText("Select BB-100")).toBeChecked();
   });
 
+  it("combines the logistics Provider filter with existing filters and resets pagination", async () => {
+    installFetchMock(fullAccessUser, {
+      ...queueWithItem,
+      provider_filters: [
+        { key: "unassigned", label: "Unassigned" },
+        { key: "fez", label: "FEZ" },
+        { key: "island_only", label: "Island Only" },
+      ],
+    });
+    const { router } = renderRoute("/logistics?bucket=ready&fulfillment=delivery&service_level=standard&route_filter=lagos_mainland&date_from=2026-10-01&date_to=2026-10-28&offset=100");
+    const provider = (await screen.findByText("Provider: All")).closest("details")!;
+    fireEvent.click(within(provider).getByText("Provider: All"));
+    fireEvent.click(within(provider).getByLabelText("FEZ"));
+
+    await waitFor(() => {
+      const params = new URLSearchParams(router.state.location.search);
+      expect(params.get("provider_filter")).toBe("fez");
+      expect(params.has("offset")).toBe(false);
+      expect(params.get("route_filter")).toBe("lagos_mainland");
+      expect(params.get("fulfillment")).toBe("delivery");
+      expect(params.get("service_level")).toBe("standard");
+      expect(params.get("date_from")).toBe("2026-10-01");
+      expect(params.get("date_to")).toBe("2026-10-28");
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => new URL(String(input), "http://localhost"));
+      expect(calls.some(url => url.pathname.endsWith("/deliveries") && url.searchParams.get("provider_filter") === "fez" && url.searchParams.get("route_filter") === "lagos_mainland")).toBe(true);
+    });
+    fireEvent.click(within(provider).getByLabelText("Unassigned"));
+    await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("provider_filter")).toBe("fez,unassigned"));
+    fireEvent.click(within(provider).getByRole("button", { name: "All" }));
+    await waitFor(() => {
+      const params = new URLSearchParams(router.state.location.search);
+      expect(params.has("provider_filter")).toBe(false);
+      expect(params.get("route_filter")).toBe("lagos_mainland");
+      expect(params.get("date_from")).toBe("2026-10-01");
+    });
+  });
+
   it("keeps orders search and filters in the table column beside the queue rail", async () => {
     installFetchMock(fullAccessUser, {
       ...queueWithItem,
