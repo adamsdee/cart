@@ -41,6 +41,7 @@ class OrderQueueItem(BaseModel):
     pickup_location_label: str | None = None
     current_status: str
     payment_state: str
+    refund_summary: dict | None = None
     verification_status: str | None = None
     settlement_status: str | None = None
     item_count: int
@@ -266,6 +267,10 @@ class OrderDetailResponse(BaseModel):
     same_day_policy_version_used: UUID | None = None
     current_status: str
     payment_state: str
+    refund_summary: dict | None = None
+    fulfilment_status: str | None = None
+    fulfilment_on_hold: bool = False
+    resolution_history: list[dict] = []
     customer_name_snapshot: str
     customer_ref: str | None = None
     currency_code: str
@@ -587,7 +592,7 @@ class DeliveryCostRequest(BaseModel):
 
 
 class ResolutionCaseCreateRequest(BaseModel):
-    resolution_type: str
+    resolution_type: Literal["cancellation", "refund", "exchange", "replacement", "redelivery"]
     request_source: str
     request_channel: str
     request_reason_code: str | None = None

@@ -435,6 +435,8 @@ def _settings_error(settings) -> str | None:
 
 
 def _assert_eligible_operation(operation: OrderOperation) -> None:
+    from app.services.operations import _require_actionable
+    _require_actionable(operation)
     if not _is_eligible_fez_locker_operation(operation):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="order is not an approved Abuja FEZ locker order")
     if operation.payment_state != "cleared" or not operation.is_actionable:

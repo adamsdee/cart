@@ -428,6 +428,7 @@ class OrderOperation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     checkout_delivery_charge_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     reconciliation_block_reasons: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=json_column_default_list)
     source_charge_breakdown: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    refund_source_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     zero_value_exception_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     approved_zero_value_exception: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     zero_value_exception_reason_code: Mapped[str | None] = mapped_column(String(120), nullable=True)

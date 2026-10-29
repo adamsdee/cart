@@ -9,9 +9,7 @@ ORDER_QUEUE_BUCKETS: tuple[str, ...] = (
     "needs_resolution",
     "completed",
     "cancelled",
-    "refunded",
     "returned",
-    "closed",
     "finance_review",
 )
 
@@ -22,7 +20,6 @@ DELIVERY_QUEUE_BUCKETS: tuple[str, ...] = (
     "completed",
     "cancelled",
     "returned",
-    "closed",
 )
 
 TERMINAL_ORDER_STATUSES: set[str] = {

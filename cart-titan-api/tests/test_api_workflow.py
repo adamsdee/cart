@@ -423,9 +423,7 @@ def test_order_bucket_visibility_is_shaped_by_role() -> None:
             "needs_resolution",
             "completed",
             "cancelled",
-            "refunded",
             "returned",
-            "closed",
         ]
         needs_printing_bucket = next(row for row in processor_queue.json()["buckets"] if row["key"] == "needs_printing")
         assert needs_printing_bucket["owner_roles"] == ["OP"]
@@ -439,9 +437,7 @@ def test_order_bucket_visibility_is_shaped_by_role() -> None:
             "needs_resolution",
             "completed",
             "cancelled",
-            "refunded",
             "returned",
-            "closed",
         ]
 
         dispatch_queue = dispatch.get("/orders?bucket=ready")
@@ -538,22 +534,22 @@ def test_terminal_order_states_are_split_across_order_and_logistics_queues() -> 
 
         assert completed.status_code == 200
         assert cancelled_queue.status_code == 200
-        assert refunded_queue.status_code == 200
+        assert refunded_queue.status_code == 404
         assert returned_queue.status_code == 200
-        assert closed.status_code == 200
+        assert closed.status_code == 404
         assert logistics_completed.status_code == 200
         assert logistics_cancelled.status_code == 200
         assert logistics_returned.status_code == 200
-        assert logistics_closed.status_code == 200
+        assert logistics_closed.status_code == 404
         assert [row["external_order_ref"] for row in completed.json()["items"]] == ["WOO-DELIVERED-1"]
         assert [row["external_order_ref"] for row in cancelled_queue.json()["items"]] == ["WOO-CANCELLED-1"]
-        assert [row["external_order_ref"] for row in refunded_queue.json()["items"]] == ["WOO-REFUNDED-1"]
+        review = lead.get("/orders?bucket=needs_resolution")
+        assert review.status_code == 200
+        assert {row["external_order_ref"] for row in review.json()["items"]} == {"WOO-REFUNDED-1", "WOO-LEGACY-CLOSED-1"}
         assert [row["external_order_ref"] for row in returned_queue.json()["items"]] == ["WOO-RETURNED-1"]
-        assert [row["external_order_ref"] for row in closed.json()["items"]] == ["WOO-LEGACY-CLOSED-1"]
         assert [row["external_order_ref"] for row in logistics_completed.json()["items"]] == ["WOO-DELIVERED-1"]
         assert [row["external_order_ref"] for row in logistics_cancelled.json()["items"]] == ["WOO-CANCELLED-1"]
         assert [row["external_order_ref"] for row in logistics_returned.json()["items"]] == ["WOO-RETURNED-1"]
-        assert [row["external_order_ref"] for row in logistics_closed.json()["items"]] == ["WOO-LEGACY-CLOSED-1"]
         assert [row["key"] for row in logistics_completed.json()["buckets"]] == [
             "ready",
             "in_progress",
@@ -561,7 +557,6 @@ def test_terminal_order_states_are_split_across_order_and_logistics_queues() -> 
             "completed",
             "cancelled",
             "returned",
-            "closed",
         ]
         assert next(row for row in logistics_cancelled.json()["buckets"] if row["key"] == "cancelled")["owner_roles"] == [
             "CS",
@@ -1306,6 +1301,7 @@ def test_finance_all_queue_lists_all_orders_only_for_finance_roles() -> None:
             "pending_settlement",
             "settlement_exception",
             "refund_ready",
+            "finance_refunds",
         ]
 
 
@@ -1964,7 +1960,7 @@ def test_resolution_case_moves_order_out_of_operational_queue() -> None:
         assert detail.json()["resolutions"][0]["resolution_type"] == "cancellation"
 
 
-def test_payment_verified_refund_case_requires_finance_and_closes_after_effect() -> None:
+def test_payment_verified_refund_case_requires_finance_and_verified_outcome() -> None:
     with _build_session() as session:
         operation = _seed_foundation(session)
         operation.payment_state = "on_hold"
@@ -2042,9 +2038,13 @@ def test_payment_verified_refund_case_requires_finance_and_closes_after_effect()
         assert effect.status_code == 200
         assert effect.json()["order_operation_id"] == str(operation.id)
 
-        closed = processor.get("/orders?bucket=closed")
-        assert closed.status_code == 200
-        assert closed.json()["items"][0]["current_status"] == "closed"
+        assert processor.get("/orders?bucket=closed").status_code == 404
+        held = processor.get("/orders?bucket=needs_resolution")
+        assert held.status_code == 200
+        assert held.json()["items"][0]["current_status"] == "needs_resolution"
+        refunds = finance.get("/orders?bucket=finance_refunds")
+        assert refunds.status_code == 200
+        assert refunds.json()["items"][0]["refund_summary"]["status"] == "reported"
 
         detail = finance.get(f"/orders/{operation.id}")
         assert detail.status_code == 200

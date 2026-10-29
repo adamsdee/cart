@@ -10,10 +10,11 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from app.services.order_financials import PHYSICAL_OUTCOMES, ensure_review_case, observe_source_refund
 
 from app.domain.workflow import TERMINAL_ORDER_STATUSES
 from app.models.operations import DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation, OrderOperationLine, Provider, ProviderAssignment
-from app.models.resolutions import PaymentTransactionSnapshot
+from app.models.resolutions import PaymentTransactionSnapshot, ResolutionCase
 from app.repositories.operations import get_order_operation_by_source
 from app.services.zero_value_approval import approval_snapshot, has_approved_exception, normalize_charges
 from app.services.service_levels import canonical_service_level_code
@@ -139,6 +140,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict, *, commit: bool = 
     )
     db.add(operation)
     db.flush()
+    observe_source_refund(db, operation, payload, envelope, occurred_at)
     if source_terminal_status:
         _record_source_terminal_event(
             db,
@@ -203,6 +205,7 @@ def _update_existing_operation_from_ymir(
     allow_auto_reconcile: bool = True,
     commit: bool = True,
 ) -> None:
+    db.refresh(operation, with_for_update=True)
     checkout_mode = _validate_checkout_fulfillment(payload)
     updated = False
     mapping_reasons = _fulfillment_mapping_reasons(payload, operation=operation)
@@ -372,6 +375,15 @@ def _update_existing_operation_from_ymir(
         operation.latest_operational_event_at = occurred_at
         updated = True
 
+    executed_decision = db.scalar(select(ResolutionCase.id).where(
+        ResolutionCase.order_operation_id == operation.id,
+        ResolutionCase.current_status == "closed",
+        ResolutionCase.decision_json["decision_hash"].as_string().is_not(None)).limit(1))
+    if executed_decision:
+        # A source snapshot cannot replace the customer-approved contents or
+        # their price after execution. Execution already confirmed source lines.
+        line_items = []
+        incoming_order_total = None
     if previous_approval and not line_items and incoming_order_total is not None:
         operation.order_total_amount = incoming_order_total
         updated = True
@@ -460,6 +472,7 @@ def _update_existing_operation_from_ymir(
         _hold_for_source_reconciliation(db, operation=operation, reasons=reasons, occurred_at=occurred_at)
         updated = True
     updated = _apply_source_terminal_status(db, operation=operation, payload=payload, envelope=envelope, occurred_at=occurred_at) or updated
+    updated = observe_source_refund(db, operation, payload, envelope, occurred_at) or updated
     # Verified payment does not release a source fulfillment or integration hold.
     if _shopify_packing_hold(payload, envelope) and operation.is_actionable:
         operation.is_actionable = False
@@ -548,8 +561,6 @@ def _source_terminal_order_status(*, payload: dict, envelope: dict) -> str | Non
     source_status = str(payload.get("source_order_status") or payload.get("order_status") or "").strip().lower()
     if source_status in {"cancelled", "failed"}:
         return "cancelled_complete"
-    if source_status == "refunded":
-        return "refunded_complete"
     return None
 
 
@@ -566,11 +577,18 @@ def _apply_woo_processing_revival_status(
     source_status = str(payload.get("source_order_status") or payload.get("order_status") or "").strip().lower()
     if source_status != "processing":
         return False
-    if operation.current_status not in TERMINAL_ORDER_STATUSES or operation.current_status == "returned_complete":
+    if operation.current_status not in TERMINAL_ORDER_STATUSES or operation.current_status in {"returned_complete", "closed", "refunded_complete"}:
         return False
+    if operation.refund_source_snapshot:
+        return False  # A refund observation cannot be undone by a processing replay.
+    if db.scalar(select(ResolutionCase.id).where(ResolutionCase.order_operation_id==operation.id,
+        ResolutionCase.current_status=="closed",ResolutionCase.decision_json["decision_hash"].as_string().is_not(None)).limit(1)):
+        return False  # A source replay cannot undo an executed customer decision.
 
     previous_status = operation.current_status
-    operation.current_status = "needs_printing"
+    has_case=db.scalar(select(ResolutionCase.id).where(ResolutionCase.order_operation_id==operation.id,
+        ResolutionCase.current_status.notin_(("closed","rejected"))).limit(1))
+    operation.current_status = "needs_resolution" if has_case else "needs_printing"
     operation.is_actionable = operation.payment_state == "cleared"
     db.add(
         FulfillmentEvent(
@@ -579,9 +597,10 @@ def _apply_woo_processing_revival_status(
             actor_type="system",
             actor_ref="ymir_ingest",
             from_status=previous_status,
-            to_status="needs_printing",
+            to_status=operation.current_status,
             note=(
-                "Woo returned this terminal order to processing; Cart Titan reopened it to needs printing "
+                "Woo returned this terminal order to processing; Cart Titan retained its open resolution case."
+                if has_case else "Woo returned this terminal order to processing; Cart Titan reopened it to needs printing "
                 "so operations can process it from the start of the floor workflow."
             ),
             occurred_at=_source_status_modified_at(payload) or occurred_at or datetime.now(UTC),
@@ -601,6 +620,25 @@ def _apply_source_terminal_status(
     target_status = _source_terminal_order_status(payload=payload, envelope=envelope)
     if target_status is None:
         return False
+    executed = db.scalar(select(ResolutionCase).where(
+        ResolutionCase.order_operation_id == operation.id, ResolutionCase.current_status == "closed",
+        ResolutionCase.decision_json["decision_hash"].as_string().is_not(None))
+        .order_by(ResolutionCase.updated_at.desc()).limit(1))
+    if executed and operation.current_status != target_status:
+        source_time = _source_status_modified_at(payload) or occurred_at
+        if source_time and source_time.replace(tzinfo=source_time.tzinfo or UTC) <= executed.updated_at.replace(tzinfo=executed.updated_at.tzinfo or UTC):
+            return False
+        ensure_review_case(db, operation, reason="source_changed_after_resolution",
+            note="The source now reports cancellation after an executed customer decision. Review the new request; the agreed decision has been retained.")
+        previous = operation.current_status
+        if previous not in PHYSICAL_OUTCOMES:
+            operation.current_status = "needs_resolution"
+        operation.is_actionable = False
+        if previous != operation.current_status:
+            db.add(FulfillmentEvent(order_operation_id=operation.id, event_type="source_change_requires_review",
+                from_status=previous, to_status=operation.current_status, actor_type="system", actor_ref="ymir_ingest",
+                note="Source cancellation requires review after an executed resolution."))
+        return True
     if operation.current_status == target_status and not operation.is_actionable:
         return False
 
