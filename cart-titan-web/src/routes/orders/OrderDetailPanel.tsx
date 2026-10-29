@@ -33,6 +33,7 @@ import { getPrintBlockReason, getPrintReadiness, openPackingSlipPdf, type Packin
 import { CloseableDetails } from "../../shared/ui/CloseableDetails";
 import { FreeGoodsApproval } from "./FreeGoodsApproval";
 import { ReturnReceipt } from "./ReturnReceipt";
+import { MarkPending, StockResolutionPanel, ResolutionHistoryPanel } from "./StockResolution";
 import { Waybill } from "./Waybill";
 import { FezBookingStatus } from "./FezBookingStatus";
 import { FulfillmentCorrectionNote } from "./FulfillmentCorrectionNote";
@@ -78,14 +79,16 @@ const workflowStatusDescriptions: Record<string, string> = {
   delivered: "Delivery was completed.",
   pickup_completed: "Customer pickup was completed.",
   cancelled_complete: "Source order was cancelled or failed and is no longer actionable.",
-  refunded_complete: "Refund is complete and the order is no longer actionable.",
+  refunded_complete: "Historical refund status: the physical order outcome needs review.",
   returned_complete: "Return is complete and the order is no longer actionable.",
-  closed: "Closed after a resolution or legacy terminal event.",
+  closed: "Historical order outcome needs review. Fulfilment remains on hold.",
 };
 
 const statusLabels: Record<string, string> = {
   cancelled_complete: "Cancelled",
-  refunded_complete: "Refunded",
+  refunded_complete: "Outcome needs review",
+  closed: "Outcome needs review",
+  outcome_needs_review: "Outcome needs review",
   returned_complete: "Returned",
   pickup_completed: "Pickup completed",
 };
@@ -435,7 +438,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   ].filter(Boolean);
 
   const secondaryActions = [
-    can("resolution.case.create") ? (
+    can("resolution.case.create") && !detail.resolutions?.some(row => row.resolution_type === "stock_exception" && !["closed", "rejected"].includes(row.current_status)) ? (
       <button
         key="cancel"
         className="dub-button dub-button-outline order-detail-menu-action"
@@ -459,12 +462,12 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
         Send to finance review
       </button>
     ) : null,
-    caseId && canFinance ? (
+    caseId && canFinance && detail.resolutions.find(row => row.id === caseId)?.resolution_type !== "stock_exception" ? (
       <button key="approve" className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => postAction(`/resolution-cases/${caseId}/approve`, { note: "Approved from Cart Titan", customer_visible_outcome: "Approved" })}>
         Approve case
       </button>
     ) : null,
-    caseId && canFinance ? (
+    caseId && canFinance && detail.resolutions.find(row => row.id === caseId)?.resolution_type !== "stock_exception" ? (
       <button key="refund" className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => postAction(`/resolution-cases/${caseId}/effects`, { effect_type: "refund", effect_status: "succeeded", target_system: "manual_finance", target_reference: latestPayment?.provider_transaction_ref || null, note: "Refund/reversal recorded by finance." })}>
         Record refund
       </button>
@@ -513,7 +516,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     const flag = workflowFlag(detail);
     return (
       <section className="order-detail-card">
-        <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Activity} tone="amber" /><h3>Workflow state</h3></div></div>
+        <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Activity} tone="amber" /><h3>Workflow state</h3></div><MarkPending detail={detail} allowed={can("order.pack.mark")} /></div>
         <div className="order-detail-copy-stack"><strong>{statusLabel(detail.current_status)}</strong><span>{workflowStatusDescriptions[detail.current_status] || "Operational status currently active on this order."}</span></div>
         <div className="ct-rail" aria-label="Order workflow progress">
           {stages.map((stage, index) => {
@@ -616,6 +619,8 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
           </div>
         </div>
       ) : <div className="ct-detail-note"><strong>No payment evidence captured yet</strong><span>Use the finance tools in the top-right menu only if Ymir or the payment relay has not yet written the payment truth.</span></div>}
+      {detail.refund_summary && detail.refund_summary.status !== "none" ? <div className="ct-detail-note" aria-label="Refund summary"><strong>{detail.refund_summary.label}</strong><span>{money(detail.refund_summary.confirmed_amount)} confirmed · {money(detail.refund_summary.pending_amount)} pending. Refunds are tracked separately from fulfilment.</span></div> : null}
+      {detail.refund_summary?.additional_payment && detail.refund_summary.additional_payment.status !== "none" ? <div className="ct-detail-note" aria-label="Additional payment summary"><strong>{detail.refund_summary.additional_payment.label}</strong><span>{money(detail.refund_summary.additional_payment.confirmed_amount)} received · {money(detail.refund_summary.additional_payment.pending_amount)} pending.</span></div> : null}
     </section>
   );
 
@@ -929,12 +934,14 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
       <div className={variant === "page" ? "ct-order-detail-page-body" : "ct-order-drawer-scroll"}>
         <main className="ct-order-detail-main">
           <div id="sec-workflow">{renderWorkflowCard()}<FreeGoodsApproval detail={detail} canApprove={can("zero_value_exception.approve")} busy={actionMutation.isPending} approve={(reason_code, note) => postAction(`/orders/${detail.id}/zero-value-exception/approve`, { reason_code, note })} /></div>
+          <StockResolutionPanel detail={detail} canRecover={can("stock_resolution.recover")} canDecide={can("stock_resolution.decide")} canApprove={can("refund.approve")} />
           <div id="sec-items">{renderItemsCard()}</div>
           <div id="sec-payment">{renderPaymentEvidenceCard()}</div>
           <div id="sec-comms">{renderCustomerCommsSection()}</div>
           {renderMappingRepair()}
           <div id="sec-feedback">{renderOrderFeedbackSection()}</div>
           <div id="sec-finance">{renderFinanceWorkspace()}</div>
+          <ResolutionHistoryPanel detail={detail} compact />
         </main>
         <aside className="ct-order-detail-side">
           <div id="sec-customer">{renderCustomerCard()}</div>
