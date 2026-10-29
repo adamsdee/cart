@@ -1,3 +1,4 @@
+import { customerMessageLabel } from "../../shared/formatting/customerComms";
 import type { Eligibility, WorkflowAction } from "../../shared/orders/bulkWorkflow";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -717,17 +718,19 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     const isAvailable = comms.status === "available" || comms.status === "ok";
     const summary = isAvailable ? comms.summary || commsFallback(detail).summary : null;
     const latestItem = isAvailable ? comms.items?.[0] || null : null;
-    const stats = isAvailable ? { sent: summary?.sent ?? 0, retryable: summary?.retryable || summary?.failed || 0, inFlight: (summary?.pending || 0) + (summary?.processing || 0), latestStatus: latestItem ? titleCase(latestItem.status) : "No activity" } : { sent: "Unavailable", retryable: "Unavailable", inFlight: "Unavailable", latestStatus: "Bridge unavailable" };
+    const stats = isAvailable ? { sent: summary?.delivered ?? 0, retryable: summary?.retryable || summary?.failed || 0, inFlight: (summary?.pending || 0) + (summary?.processing || 0), latestStatus: latestItem ? customerMessageLabel(latestItem) : "No activity" } : { sent: "Unavailable", retryable: "Unavailable", inFlight: "Unavailable", latestStatus: "Bridge unavailable" };
     return (
       <section className="order-detail-card">
         <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Mail} tone="blue" /><h3>Customer comms</h3></div><button className="dub-button dub-button-outline compact-btn" type="button" onClick={() => navigate(`/customer-comms?order=${detail.id}`)}>Open message page</button></div>
         <div className="ct-comms-stats"><div className="ct-comms-stat"><b>{stats.sent}</b>Delivered</div><div className="ct-comms-stat"><b>{stats.retryable}</b>Needs retry</div><div className="ct-comms-stat"><b>{stats.inFlight}</b>In flight</div><div className="ct-comms-stat"><b>{stats.latestStatus}</b>Latest status</div></div>
         {handoffNotice}
+        {summary?.sending_paused ? <div className="ct-detail-note" role="status"><strong>Automated customer sending is paused</strong><span>Messages remain queued while email delivery is repaired.</span></div> : null}
         {comms.source_ref ? <p className="muted order-detail-footnote"><span className="ct-mono">Ymir source ref: {comms.source_ref}</span></p> : null}
         {!isAvailable ? <div className="ct-detail-note"><strong>Unavailable right now</strong><span>{comms.unavailable_reason || "Customer comms are temporarily unavailable from Ymir."}</span></div> : !comms.items?.length ? <div className="ct-detail-note"><strong>No emails recorded yet</strong><span>Ymir has no persisted email notifications for this order at the moment.</span></div> : latestItem ? (
           <>
-            <article className="ct-email-card"><div className="ct-email-top"><span>{latestItem.event_label || titleCase(latestItem.event_type)}</span><span>{titleCase(latestItem.status)}</span></div><div className="muted">{latestItem.subject || "No subject captured"}</div><div className="muted">{latestItem.recipient_email || comms.customer_email || "No recipient email"}</div></article>
-            <div className="ct-detail-rows"><div className="ct-detail-row"><span>Attempts</span><strong>{latestItem.attempt_count} / {latestItem.max_attempts}</strong></div><div className="ct-detail-row"><span>Last attempt</span><strong>{dateTime(latestItem.last_attempted_at || latestItem.created_at)}</strong></div>{latestItem.next_attempt_at ? <div className="ct-detail-row"><span>Next automatic retry</span><strong>{dateTime(latestItem.next_attempt_at)}</strong></div> : null}</div>
+            <article className="ct-email-card"><div className="ct-email-top"><span>{latestItem.event_label || titleCase(latestItem.event_type)}</span><span>{customerMessageLabel(latestItem)}</span></div><div className="muted">{latestItem.subject || "No subject captured"}</div><div className="muted">{latestItem.recipient_email || comms.customer_email || "No recipient email"}</div></article>
+            <div className="ct-detail-rows"><div className="ct-detail-row"><span>Attempts</span><strong>{latestItem.attempt_count} / {latestItem.max_attempts}</strong></div><div className="ct-detail-row"><span>Last attempt</span><strong>{dateTime(latestItem.last_attempted_at || latestItem.created_at)}</strong></div>{latestItem.status === "pending" && !summary?.sending_paused && latestItem.delivery_status !== "held" && latestItem.next_attempt_at ? <div className="ct-detail-row"><span>Next automatic retry</span><strong>{dateTime(latestItem.next_attempt_at)}</strong></div> : null}</div>
+            {latestItem.delivery_reason ? <div className="ct-detail-note"><strong>Delivery update</strong><span>{latestItem.delivery_reason}{latestItem.delivery_at ? ` · ${dateTime(latestItem.delivery_at)}` : ""}</span></div> : null}
             {latestItem.failure_reason ? <div className="ct-detail-note"><strong>Last failure</strong><span>{latestItem.failure_reason}</span></div> : null}
             {latestItem.can_retry ? <div className="detail-form-actions"><button className="dub-button dub-button-outline" type="button" disabled={replayMutation.isPending} onClick={() => replayMutation.mutate()}>Retry email</button></div> : null}
             {comms.items.length > 1 ? <p className="muted order-detail-footnote">Open the message page to inspect the full notification history for this order.</p> : null}

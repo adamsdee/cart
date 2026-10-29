@@ -1,3 +1,4 @@
+import { customerMessageLabel, customerMessageStatus } from "../../shared/formatting/customerComms";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowLeft, ArrowUpRight, CheckCircle2, Clock3, Mail, RefreshCw, RotateCcw, Search, Send, XCircle } from "lucide-react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -10,8 +11,8 @@ import { EmptyState, ErrorState, LoadingState } from "../../shared/ui/StateViews
 const commsStatusTone = (status?: string | null) => {
   const value = String(status || "").toLowerCase();
   if (["sent", "delivered", "success", "ok"].includes(value)) return "success";
-  if (["failed", "send_failed", "bounced", "suppressed"].includes(value)) return "danger";
-  if (["pending", "processing", "queued"].includes(value)) return "pending";
+  if (["failed", "send_failed", "bounced", "suppressed", "complaint", "unknown"].includes(value)) return "danger";
+  if (["pending", "processing", "queued", "delayed", "paused", "held", "accepted"].includes(value)) return "pending";
   return "neutral";
 };
 
@@ -49,8 +50,8 @@ export const CustomerCommsPage = () => {
   const detail = detailQuery.data;
   const comms = commsQuery.data;
   const latest = latestNotification(comms);
-  const latestTone = commsStatusTone(latest?.status || comms?.summary.latest_status);
-  const LatestIcon = commsStatusIcon(latest?.status || comms?.summary.latest_status);
+  const latestTone = commsStatusTone(latest ? customerMessageStatus(latest) : comms?.summary.latest_status);
+  const LatestIcon = commsStatusIcon(latest ? customerMessageStatus(latest) : comms?.summary.latest_status);
   const hasComms = Boolean(comms && (comms.status === "available" || comms.status === "ok"));
 
   return (
@@ -101,14 +102,16 @@ export const CustomerCommsPage = () => {
             <div className="customer-comms-health-icon"><LatestIcon size={18} /></div>
             <div>
               <p className="dub-card-label">Latest state</p>
-              <h2>{commsQuery.isError ? "Bridge unavailable" : latest ? titleCase(latest.status) : "No activity"}</h2>
+              <h2>{commsQuery.isError ? "Bridge unavailable" : latest ? customerMessageLabel(latest) : "No activity"}</h2>
               <p>{commsQuery.isError ? commsQuery.error.message : latest?.event_label || comms?.summary.latest_event_label || "No customer notification has been recorded for this order."}</p>
             </div>
           </section>
 
+          {comms?.summary.sending_paused ? <div className="ct-detail-note" role="status"><strong>Automated customer sending is paused</strong><span>Messages remain queued while email delivery is repaired.</span></div> : null}
+
           <section className="customer-comms-metrics">
             <article className="dub-card customer-comms-metric"><span>Total</span><strong>{comms?.summary.total_notifications ?? 0}</strong></article>
-            <article className="dub-card customer-comms-metric"><span>Delivered</span><strong>{comms?.summary.sent ?? 0}</strong></article>
+            <article className="dub-card customer-comms-metric"><span>Delivered</span><strong>{comms?.summary.delivered ?? 0}</strong></article>
             <article className="dub-card customer-comms-metric"><span>In flight</span><strong>{(comms?.summary.pending ?? 0) + (comms?.summary.processing ?? 0)}</strong></article>
             <article className="dub-card customer-comms-metric"><span>Retryable</span><strong>{comms?.summary.retryable ?? 0}</strong></article>
           </section>
@@ -131,8 +134,8 @@ export const CustomerCommsPage = () => {
               ) : (
                 <div className="customer-comms-event-list">
                   {comms.items.map((item) => {
-                    const Icon = commsStatusIcon(item.status);
-                    const tone = commsStatusTone(item.status);
+                    const Icon = commsStatusIcon(customerMessageStatus(item));
+                    const tone = commsStatusTone(customerMessageStatus(item));
                     return (
                       <article className={`customer-comms-event is-${tone}`} key={item.notification_id}>
                         <span className="customer-comms-event-icon"><Icon size={15} /></span>
@@ -142,13 +145,14 @@ export const CustomerCommsPage = () => {
                               <strong>{item.event_label}</strong>
                               <p>{item.subject || item.event_type}</p>
                             </div>
-                            <span className={`status-chip customer-comms-status is-${tone}`}>{titleCase(item.status)}</span>
+                            <span className={`status-chip customer-comms-status is-${tone}`}>{customerMessageLabel(item)}</span>
                           </div>
                           <div className="customer-comms-event-meta">
                             <span>{item.recipient_email || comms.customer_email || "No recipient captured"}</span>
                             <span>{dateTime(item.last_attempted_at || item.created_at)}</span>
                             <span>{item.attempt_count} / {item.max_attempts} attempts</span>
                           </div>
+                          {item.delivery_reason ? <div className="customer-comms-failure">{item.delivery_reason}{item.delivery_at ? ` · ${dateTime(item.delivery_at)}` : ""}</div> : null}
                           {item.failure_reason ? <div className="customer-comms-failure">{item.failure_reason}</div> : null}
                         </div>
                         <div className="customer-comms-event-action">
@@ -187,7 +191,7 @@ export const CustomerCommsPage = () => {
                     <h3>{latest.event_label}</h3>
                     <p>{latest.subject || latest.event_type}</p>
                     <div className="customer-comms-latest-row"><Send size={14} /><span>{dateTime(latest.last_attempted_at || latest.created_at)}</span></div>
-                    {latest.next_attempt_at ? <div className="customer-comms-latest-row"><Clock3 size={14} /><span>{dateTime(latest.next_attempt_at)}</span></div> : null}
+                    {latest.status === "pending" && !comms?.summary.sending_paused && latest.delivery_status !== "held" && latest.next_attempt_at ? <div className="customer-comms-latest-row"><Clock3 size={14} /><span>{dateTime(latest.next_attempt_at)}</span></div> : null}
                   </>
                 ) : (
                   <p>No latest notification yet.</p>
