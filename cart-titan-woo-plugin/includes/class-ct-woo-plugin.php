@@ -15,6 +15,7 @@ require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-order-meta.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-order-ingest.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-order-admin.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-fulfillment-reflection.php';
+require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-stock-resolution.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-consult-handoff.php';
 
 final class CT_Woo_Plugin
@@ -64,6 +65,7 @@ final class CT_Woo_Plugin
 
         (new CT_Woo_Fixed_Combos())->register();
         (new CT_Woo_Fulfillment_Reflection())->register();
+        (new CT_Woo_Stock_Resolution())->register();
         $this->settings->register();
         $this->checkout->register();
         (new CT_Woo_Gift_Card_Fees())->register();
