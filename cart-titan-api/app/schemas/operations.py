@@ -324,6 +324,10 @@ class CustomerCommItemResponse(BaseModel):
     next_attempt_at: datetime | None = None
     failure_reason: str | None = None
     can_retry: bool = False
+    delivery_status: str | None = None
+    delivery_status_label: str | None = None
+    delivery_reason: str | None = None
+    delivery_at: datetime | None = None
     attempts: list[CustomerCommAttemptResponse] = []
 
 
@@ -335,6 +339,10 @@ class CustomerCommsSummaryResponse(BaseModel):
     failed: int
     suppressed: int
     retryable: int
+    delivered: int = 0
+    delayed: int = 0
+    bounced: int = 0
+    sending_paused: bool = False
     latest_status: str | None = None
     latest_status_label: str | None = None
     latest_event_type: str | None = None

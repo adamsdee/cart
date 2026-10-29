@@ -281,6 +281,10 @@ export type CustomerComms = {
     failed: number;
     suppressed: number;
     retryable: number;
+    delivered?: number;
+    delayed?: number;
+    bounced?: number;
+    sending_paused?: boolean;
     latest_status?: string | null;
     latest_event_label?: string | null;
     latest_at?: string | null;
@@ -300,6 +304,10 @@ export type CustomerComms = {
     next_attempt_at?: string | null;
     failure_reason?: string | null;
     can_retry: boolean;
+    delivery_status?: string | null;
+    delivery_status_label?: string | null;
+    delivery_reason?: string | null;
+    delivery_at?: string | null;
   }>;
 };
 
