@@ -4,12 +4,16 @@ import { api, patchJson, postJson } from "../../shared/api/client";
 import type { ListResponse } from "../../shared/api/types";
 import { titleCase } from "../../shared/formatting/format";
 import { hasPermission, isHeadOps } from "../../app/access";
+import { StaffUsers } from "./StaffUsers";
+import { PricingRuleEditor } from "./PricingRuleEditor";
 import { useAuth } from "../../shared/auth/AuthContext";
 import { BlockedState, ErrorState, LoadingState } from "../../shared/ui/StateViews";
 
-type SettingsSection = "providers" | "coverage" | "deliveryRules" | "freeDelivery" | "fallbackRules" | "sameDayPolicies" | "users" | "integrations";
+type SettingsSection = "pricingRules" | "interstatePrices" | "providers" | "coverage" | "deliveryRules" | "freeDelivery" | "fallbackRules" | "sameDayPolicies" | "users" | "integrations";
 
 const sections: Record<SettingsSection, { label: string; list: string; meta: string; detail: (id: string) => string; create?: string; update: (id: string) => string }> = {
+  pricingRules: { label: "Pickup & locker prices", list: "/settings/pricing-rules", meta: "/settings/pricing-rules/meta", detail: (id) => `/settings/pricing-rules/${id}`, update: (id) => `/settings/pricing-rules/${id}` },
+  interstatePrices: { label: "Interstate prices", list: "/settings/pricing-rules", meta: "/settings/pricing-rules/meta", detail: (id) => `/settings/pricing-rules/${id}`, update: (id) => `/settings/pricing-rules/${id}` },
   providers: { label: "Delivery partners", list: "/settings/providers", meta: "/settings/providers/meta", detail: (id) => `/settings/providers/${id}`, create: "/settings/providers", update: (id) => `/settings/providers/${id}` },
   coverage: { label: "Coverage", list: "/settings/coverage", meta: "/settings/coverage/meta", detail: () => "/settings/coverage", update: () => "/settings/coverage" },
   deliveryRules: { label: "Delivery rules", list: "/settings/delivery-rules", meta: "/settings/delivery-rules/meta", detail: (id) => `/settings/delivery-rules/${id}`, update: (id) => `/settings/delivery-rules/${id}` },
@@ -23,6 +27,8 @@ const sections: Record<SettingsSection, { label: string; list: string; meta: str
 const rowId = (row: Record<string, unknown>) => String(row.id || row.user_id || row.provider_code || row.code || row.rule_id || row.integration_id || row.email || "");
 
 const sectionAccess: Record<SettingsSection, string[]> = {
+  pricingRules: ["admin.settings"],
+  interstatePrices: ["admin.settings"],
   providers: ["admin.settings", "settings.providers.read"],
   coverage: ["admin.settings", "settings.coverage.read"],
   deliveryRules: ["admin.settings", "settings.delivery_rules.read"],
@@ -51,14 +57,16 @@ const money = (value: unknown) => {
 const listTotal = (data: ListResponse | undefined) => Number((data as Record<string, unknown> | undefined)?.total || data?.items?.length || 0);
 
 const settingsCopy: Record<SettingsSection, string> = {
+  pricingRules: "Set pickup and locker charges. Saving applies the rate immediately to new checkout quotes.",
+  interstatePrices: "Set customer charges for ABC terminal pickup and FEZ interstate delivery. Saving applies to new checkout quotes for the selected store. When checkout shows one interstate option, it uses the higher applicable charge. Carrier costs are recorded separately.",
   providers: "Manage delivery partners from one clean directory, then open a provider drawer only when you need to create, edit, or review the record.",
   coverage: "See exactly what Cart Titan currently exposes to checkout, keep visibility separate from serviceability, and prepare the model for future LGA-level geography ingest.",
   deliveryRules: "Manage the live delivery truth in one place: whether an option is allowed, what it costs now, and the history behind each change.",
   freeDelivery: "Control whether Woo checkout gets free delivery, the threshold amount, and the active timeframe without a code change.",
   fallbackRules: "Manage unresolved-area fallback charges explicitly so operators can change fallback behavior without corrupting canonical area rules.",
   sameDayPolicies: "Manage the shared same-day cutoff and active weekdays in one place so availability policy changes do not require many area edits.",
-  users: "Create internal Cart Titan users without leaving the settings workspace. Access stays locked behind the same admin gate that protects the rest of this page.",
-  integrations: "Review the channel and middleware connections that power delivery pricing, pickup logic, and post-order operations.",
+  users: "Manage staff access to Cart. Access management is separate from operational roles.",
+  integrations: "Maintain connection records for your team. Recorded status and check times are entered by staff, not live connection checks. Saving or approving a record does not enable or disable an integration.",
 };
 
 const joinedLabels = (value: unknown, fallback: string) => {
@@ -90,17 +98,14 @@ export const SettingsPage = () => {
   const [search, setSearch] = useState("");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [geographyPayload, setGeographyPayload] = useState("");
-  const [userForm, setUserForm] = useState({ first_name: "", last_name: "", email: "", role_codes: [] as string[], send_welcome_email: true, is_active: true });
-  const [passwordDraft, setPasswordDraft] = useState<{ draft_token: string; temporary_password: string } | null>(null);
-  const [lastCreatedUser, setLastCreatedUser] = useState<Record<string, unknown> | null>(null);
   const config = sections[section];
   const queryClient = useQueryClient();
-  const canAccessSection = (key: SettingsSection) => isHeadOps(user) || sectionAccess[key].some((permission) => hasPermission(user, permission));
+  const canAccessSection = (key: SettingsSection) => key === "users" ? hasPermission(user, "staff.manage") : isHeadOps(user) || sectionAccess[key].some((permission) => hasPermission(user, permission));
   const visibleSections = (Object.keys(sections) as SettingsSection[]).filter(canAccessSection);
   const effectiveSection = canAccessSection(section) ? section : visibleSections[0];
   const effectiveConfig = effectiveSection ? sections[effectiveSection] : config;
-  const listQuery = useQuery({ queryKey: ["settings", section, "list"], queryFn: () => api<ListResponse>(config.list), placeholderData: emptySettingsList });
-  const metaQuery = useQuery({ queryKey: ["settings", section, "meta"], queryFn: () => api<Record<string, unknown>>(config.meta) });
+  const listQuery = useQuery({ queryKey: ["settings", section, "list"], enabled: section !== "users" && canAccessSection(section), queryFn: () => api<ListResponse>(config.list), placeholderData: emptySettingsList });
+  const metaQuery = useQuery({ queryKey: ["settings", section, "meta"], enabled: section !== "users" && canAccessSection(section), queryFn: () => api<Record<string, unknown>>(config.meta) });
   const detailQuery = useQuery({ queryKey: ["settings", section, activeId], enabled: Boolean(activeId), queryFn: () => api<Record<string, unknown>>(config.detail(activeId || "")) });
   const actionMutation = useMutation({
     mutationFn: ({ action, id, payload }: { action: "save" | "submit" | "approve" | "reject" | "create"; id?: string; payload?: unknown }) => {
@@ -156,41 +161,21 @@ export const SettingsPage = () => {
       await queryClient.invalidateQueries({ queryKey: ["settings", "freeDelivery"] });
     },
   });
-  const passwordDraftMutation = useMutation({
-    mutationFn: () => postJson<{ draft_token: string; temporary_password: string }>("/settings/users/password-draft", {
-      first_name: userForm.first_name,
-      last_name: userForm.last_name,
-      email: userForm.email,
-      role_codes: userForm.role_codes,
-    }),
-    onSuccess: setPasswordDraft,
-  });
-  const createUserMutation = useMutation({
-    mutationFn: () => postJson<Record<string, unknown>>("/settings/users", {
-      ...userForm,
-      password_draft_token: passwordDraft?.draft_token,
-      generate_password: !passwordDraft?.draft_token,
-    }),
-    onSuccess: async (createdUser) => {
-      setLastCreatedUser(createdUser);
-      setPasswordDraft(null);
-      setUserForm({ first_name: "", last_name: "", email: "", role_codes: [], send_welcome_email: true, is_active: true });
-      await queryClient.invalidateQueries({ queryKey: ["settings", "users"] });
-    },
-  });
-
+  const sectionRows = useMemo(() => {
+    const allRows = (listQuery.data?.items || []) as Record<string, unknown>[];
+    return section === "pricingRules" ? allRows.filter((row) => ["locker_pickup", "store_pickup"].includes(String(row.fulfillment_method_code))) : section === "interstatePrices" ? allRows.filter((row) => row.scope_type === "interstate_rate") : allRows;
+  }, [listQuery.data, section]);
   const rows = useMemo<Array<Record<string, unknown> & { id: string }>>(() => {
-    const rawRows = (listQuery.data?.items || []) as Record<string, unknown>[];
     const needle = search.trim().toLowerCase();
-    const filteredRows = needle ? rawRows.filter((row) => JSON.stringify(row).toLowerCase().includes(needle)) : rawRows;
+    const filteredRows = needle ? sectionRows.filter((row) => JSON.stringify(row).toLowerCase().includes(needle)) : sectionRows;
     return filteredRows.map((row, index) => ({ id: rowId(row) || String(index), ...row }));
-  }, [listQuery.data, search]);
+  }, [sectionRows, search]);
   const sectionCounts = useMemo(
     () =>
       Object.fromEntries(
-        (Object.keys(sections) as SettingsSection[]).map((key) => [key, key === section ? listTotal(listQuery.data) : 0]),
+        (Object.keys(sections) as SettingsSection[]).map((key) => [key, key === section ? (["pricingRules", "interstatePrices"].includes(key) ? sectionRows.length : listTotal(listQuery.data)) : 0]),
       ) as Record<SettingsSection, number>,
-    [listQuery.data, section],
+    [listQuery.data, section, sectionRows],
   );
 
   useEffect(() => {
@@ -250,24 +235,7 @@ export const SettingsPage = () => {
               }
             />
           ) : null}
-          {listQuery.data && section === "users" ? (
-            <UsersDirectory
-              rows={rows}
-              meta={metaQuery.data}
-              search={search}
-              userForm={userForm}
-              passwordDraft={passwordDraft}
-              lastCreatedUser={lastCreatedUser}
-              saving={passwordDraftMutation.isPending || createUserMutation.isPending}
-              onSearchChange={setSearch}
-              onUserFormChange={(nextForm) => {
-                setUserForm(nextForm);
-                setPasswordDraft(null);
-              }}
-              onGeneratePassword={() => passwordDraftMutation.mutate()}
-              onCreateUser={() => createUserMutation.mutate()}
-            />
-          ) : null}
+          {section === "users" && user ? <StaffUsers actor={user} /> : null}
           {listQuery.data && section === "freeDelivery" ? (
             <FreeDeliveryPolicyDirectory
               rows={rows}
@@ -292,8 +260,20 @@ export const SettingsPage = () => {
           ) : null}
         </>
       </section>
-      {activeId ? (
+      {activeId && (section === "pricingRules" || section === "interstatePrices") ? (
+        <PricingRuleEditor
+          interstate={section === "interstatePrices"}
+          key={activeId}
+          detail={detailQuery.data}
+          loading={detailQuery.isLoading}
+          error={actionMutation.error?.message || detailQuery.error?.message}
+          saving={actionMutation.isPending}
+          onClose={() => setActiveId(null)}
+          onSave={(payload) => actionMutation.mutate({ action: "save", id: activeId, payload })}
+        />
+      ) : activeId ? (
         <SettingsDetail
+          recordOnly={section === "integrations"}
           title={activeId === "__new__" ? `New ${config.label}` : config.label}
           detail={activeId === "__new__" ? {} : detailQuery.data}
           loading={detailQuery.isLoading}
@@ -339,6 +319,8 @@ const SettingsTableDirectory = ({
   onOpen: (row: Record<string, unknown> & { id: string }) => void;
 }) => {
   const config: Record<typeof section, { label: string; title: string; placeholder: string; newLabel?: string; columns: string[] }> = {
+    pricingRules: { label: "Pickup & locker prices", title: "Live pickup and locker charges", placeholder: "Search location, store, or charge", columns: ["Location", "Store", "Charge", "Status", "Last saved by"] },
+    interstatePrices: { label: "Interstate prices", title: "Live interstate customer charges", placeholder: "Search carrier, region, store, or charge", columns: ["Carrier and region", "Store", "Charge", "Status", "Last saved by"] },
     providers: {
       label: "Delivery partners",
       title: "Provider directory",
@@ -366,13 +348,22 @@ const SettingsTableDirectory = ({
     },
     integrations: {
       label: "Integrations",
-      title: "Channel and middleware connections",
-      placeholder: "Search connection, purpose, store, or status",
-      columns: ["Connection", "Store", "Purpose", "Status", "Last checked"],
+      title: "Connection records",
+      placeholder: "Search connection, purpose, store, or recorded status",
+      columns: ["Connection", "Store", "Purpose", "Recorded status", "Recorded check time"],
     },
   };
   const active = config[section];
   const renderCells = (row: Record<string, unknown>) => {
+    if (section === "pricingRules" || section === "interstatePrices") {
+      return <>
+        <td><strong>{String(row.area_label || row.rule_name)}</strong><span>{titleCase(row.fulfillment_method_code)}</span></td>
+        <td>{String(row.store_code || "").toUpperCase()}</td>
+        <td>{money(row.customer_charge_amount)}</td>
+        <td>{row.is_active && row.approval_status === "approved" ? "Live" : "Inactive"}</td>
+        <td>{String(row.last_updated_by || row.approved_by || "—")}</td>
+      </>;
+    }
     if (section === "providers") {
       return (
         <>
@@ -424,7 +415,7 @@ const SettingsTableDirectory = ({
         <td>{String(row.store_code || "").toUpperCase()}</td>
         <td>{String(row.purpose_label || "-")}</td>
         <td><span className="status-chip">{titleCase(row.status_code)}</span></td>
-        <td>{row.last_checked_at ? new Date(String(row.last_checked_at)).toLocaleString("en-NG") : "Not checked yet"}</td>
+        <td>{row.last_checked_at ? new Date(String(row.last_checked_at)).toLocaleString("en-NG") : "No check recorded"}</td>
       </>
     );
   };
@@ -781,138 +772,8 @@ const FreeDeliveryPolicyDrawer = ({
   </aside>
 );
 
-const UsersDirectory = ({
-  rows,
-  meta,
-  search,
-  userForm,
-  passwordDraft,
-  lastCreatedUser,
-  saving,
-  onSearchChange,
-  onUserFormChange,
-  onGeneratePassword,
-  onCreateUser,
-}: {
-  rows: Array<Record<string, unknown> & { id: string }>;
-  meta?: Record<string, unknown>;
-  search: string;
-  userForm: { first_name: string; last_name: string; email: string; role_codes: string[]; send_welcome_email: boolean; is_active: boolean };
-  passwordDraft: { draft_token: string; temporary_password: string } | null;
-  lastCreatedUser: Record<string, unknown> | null;
-  saving: boolean;
-  onSearchChange: (value: string) => void;
-  onUserFormChange: (value: { first_name: string; last_name: string; email: string; role_codes: string[]; send_welcome_email: boolean; is_active: boolean }) => void;
-  onGeneratePassword: () => void;
-  onCreateUser: () => void;
-}) => {
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const roleOptions = ((meta?.role_options as Array<Option | string | Record<string, unknown>> | undefined) || []).map(optionLabel);
-  const canGenerate = Boolean(userForm.first_name.trim() && userForm.last_name.trim() && userForm.email.trim() && userForm.role_codes.length);
-  const updateRoles = (roleCode: string, checked: boolean) => {
-    const nextRoles = checked ? [...new Set([...userForm.role_codes, roleCode])] : userForm.role_codes.filter((code) => code !== roleCode);
-    onUserFormChange({ ...userForm, role_codes: nextRoles });
-  };
-
-  return (
-    <div className="settings-directory ct-users-shell">
-      <form className="search-card settings-search" onSubmit={(event) => event.preventDefault()}>
-        <input value={search} onChange={(event) => onSearchChange(event.target.value)} placeholder="Search by name or email" />
-        <button className="dub-button dub-button-outline" type="button">Search</button>
-        <button className="dub-button dub-button-primary" type="button" onClick={() => setDrawerOpen(true)}>Add</button>
-      </form>
-      {lastCreatedUser ? (
-        <section className="settings-provider-summary">
-          <h3>Last created user</h3>
-          <div className="detail-grid">
-            <div><dt>Email</dt><dd>{String(lastCreatedUser.email || "-")}</dd></div>
-            <div><dt>Status</dt><dd>{titleCase(lastCreatedUser.status)}</dd></div>
-            <div><dt>Temporary password</dt><dd>{String(lastCreatedUser.temporary_password || "Sent by email")}</dd></div>
-          </div>
-        </section>
-      ) : null}
-      <section className="dub-card table-card">
-        <div className="dub-card-head">
-          <div>
-            <p className="dub-card-label">Users</p>
-            <h3 className="dub-heading-sm">User directory</h3>
-          </div>
-          <button className="dub-button dub-button-primary" type="button" onClick={() => setDrawerOpen(true)}>Add user</button>
-        </div>
-        {rows.length ? (
-          <div className="dub-table-wrap">
-            <table className="dub-table provider-table settings-directory-table">
-              <thead>
-                <tr>
-                  <th>User</th>
-                  <th>Roles</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr className="provider-table-row" key={row.id}>
-                    <td><strong>{String(row.name || `${row.first_name || ""} ${row.last_name || ""}`.trim() || row.email)}</strong><span>{String(row.email || "")}</span></td>
-                    <td>{Array.isArray(row.role_codes) ? row.role_codes.map(String).join(" · ") : "-"}</td>
-                    <td><span className="status-chip">{titleCase(row.status || (row.is_active ? "active" : "inactive"))}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : <div className="empty-copy">No users match this search yet.</div>}
-        <div className="settings-table-footer"><span className="dub-mono">Rows {rows.length ? 1 : 0}-{rows.length} of {rows.length}</span></div>
-      </section>
-      {drawerOpen ? (
-        <aside className="drawer settings-drawer">
-          <div className="dub-card-head">
-            <div>
-              <p className="dub-card-label">Users</p>
-              <h2 className="dub-heading-sm">Create internal Cart Titan access</h2>
-            </div>
-            <button className="icon-btn" type="button" onClick={() => setDrawerOpen(false)} aria-label="Close user form">x</button>
-          </div>
-          <form className="settings-form settings-drawer-form" onSubmit={(event) => {
-            event.preventDefault();
-            onCreateUser();
-          }}>
-            <div className="settings-form-grid">
-              <label>First name<input value={userForm.first_name} onChange={(event) => onUserFormChange({ ...userForm, first_name: event.target.value })} required /></label>
-              <label>Last name<input value={userForm.last_name} onChange={(event) => onUserFormChange({ ...userForm, last_name: event.target.value })} required /></label>
-              <label className="settings-form-span">Email<input type="email" value={userForm.email} onChange={(event) => onUserFormChange({ ...userForm, email: event.target.value })} required /></label>
-              <div className="settings-form-span settings-check-group-shell">
-                <span className="settings-provider-label">Roles</span>
-                <div className="settings-check-group">
-                  {roleOptions.map((option) => (
-                    <label className="settings-check-option" key={option.value}>
-                      <input type="checkbox" checked={userForm.role_codes.includes(option.value)} onChange={(event) => updateRoles(option.value, event.target.checked)} />
-                      <span>{option.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-              <label className="settings-checkbox-row"><input type="checkbox" checked={userForm.send_welcome_email} onChange={(event) => onUserFormChange({ ...userForm, send_welcome_email: event.target.checked })} /> Send invite email</label>
-              <label className="settings-checkbox-row"><input type="checkbox" checked={userForm.is_active} onChange={(event) => onUserFormChange({ ...userForm, is_active: event.target.checked })} /> Active</label>
-            </div>
-            {passwordDraft ? (
-              <div className="settings-provider-field">
-                <span className="settings-provider-label">Generated password</span>
-                <strong>{passwordDraft.temporary_password}</strong>
-              </div>
-            ) : null}
-            <div className="settings-form-actions">
-              <button className="dub-button dub-button-outline" type="button" onClick={() => setDrawerOpen(false)}>Cancel</button>
-              <button className="dub-button dub-button-outline" type="button" disabled={saving || !canGenerate} onClick={onGeneratePassword}>Generate password</button>
-              <button className="dub-button dub-button-primary" type="submit" disabled={saving || !passwordDraft}>Create user and send invite</button>
-            </div>
-          </form>
-        </aside>
-      ) : null}
-    </div>
-  );
-};
-
 const SettingsDetail = ({
+  recordOnly = false,
   title,
   detail,
   loading,
@@ -927,6 +788,7 @@ const SettingsDetail = ({
   onUpload,
   onRemoveContract,
 }: {
+  recordOnly?: boolean;
   title: string;
   detail?: Record<string, unknown>;
   loading: boolean;
@@ -955,6 +817,7 @@ const SettingsDetail = ({
       </div>
       {loading ? <LoadingState label="Loading detail" /> : null}
       {error ? <p className="form-error">{error}</p> : null}
+      {recordOnly ? <p className="empty-copy">This is a connection record. Its status, enabled flag and credential notes are recorded information. Saving or approving it does not test the connection, change credentials, or control live provider activity.</p> : null}
       <form className="settings-form" onSubmit={(event) => {
         event.preventDefault();
         const form = new FormData(event.currentTarget);
@@ -963,10 +826,10 @@ const SettingsDetail = ({
       }}>
         <label className="settings-form-span">Payload JSON<textarea name="payload" rows={18} value={rawValue} onChange={(event) => setRaw(event.target.value)} /></label>
         <div className="settings-form-actions">
-          <button className="dub-button dub-button-primary" type="submit" disabled={saving || (!detail && !canCreate)}>Save</button>
-          {detail ? <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onSubmit}>Submit</button> : null}
-          {detail ? <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onApprove}>Approve</button> : null}
-          {detail ? <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onReject}>Reject</button> : null}
+          <button className="dub-button dub-button-primary" type="submit" disabled={saving || (!detail && !canCreate)}>{recordOnly ? "Save record" : "Save"}</button>
+          {detail ? <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onSubmit}>{recordOnly ? "Submit record" : "Submit"}</button> : null}
+          {detail ? <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onApprove}>{recordOnly ? "Approve record" : "Approve"}</button> : null}
+          {detail ? <button className="dub-button dub-button-outline" type="button" disabled={saving} onClick={onReject}>{recordOnly ? "Reject record" : "Reject"}</button> : null}
         </div>
       </form>
       {onUpload ? (

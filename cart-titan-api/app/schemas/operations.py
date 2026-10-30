@@ -41,13 +41,16 @@ class OrderQueueItem(BaseModel):
     pickup_location_label: str | None = None
     current_status: str
     payment_state: str
+    refund_summary: dict | None = None
     verification_status: str | None = None
     settlement_status: str | None = None
     item_count: int
     order_total_amount: Decimal
     checkout_delivery_charge_amount: Decimal | None
     latest_operational_event_at: datetime
+    placed_at: datetime | None = None
     latest_provider_code: str | None
+    latest_provider_name: str | None = None
     latest_provider_reference: str | None
     proof_status: str
     print_batch_count: int = 0
@@ -60,12 +63,18 @@ class OrderQueueItem(BaseModel):
     sla_target_at: datetime | None = None
 
 
+class QueueProviderFilter(BaseModel):
+    key: str
+    label: str
+
+
 class OrderQueueResponse(BaseModel):
     buckets: list[QueueBucketSummary]
     active_bucket: str
     fulfillment_filters: list[FulfillmentFilterSummary]
     service_level_filters: list[FulfillmentFilterSummary] = []
     route_filters: list[FulfillmentFilterSummary] = []
+    provider_filters: list[QueueProviderFilter] = []
     items: list[OrderQueueItem]
     total: int
     limit: int
@@ -258,12 +267,17 @@ class OrderDetailResponse(BaseModel):
     same_day_policy_version_used: UUID | None = None
     current_status: str
     payment_state: str
+    refund_summary: dict | None = None
+    fulfilment_status: str | None = None
+    fulfilment_on_hold: bool = False
+    resolution_history: list[dict] = []
     customer_name_snapshot: str
     customer_ref: str | None = None
     currency_code: str
     order_total_amount: Decimal
     checkout_delivery_charge_amount: Decimal | None
     reconciliation_block_reasons: list[str] = []
+    source_charge_breakdown: dict[str, str] | None = None
     approved_zero_value_exception: bool = False
     zero_value_exception_reason_code: str | None = None
     zero_value_exception_note: str | None = None
@@ -279,6 +293,10 @@ class OrderDetailResponse(BaseModel):
     resolutions: list[ResolutionCaseResponse]
     payment_snapshots: list[PaymentSnapshotResponse]
     provider_order_submissions: list[ProviderOrderSubmissionResponse] = []
+    notification_handoffs: list[dict] = []
+    can_receive_return: bool = False
+    woo_fulfillment_sync: dict | None = None
+    shopify_fulfillment_sync: dict | None = None
     print_batch_ids: list[UUID]
     feedback: OrderFeedbackSummaryResponse | None = None
 
@@ -306,6 +324,10 @@ class CustomerCommItemResponse(BaseModel):
     next_attempt_at: datetime | None = None
     failure_reason: str | None = None
     can_retry: bool = False
+    delivery_status: str | None = None
+    delivery_status_label: str | None = None
+    delivery_reason: str | None = None
+    delivery_at: datetime | None = None
     attempts: list[CustomerCommAttemptResponse] = []
 
 
@@ -317,6 +339,10 @@ class CustomerCommsSummaryResponse(BaseModel):
     failed: int
     suppressed: int
     retryable: int
+    delivered: int = 0
+    delayed: int = 0
+    bounced: int = 0
+    sending_paused: bool = False
     latest_status: str | None = None
     latest_status_label: str | None = None
     latest_event_type: str | None = None
@@ -421,7 +447,7 @@ class PackingSlipPdfRequest(BaseModel):
     order_operation_ids: list[UUID]
     note: str | None = None
     record_print_batch: bool = False
-    packing_slip_format: Literal["letter", "thermal_4x6"] = "letter"
+    packing_slip_format: Literal["letter", "thermal_4x6", "thermal_roll"] = "letter"
 
 
 class StatusNoteRequest(BaseModel):
@@ -442,6 +468,11 @@ class FezLockerSubmissionResponse(BaseModel):
     failure_reason: str | None = None
 
 
+class FezBookingReconcileRequest(BaseModel):
+    provider_reference: str
+    note: str
+
+
 class FezStatusIngestResponse(FezLockerSubmissionResponse):
     pass
 
@@ -452,6 +483,9 @@ class ExternalOrderProviderSubmissionStatusResponse(BaseModel):
     current_status: str
     route_code: str
     fulfillment_method_code: str | None = None
+    booking_block_reasons: list[str] = []
+    payment_state: str | None = None
+    is_actionable: bool | None = None
     latest_provider_status_code: str | None = None
     provider_order_submissions: list[ProviderOrderSubmissionResponse] = []
 
@@ -527,6 +561,19 @@ class ProviderAssignmentRequest(BaseModel):
     note: str | None = None
 
 
+class ReturnReceiptRequest(BaseModel):
+    physically_received: Literal[True]
+    condition: Literal["intact", "damaged", "items_missing"]
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class WaybillRequest(BaseModel):
+    assignment_id: UUID
+    reference: str = Field(min_length=1, max_length=255)
+    expected_reference: str | None = Field(default=None, max_length=255)
+    note: str | None = Field(default=None, max_length=1000)
+
+
 class HandoverRequest(BaseModel):
     handover_mode: str
     handover_party_type: str
@@ -553,7 +600,7 @@ class DeliveryCostRequest(BaseModel):
 
 
 class ResolutionCaseCreateRequest(BaseModel):
-    resolution_type: str
+    resolution_type: Literal["cancellation", "refund", "exchange", "replacement", "redelivery"]
     request_source: str
     request_channel: str
     request_reason_code: str | None = None

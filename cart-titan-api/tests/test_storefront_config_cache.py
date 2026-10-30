@@ -238,7 +238,7 @@ def test_storefront_config_snapshot_can_be_reloaded_from_shared_cache(monkeypatc
         assert {rule.area_code for rule in second.fulfillment_rules} == {"shared_pickup"}
 
 
-def test_storefront_config_cache_invalidates_when_live_approved_rule_is_edited_out_of_live_set() -> None:
+def test_storefront_config_cache_refreshes_directly_saved_live_price() -> None:
     with _build_session() as session:
         clear_storefront_config_cache()
         rule = create_pricing_rule(session, _pricing_rule(store_code="uby", channel_code="woocommerce", area_code="lekki_pickup", amount="0.00"))
@@ -265,10 +265,10 @@ def test_storefront_config_cache_invalidates_when_live_approved_rule_is_edited_o
                 "notes": "edited",
             },
         )
-        assert updated["approval_status"] == "draft"
+        assert updated["approval_status"] == "approved"
 
         second = get_storefront_config_snapshot(session, store_code="uby", channel_code="woocommerce")
-        assert second.pricing_rules == ()
+        assert [(r.area_code, r.customer_charge_amount) for r in second.pricing_rules] == [("lekki_pickup", Decimal("2500.00"))]
 
 
 def test_storefront_config_cache_invalidates_when_rule_is_approved_into_live_set() -> None:

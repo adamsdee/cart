@@ -23,8 +23,11 @@ final class CT_Woo_Checkout
     {
         add_action('woocommerce_before_order_notes', [$this, 'render_fulfillment_mode_fields'], 5);
         add_action('woocommerce_checkout_update_order_review', [$this, 'capture_checkout_state']);
+        add_action('woocommerce_checkout_create_order', [$this, 'validate_final_order_shipping'], 10);
         add_action('woocommerce_after_checkout_validation', [$this, 'validate_checkout_before_payment'], 20, 2);
+        add_filter('option_woocommerce_shipping_cost_requires_address', [$this, 'disable_address_required_for_store_pickup'], 20);
         add_filter('woocommerce_cart_shipping_packages', [$this, 'stamp_intent_into_packages'], 20);
+        add_filter('woocommerce_cart_ready_to_calc_shipping', [$this, 'allow_store_pickup_shipping_without_full_address'], 20);
         add_filter('woocommerce_package_rates', [$this, 'filter_package_rates'], 20, 2);
         add_filter('woocommerce_product_backorders_allowed', [$this, 'disallow_backorders'], 20, 3);
         add_action('wp_enqueue_scripts', [$this, 'enqueue_checkout_script']);
@@ -45,10 +48,52 @@ final class CT_Woo_Checkout
                 'pickup_location_code' => $intent['pickup_location_code'] ?? null,
                 'locker_location_code' => $intent['locker_location_code'] ?? null,
             ];
+            $package = $this->with_store_pickup_destination_defaults($package, $intent);
         }
         unset($package);
 
         return $packages;
+    }
+
+    public function disable_address_required_for_store_pickup($value)
+    {
+        if (! $this->settings->is_enabled('enable_quotes')) {
+            return $value;
+        }
+
+        $intent = $this->session->get_fulfillment_intent();
+
+        return (($intent['mode'] ?? '') === 'store_pickup') ? 'no' : $value;
+    }
+
+    public function allow_store_pickup_shipping_without_full_address(bool $ready): bool
+    {
+        if (! $this->settings->is_enabled('enable_quotes')) {
+            return $ready;
+        }
+
+        $intent = $this->session->get_fulfillment_intent();
+
+        return (($intent['mode'] ?? '') === 'store_pickup') ? true : $ready;
+    }
+
+    private function with_store_pickup_destination_defaults(array $package, array $intent): array
+    {
+        if (($intent['mode'] ?? '') !== 'store_pickup') {
+            return $package;
+        }
+
+        if (! isset($package['destination']) || ! is_array($package['destination'])) {
+            $package['destination'] = [];
+        }
+
+        $package['destination']['country'] = 'NG';
+        $package['destination']['state'] = 'LA';
+        if (trim((string) ($package['destination']['city'] ?? '')) === '') {
+            $package['destination']['city'] = 'Lagos';
+        }
+
+        return $package;
     }
 
     public function filter_package_rates(array $rates, array $package): array
@@ -137,6 +182,52 @@ final class CT_Woo_Checkout
         $this->session->set_quote_request_fingerprint($this->quote_cache->fingerprint($this->build_quote_payload($this->current_package(), $revalidation_intent)));
         $this->session->set_selected_option($selected_option);
         $this->session->set_fulfillment_intent($this->build_revalidation_intent($intent, $selected_option));
+
+        // Woo calculates totals before this validation hook. Updating quote
+        // metadata alone must not permit payment against the old shipping rate.
+        $package = $this->current_package();
+        $displayed_rate = $package['rates'][$chosen_method] ?? null;
+        $displayed_amount = $displayed_rate instanceof WC_Shipping_Rate
+            ? $displayed_rate->get_cost()
+            : ($previous_selection['option']['checkout_delivery_charge_amount'] ?? null);
+        $fresh_amount = $selected_option['option']['checkout_delivery_charge_amount'] ?? null;
+        if ($displayed_amount === null || $fresh_amount === null
+            || round((float) $displayed_amount, 2) !== round((float) $fresh_amount, 2)
+            || ($selected_option['option']['currency'] ?? get_woocommerce_currency()) !== get_woocommerce_currency()) {
+            $this->refresh_shipping_totals();
+            wc_add_notice(__('The delivery price has changed. Please review the updated total before placing your order.', 'cart-titan-woo-plugin'), 'error');
+        }
+    }
+
+    public function validate_final_order_shipping(WC_Order $order): void
+    {
+        if (! $this->settings->is_enabled('enable_quotes')) {
+            return;
+        }
+
+        $selection = $this->session->get_selected_option();
+        if (empty($selection)) {
+            return;
+        }
+
+        $option = $selection['option'] ?? [];
+        $amount = $option['checkout_delivery_charge_amount'] ?? null;
+        if ($amount === null
+            || round((float) $order->get_shipping_total(), 2) !== round((float) $amount, 2)
+            || ($option['currency'] ?? get_woocommerce_currency()) !== $order->get_currency()) {
+            $this->refresh_shipping_totals();
+            throw new Exception(__('The delivery price has changed. Please review the updated total before placing your order.', 'cart-titan-woo-plugin'));
+        }
+    }
+
+    private function refresh_shipping_totals(): void
+    {
+        if (WC()->session) {
+            WC()->session->set('refresh_totals', true);
+            foreach (array_keys(WC()->shipping()->get_packages()) as $package_key) {
+                WC()->session->set('shipping_for_package_' . $package_key, null);
+            }
+        }
     }
 
     public function validate_checkout_before_payment(array $data, WP_Error $errors): void
@@ -212,20 +303,8 @@ final class CT_Woo_Checkout
             'locker_location_code' => null,
         ];
 
-        $chosen_method = '';
-        if (! empty($parsed['shipping_method']) && is_array($parsed['shipping_method'])) {
-            $chosen_method = sanitize_text_field((string) $parsed['shipping_method'][0]);
-        }
-
-        if ($chosen_method !== '') {
-            $matched_option = $this->find_selected_option($this->session->get_quote_response(), $chosen_method);
-            $intent = $this->build_revalidation_intent($intent, $matched_option);
-            if ($matched_option !== null) {
-                $this->session->set_selected_option($matched_option);
-            }
-        }
-
         $this->session->set_fulfillment_intent($intent);
+        $this->session->set_checkout_destination($this->destination_from_checkout_data($parsed));
         $this->session->set_delivery_area_code(sanitize_text_field((string) ($parsed['ct_delivery_area_code'] ?? '')) ?: null);
     }
 
@@ -314,7 +393,11 @@ jQuery(function($) {
   };
 
   const activePrefix = function() {
-    return $('#ship-to-different-address-checkbox').is(':checked') ? 'shipping' : 'billing';
+    const shippingChecked = $('#ship-to-different-address-checkbox').is(':checked');
+    const shippingHasDestination = String($('[name="shipping_state"]').first().val() || '').trim() !== ''
+      || String($('[name="shipping_city"]').first().val() || '').trim() !== ''
+      || String($('[name="shipping_address_1"]').first().val() || '').trim() !== '';
+    return shippingChecked && shippingHasDestination ? 'shipping' : 'billing';
   };
 
   const readField = function(name) {
@@ -440,7 +523,7 @@ JS
 
     private function build_quote_payload(array $package, ?array $intent_override = null): array
     {
-        $destination = $package['destination'] ?? [];
+        $destination = $this->merge_checkout_destination(($package['destination'] ?? []), $this->session->get_checkout_destination());
         $package_intent = isset($package['ct_fulfillment_intent']) && is_array($package['ct_fulfillment_intent'])
             ? $package['ct_fulfillment_intent']
             : null;
@@ -486,6 +569,53 @@ JS
                 'locker_location_code' => $intent['locker_location_code'] ?? null,
             ],
         ];
+    }
+
+    private function merge_checkout_destination(array $package_destination, array $session_destination): array
+    {
+        $merged = $package_destination;
+        foreach (['country', 'state', 'city', 'postcode'] as $key) {
+            $posted_value = trim((string) ($session_destination[$key] ?? ''));
+            if ($posted_value !== '') {
+                $merged[$key] = $posted_value;
+            }
+        }
+
+        return $merged;
+    }
+
+    private function destination_from_checkout_data(array $data): array
+    {
+        $prefix = $this->checkout_destination_prefix($data);
+
+        return [
+            'country' => (string) ($data[$prefix . '_country'] ?? ''),
+            'state' => (string) ($data[$prefix . '_state'] ?? ''),
+            'city' => (string) ($data[$prefix . '_city'] ?? ''),
+            'postcode' => (string) ($data[$prefix . '_postcode'] ?? ''),
+        ];
+    }
+
+    private function checkout_destination_prefix(array $data): string
+    {
+        if (empty($data['ship_to_different_address'])) {
+            return 'billing';
+        }
+
+        $shipping_has_destination = $this->posted_destination_has_value($data, 'shipping');
+
+        return $shipping_has_destination ? 'shipping' : 'billing';
+    }
+
+    private function posted_destination_has_value(array $data, string $prefix): bool
+    {
+        foreach (['state', 'city', 'address_1', 'postcode'] as $field) {
+            if (trim((string) ($data[$prefix . '_' . $field] ?? '')) !== '') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function current_package(): array

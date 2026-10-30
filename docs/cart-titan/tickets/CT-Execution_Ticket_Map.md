@@ -409,3 +409,12 @@ because before those are done, the system is still missing one or more of:
 ## Queue-aware bulk workflow (CT-021)
 
 [Parent ticket](CT-021-cart-titan-queue-aware-bulk-workflow.md) — implements normal queue progression with per-order eligibility, outcomes, and guarded retries.
+
+### `CT-022` FEZ booking repair and reliability
+
+- status: scope reviewed and tickets prepared on `2026-10-19`; implementation not started
+- [Wayfinder](../roadmap/Cart_Titan_FEZ_Booking_Repair_And_Reliability_Wayfinder_2026-10-19.md)
+- [Parent and six execution tickets](CT-022-fez-booking-repair-and-reliability.md)
+- P0: reconcile existing parcels without duplicate booking.
+- P1: approved locker mapping, free merchandise with paid shipping, and existing booking-status display.
+- Start FEZ contract discovery alongside those repairs; gate durable uncertain-outcome recovery on the resulting evidence.

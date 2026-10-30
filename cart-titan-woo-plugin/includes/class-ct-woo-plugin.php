@@ -4,14 +4,20 @@ if (! defined('ABSPATH')) {
     exit;
 }
 
+require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-fixed-combos.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-settings.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-client.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-session.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-quote-cache.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-checkout.php';
+require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-gift-card-fees.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-order-meta.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-order-ingest.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-order-admin.php';
+require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-fulfillment-reflection.php';
+require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-stock-resolution.php';
+require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-financial-resolution.php';
+require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-consult-handoff.php';
 
 final class CT_Woo_Plugin
 {
@@ -25,6 +31,7 @@ final class CT_Woo_Plugin
     private CT_Woo_Order_Meta $order_meta;
     private CT_Woo_Order_Ingest $order_ingest;
     private CT_Woo_Order_Admin $order_admin;
+    private CT_Woo_Consult_Handoff $consult_handoff;
 
     public static function boot(): self
     {
@@ -55,12 +62,28 @@ final class CT_Woo_Plugin
         $this->order_meta = new CT_Woo_Order_Meta($this->settings, $this->session);
         $this->order_ingest = new CT_Woo_Order_Ingest($this->settings, $this->client, $this->session);
         $this->order_admin = new CT_Woo_Order_Admin($this->settings, $this->client);
+        $this->consult_handoff = new CT_Woo_Consult_Handoff($this->settings, $this->client, $this->session);
 
+        (new CT_Woo_Fixed_Combos())->register();
+        (new CT_Woo_Fulfillment_Reflection())->register();
+        (new CT_Woo_Stock_Resolution())->register();
         $this->settings->register();
         $this->checkout->register();
+        (new CT_Woo_Gift_Card_Fees())->register();
         $this->order_meta->register();
         $this->order_ingest->register();
+        add_action('wpo_wcpdf_after_item_meta', [CT_Woo_Product_Barcodes::class, 'invoice_item_meta'], 10, 3);
+        add_action('wpo_wcpdf_custom_styles', [$this, 'invoice_currency_styles']);
         $this->order_admin->register();
+        $this->consult_handoff->register();
+    }
+
+    public function invoice_currency_styles(): void
+    {
+        // Style Woo's actual currency span with the PDF plugin's bundled glyphs.
+        // The fallback also covers plain symbols inside saved shipping labels.
+        echo "body.invoice { font-family: 'Open Sans', 'Currencies', sans-serif; }";
+        echo ".invoice .woocommerce-Price-currencySymbol { font-family: 'Currencies'; }";
     }
 
     public function add_settings_link(array $links): array

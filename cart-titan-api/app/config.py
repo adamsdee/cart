@@ -21,6 +21,13 @@ class RuntimeSettings(BaseSettings):
     database_url: str = "sqlite:///./cart_titan.db"
     auth_jwt_secret: str = "cart-titan-change-me"
     auth_token_ttl_minutes: int = 720
+    auth_session_idle_minutes: int = 60
+    zoho_enabled: bool = False
+    zoho_client_id: str | None = None
+    zoho_client_secret: str | None = None
+    zoho_server_metadata_url: str | None = None
+    zoho_allowed_emails: str = ""
+    zoho_redirect_uri: str | None = None
     auth_cookie_name: str = "cart_titan_session"
     auth_csrf_cookie_name: str = "cart_titan_csrf"
     auth_cookie_secure: bool = False
@@ -32,6 +39,9 @@ class RuntimeSettings(BaseSettings):
     ymir_admin_base_url: str | None = None
     ymir_api_token: str | None = None
     ymir_request_timeout_seconds: int = 10
+    resolution_test_adapter_allowed: bool = False
+    woo_fulfillment_sync_enabled: bool = False
+    shopify_fulfillment_sync_enabled: bool = False
     storefront_shared_secret: str | None = "storefront-secret"
     interstate_provider_rate_card_enabled: bool = True
     cache_redis_url: str | None = None

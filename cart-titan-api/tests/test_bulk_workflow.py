@@ -119,7 +119,7 @@ def test_qc_eligibility_rejects_picker_and_allows_independent_actor():
         client = _client_with_seed(db)
         _login(client, 'lead@buybetter.ng')
         assert _act(client, order, 'picked').status_code == 200
-        assert 'did not print or pick' in _eligibility(client, order)['actions']['ready']
+        assert 'did not pick' in _eligibility(client, order)['actions']['ready']
         assert _act(client, order, 'ready').status_code == 409
         _login(client, 'qc@buybetter.ng')
         assert _eligibility(client, order)['actions']['ready'] is None

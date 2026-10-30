@@ -42,6 +42,8 @@ def _seed_admins(session: Session) -> None:
             """
         ),
     )
+    # Explicit management grant; Head Ops alone no longer administers staff.
+    session.query(AuthUser).filter(AuthUser.email == "ops1@buybetter.ng").one().access_manager = True
     session.commit()
 
 
@@ -321,7 +323,7 @@ def test_pricing_rule_meta_and_create_flow_use_stakeholder_fields() -> None:
         assert created.status_code == 200
         assert "channel_code" not in created.json()
         assert created.json()["customer_charge_amount"] == "3000.00"
-        assert created.json()["approval_status"] == "draft"
+        assert created.json()["approval_status"] == "approved"
 
 
 def test_settings_admin_can_save_free_delivery_policy() -> None:

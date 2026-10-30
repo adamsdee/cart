@@ -167,6 +167,17 @@ class DeliveryPricingRule(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class DeliveryPricingChange(UUIDPrimaryKeyMixin, Base):
+    __tablename__ = "delivery_pricing_change"
+
+    rule_id: Mapped[UUID] = mapped_column(ForeignKey("delivery_pricing_rule.id"), index=True, nullable=False)
+    previous_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    new_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency_code: Mapped[str] = mapped_column(String(16), nullable=False)
+    changed_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class DeliveryArea(TimestampMixin, UUIDPrimaryKeyMixin, Base):
     __tablename__ = "delivery_area"
     __table_args__ = (UniqueConstraint("store_code", "delivery_area_code", name="uq_delivery_area_store_code"),)
@@ -416,6 +427,9 @@ class OrderOperation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     order_total_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     checkout_delivery_charge_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     reconciliation_block_reasons: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=json_column_default_list)
+    source_charge_breakdown: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    refund_source_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    zero_value_exception_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     approved_zero_value_exception: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     zero_value_exception_reason_code: Mapped[str | None] = mapped_column(String(120), nullable=True)
     zero_value_exception_note: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -441,6 +455,8 @@ class OrderOperationLine(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), nullable=False)
     external_line_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     product_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    barcode: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    alternate_barcodes: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)
     sku: Mapped[str] = mapped_column(String(255), nullable=False)
     product_name_snapshot: Mapped[str] = mapped_column(String(255), nullable=False)
     variant_name_snapshot: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -535,6 +551,25 @@ class ProviderOrderSubmission(UUIDPrimaryKeyMixin, Base):
     submitted_by: Mapped[str] = mapped_column(String(255), nullable=False)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
     last_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    execution_token: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    execution_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class NotificationHandoff(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Committed Cart intent awaiting durable acceptance by Ymir."""
+    __tablename__ = "notification_handoff"
+
+    order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id"), index=True, nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True, nullable=False)
+    lease_token: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class HandoverRecord(UUIDPrimaryKeyMixin, Base):
@@ -650,3 +685,35 @@ class PrintBatchItem(Base):
 
     print_batch_id: Mapped[UUID] = mapped_column(ForeignKey("print_batch.id", ondelete="CASCADE"), primary_key=True)
     order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id", ondelete="CASCADE"), primary_key=True)
+
+
+class WooFulfillmentSync(TimestampMixin, Base):
+    """Latest verified Cart milestone awaiting acknowledgement by Woo."""
+    __tablename__ = "woo_fulfillment_sync"
+    order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id"), primary_key=True)
+    event_id: Mapped[UUID] = mapped_column(ForeignKey("fulfillment_event.id"), nullable=False)
+    target_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True, nullable=False)
+    lease_token: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ShopifyFulfillmentSync(TimestampMixin, Base):
+    """Latest verified Cart milestone awaiting acknowledgement by Shopify."""
+    __tablename__ = "shopify_fulfillment_sync"
+    order_operation_id: Mapped[UUID] = mapped_column(ForeignKey("order_operation.id"), primary_key=True)
+    event_id: Mapped[UUID] = mapped_column(ForeignKey("fulfillment_event.id"), nullable=False)
+    target_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(UTC), index=True, nullable=False)
+    lease_token: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    payload_json: Mapped[dict] = mapped_column(JSON, nullable=False)

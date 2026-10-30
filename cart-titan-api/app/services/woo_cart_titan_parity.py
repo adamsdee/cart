@@ -213,8 +213,8 @@ def _replay_woo_order(source_ref: str, *, refresh_source: bool) -> dict[str, Any
 def _expected_cart_status_for_source_status(operation: OrderOperation, source_status: str | None) -> str | None:
     if source_status in {"cancelled", "failed"}:
         return "cancelled_complete"
-    if source_status == "refunded":
-        return "refunded_complete"
+    if source_status == "refunded" or operation.refund_source_snapshot:
+        return None  # Refund reconciliation must not rewrite physical fulfilment.
     if source_status == "processing" and operation.current_status in TERMINAL_CART_STATUS_FOR_PROCESSING_REPAIR:
         return "needs_printing"
     return None
@@ -222,9 +222,6 @@ def _expected_cart_status_for_source_status(operation: OrderOperation, source_st
 
 TERMINAL_CART_STATUS_FOR_PROCESSING_REPAIR = {
     "cancelled_complete",
-    "refunded_complete",
-    "returned_complete",
-    "closed",
 }
 
 

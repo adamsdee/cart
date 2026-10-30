@@ -18,6 +18,7 @@ function wp_json_encode($value): string
 
 final class WC_Order_Item_Product
 {
+    public function get_meta(string $key, bool $single = true) { return ''; }
     public function get_product()
     {
         return null;

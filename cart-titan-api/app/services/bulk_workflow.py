@@ -11,10 +11,10 @@ import json
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.operations import FulfillmentEvent, FulfillmentRoute, OrderOperation, PrintBatch, PrintBatchItem
+from app.models.operations import FulfillmentEvent, FulfillmentRoute, OrderOperation
 from app.repositories.operations import list_contexts_for_operations
 from app.repositories.providers import list_providers
 from app.schemas.bulk_workflow import ActionRequest
@@ -39,8 +39,6 @@ def eligibility(db: Session, auth: AuthContext, ids: list[UUID]) -> dict:
     events = defaultdict(list)
     for event in db.scalars(select(FulfillmentEvent).where(FulfillmentEvent.order_operation_id.in_(ids))):
         events[event.order_operation_id].append(event)
-    printed = set(db.scalars(select(PrintBatchItem.order_operation_id).join(PrintBatch, PrintBatch.id == PrintBatchItem.print_batch_id)
-        .where(PrintBatchItem.order_operation_id.in_(ids), func.lower(PrintBatch.printed_by) == auth.email.casefold())))
     picked = {oid for oid, rows in events.items() if any(e.event_type == 'order_picked' and (e.actor_ref or '').casefold() == auth.email.casefold() for e in rows)}
     items = []
     for order in orders:
@@ -70,8 +68,8 @@ def eligibility(db: Session, auth: AuthContext, ids: list[UUID]) -> dict:
             required_status = {'picked': 'ready_to_pack', 'ready': 'picked', 'rework': 'picked', 'delivered': 'in_progress'}.get(action, 'ready')
             if not reason and order.current_status != required_status:
                 reason = f'Requires {required_status.replace("_", " ")}'
-            if not reason and action == 'ready' and order.id in printed | picked:
-                reason = 'QC must be completed by someone who did not print or pick this order'
+            if not reason and action == 'ready' and order.id in picked:
+                reason = 'QC must be completed by someone who did not pick this order'
             if not reason and action in {'assign', 'handover', 'delivered'}:
                 if not delivery:
                     reason = 'Use the pickup workflow for this order'

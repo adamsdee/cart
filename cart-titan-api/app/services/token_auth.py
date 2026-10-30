@@ -7,7 +7,7 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from fastapi import HTTPException, status
+from fastapi import HTTPException
 
 from app.config import RuntimeSettings
 from app.models.auth import AuthUser
@@ -37,19 +37,18 @@ def issue_token(user: AuthUser, settings: RuntimeSettings) -> str:
 def decode_token(token: str, settings: RuntimeSettings) -> dict:
     try:
         payload_b64, signature_b64 = token.split(".", 1)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid authentication token") from exc
-
-    expected_signature = _sign(payload_b64.encode("utf-8"), settings.auth_jwt_secret)
-    actual_signature = _urlsafe_b64decode(signature_b64)
-    if not hmac.compare_digest(expected_signature, actual_signature):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid authentication token")
-
-    payload = json.loads(_urlsafe_b64decode(payload_b64).decode("utf-8"))
-    expires_at = int(payload.get("exp", 0))
-    if expires_at <= int(datetime.now(UTC).timestamp()):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="authentication token expired")
-    return payload
+        expected_signature = _sign(payload_b64.encode("utf-8"), settings.auth_jwt_secret)
+        actual_signature = _urlsafe_b64decode(signature_b64)
+        if not hmac.compare_digest(expected_signature, actual_signature):
+            raise ValueError("invalid signature")
+        payload = json.loads(_urlsafe_b64decode(payload_b64).decode("utf-8"))
+        if not isinstance(payload, dict) or int(payload["sub"]) < 1:
+            raise ValueError("invalid subject")
+        if int(payload.get("exp", 0)) <= int(datetime.now(UTC).timestamp()):
+            raise ValueError("expired token")
+        return payload
+    except (ValueError, TypeError, KeyError, UnicodeError) as exc:
+        raise HTTPException(status_code=401, detail="invalid authentication token") from exc
 
 
 def build_auth_context(user: AuthUser) -> AuthContext:

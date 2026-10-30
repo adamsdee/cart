@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.sessions import SessionMiddleware
 from fastapi.responses import JSONResponse
 import uvicorn
 
@@ -11,6 +12,12 @@ from app.config import get_settings
 settings = get_settings()
 
 app = FastAPI(title="Cart Titan API")
+# Only the short-lived OIDC handshake lives here; application sessions are in the DB.
+app.add_middleware(
+    SessionMiddleware, secret_key=settings.auth_jwt_secret,
+    session_cookie="cart_titan_oidc", max_age=600,
+    same_site="lax", https_only=settings.auth_cookie_secure,
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_allowed_origins_list(),

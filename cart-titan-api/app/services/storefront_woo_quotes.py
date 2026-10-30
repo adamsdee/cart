@@ -12,27 +12,14 @@ from sqlalchemy.orm import Session
 from app.models.operations import DeliveryArea, DeliveryAreaAlias, FreeDeliveryPolicy
 from app.config import get_settings
 from app.schemas.storefront import WooQuoteRequest
-from app.services.delivery_quote_parity import QuoteRequest, resolve_normalized_delivery_quote
-from app.services.fallback_rules_workspace import ensure_seeded_fallback_rules_workspace
+from app.services.delivery_quote_parity import QuoteRequest, resolve_delivery_quote_with_rules
 from app.services.reference_geography import NIGERIA_REFERENCE_STATES
-from app.services.same_day_policy_workspace import ensure_seeded_same_day_policy_workspace
-from app.services.service_levels import canonical_service_level_code, compatible_service_level_codes
-from app.services.settings_workspace import ensure_seeded_settings_workspace
+from app.services.interstate_rates import resolve_interstate_rate
+from app.services.service_levels import canonical_service_level_code
 from app.services.storefront_config_cache import get_storefront_config_snapshot
 
 
 DEFAULT_FREE_DELIVERY_THRESHOLD_AMOUNT = Decimal("120000.00")
-INTERSTATE_ABC_PREFERRED_STATES = frozenset({"KW", "OG", "ON"})
-INTERSTATE_ABC_STANDARD_CHARGE_AMOUNT = Decimal("6500.00")
-INTERSTATE_ABC_PREFERRED_CHARGE_AMOUNT = Decimal("5500.00")
-INTERSTATE_FEZ_ZONE_CHARGE_AMOUNTS = {
-    "north_central": Decimal("7750.00"),
-    "north_west": Decimal("7750.00"),
-    "north_east": Decimal("7750.00"),
-    "south_east": Decimal("6500.00"),
-    "south_south": Decimal("6500.00"),
-    "south_west": Decimal("5500.00"),
-}
 REFERENCE_STATE_ZONE_CODES = {
     "AB": "south_east",
     "AD": "north_east",
@@ -149,9 +136,6 @@ def build_woo_quote(db: Session, payload: WooQuoteRequest) -> dict:
     if payload.channel not in {"woocommerce", "shopify"}:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="channel must be one of: woocommerce, shopify")
 
-    ensure_seeded_settings_workspace(db)
-    ensure_seeded_fallback_rules_workspace(db)
-    ensure_seeded_same_day_policy_workspace(db)
     snapshot = get_storefront_config_snapshot(db, store_code=payload.store_code, channel_code=payload.channel)
     quote_id = f"qt_{uuid4().hex[:18]}"
     expires_at = datetime.now(UTC) + timedelta(minutes=15)
@@ -199,12 +183,8 @@ def _build_delivery_options(
         return [_build_generic_interstate_delivery_option(snapshot, payload, area, requested_at)]
 
     delivery_options: list[dict] = []
-    price_rules = snapshot.delivery_price_rules
-    eligibility_rules = snapshot.delivery_route_eligibility_rules
-    fallback_rules = snapshot.delivery_fallback_rules
-    same_day_policies = snapshot.same_day_eligibility_policies
     for service_level_code in _delivery_service_level_codes(is_interstate=is_interstate):
-        outcome = resolve_normalized_delivery_quote(
+        resolution = resolve_delivery_quote_with_rules(
             db,
             QuoteRequest(
                 store_code=payload.store_code,
@@ -216,21 +196,13 @@ def _build_delivery_options(
                 channel_code=payload.channel,
             ),
         )
+        outcome = resolution.outcome
         if outcome.status != "priced" or outcome.customer_charge_amount is None:
             continue
         resolved_area_code = area.delivery_area_code or (
             "zone_fallback" if outcome.matched_source == "zone_fallback" else "state_fallback"
         )
         option_code = f"delivery.{service_level_code}.{resolved_area_code}"
-        pricing_service_level_code = _pricing_service_level_code(service_level_code, is_interstate=is_interstate)
-        price_rule = _find_price_rule(price_rules, payload.store_code, area.delivery_area_code, "delivery", pricing_service_level_code)
-        eligibility_rule = _find_eligibility_rule(
-            eligibility_rules, payload.store_code, area.delivery_area_code, "delivery", pricing_service_level_code
-        )
-        fallback_rule = _find_fallback_rule(
-            fallback_rules, payload.store_code, resolved_state_code, "delivery", pricing_service_level_code
-        )
-        same_day_policy = _find_same_day_policy(same_day_policies, payload.store_code, pricing_service_level_code)
         charge_amount, free_delivery_metadata = _apply_free_delivery_threshold(
             payload=payload,
             customer_charge_amount=outcome.customer_charge_amount,
@@ -259,12 +231,7 @@ def _build_delivery_options(
                     "reason_code": outcome.reason_code,
                     "resolution_source": outcome.matched_source or area.resolution_source,
                     **free_delivery_metadata,
-                    "rule_refs": {
-                        "price_rule_id": str(price_rule.id) if price_rule else None,
-                        "eligibility_rule_id": str(eligibility_rule.id) if eligibility_rule else None,
-                        "fallback_rule_id": str(fallback_rule.id) if outcome.matched_source in {"state_fallback", "zone_fallback"} and fallback_rule else None,
-                        "same_day_policy_id": str(same_day_policy.id) if same_day_policy else None,
-                    },
+                    "rule_refs": resolution.rule_refs,
                 },
             }
         )
@@ -278,13 +245,14 @@ def _build_interstate_delivery_options(snapshot, payload: WooQuoteRequest, area:
 
     area_code = area.delivery_area_code or "interstate"
     zone_code = _resolve_zone_code(snapshot, state_code)
-    abc_charge_amount = _interstate_abc_charge_amount(state_code)
-    fez_charge_amount = _interstate_fez_charge_amount(zone_code)
     options: list[dict] = []
-    for provider_code, provider_name, customer_charge_amount, terminal_pickup in (
-        ("abc", "ABC Logistics Terminal Pickup", abc_charge_amount, True),
-        ("fez_interstate", "FEZ Delivery", fez_charge_amount, False),
+    for provider_code, provider_name, terminal_pickup in (
+        ("abc", "ABC Logistics Terminal Pickup", True),
+        ("fez_interstate", "FEZ Delivery", False),
     ):
+        customer_charge_amount, price_rule_id = resolve_interstate_rate(
+            snapshot, provider=provider_code, state=state_code, zone=zone_code, currency=payload.currency,
+        )
         charge_amount, free_delivery_metadata = _apply_free_delivery_threshold(
             payload=payload,
             customer_charge_amount=customer_charge_amount,
@@ -316,7 +284,7 @@ def _build_interstate_delivery_options(snapshot, payload: WooQuoteRequest, area:
                     "terminal_pickup": terminal_pickup,
                     **free_delivery_metadata,
                     "rule_refs": {
-                        "price_rule_id": None,
+                        "price_rule_id": price_rule_id,
                         "eligibility_rule_id": None,
                         "fallback_rule_id": None,
                         "same_day_policy_id": None,
@@ -336,9 +304,10 @@ def _build_generic_interstate_delivery_option(snapshot, payload: WooQuoteRequest
         )
     area_code = area.delivery_area_code or "interstate"
     zone_code = _resolve_zone_code(snapshot, state_code)
-    abc_charge_amount = _interstate_abc_charge_amount(state_code)
-    fez_charge_amount = _interstate_fez_charge_amount(zone_code)
-    customer_charge_amount = max(abc_charge_amount, fez_charge_amount)
+    customer_charge_amount, price_rule_id = max(
+        (resolve_interstate_rate(snapshot, provider=provider, state=state_code, zone=zone_code, currency=payload.currency)
+         for provider in ("abc", "fez_interstate")), key=lambda rate: rate[0],
+    )
     charge_amount, free_delivery_metadata = _apply_free_delivery_threshold(
         payload=payload,
         customer_charge_amount=customer_charge_amount,
@@ -369,7 +338,7 @@ def _build_generic_interstate_delivery_option(snapshot, payload: WooQuoteRequest
             "terminal_pickup": False,
             **free_delivery_metadata,
             "rule_refs": {
-                "price_rule_id": None,
+                "price_rule_id": price_rule_id,
                 "eligibility_rule_id": None,
                 "fallback_rule_id": None,
                 "same_day_policy_id": None,
@@ -517,12 +486,6 @@ def _delivery_service_level_codes(*, is_interstate: bool) -> tuple[str, ...]:
     if is_interstate:
         return ("extended",)
     return ("same_day", "standard", "extended")
-
-
-def _pricing_service_level_code(service_level_code: str, *, is_interstate: bool) -> str:
-    if is_interstate and service_level_code == "extended":
-        return "standard"
-    return service_level_code
 
 
 def _is_interstate_state(state_code: str | None) -> bool:
@@ -715,16 +678,6 @@ def _resolve_zone_code(snapshot, state_code: str) -> str:
     return REFERENCE_STATE_ZONE_CODES.get(normalized_state, "north_central")
 
 
-def _interstate_abc_charge_amount(state_code: str) -> Decimal:
-    if state_code in INTERSTATE_ABC_PREFERRED_STATES:
-        return INTERSTATE_ABC_PREFERRED_CHARGE_AMOUNT
-    return INTERSTATE_ABC_STANDARD_CHARGE_AMOUNT
-
-
-def _interstate_fez_charge_amount(zone_code: str) -> Decimal:
-    return INTERSTATE_FEZ_ZONE_CHARGE_AMOUNTS.get(zone_code, Decimal("7750.00"))
-
-
 def _normalize(value: str | None) -> str:
     lowered = str(value or "").strip().lower()
     lowered = re.sub(r"[^a-z0-9]+", " ", lowered)
@@ -752,67 +705,6 @@ def _apply_fulfillment_intent_filter(
         narrowed = [option for option in filtered if option.get("locker_location_code") == locker_location_code]
         return narrowed or filtered
     return filtered
-
-
-def _find_price_rule(rules, store_code: str, area_code: str | None, fulfillment_method_code: str, service_level_code: str | None):
-    matching_codes = compatible_service_level_codes(service_level_code)
-    return _select_storefront_rule(
-        [
-            rule
-            for rule in rules
-            if (
-                rule.store_code == store_code
-                and rule.delivery_area_code == area_code
-                and rule.fulfillment_method_code == fulfillment_method_code
-                and canonical_service_level_code(rule.service_level_code) in matching_codes
-            )
-        ],
-        tie_breaker=lambda rule: rule.priority,
-    )
-
-
-def _find_eligibility_rule(rules, store_code: str, area_code: str | None, fulfillment_method_code: str, service_level_code: str | None):
-    matching_codes = compatible_service_level_codes(service_level_code)
-    return _select_storefront_rule(
-        [
-            rule
-            for rule in rules
-            if (
-                rule.store_code == store_code
-                and rule.delivery_area_code == area_code
-                and rule.fulfillment_method_code == fulfillment_method_code
-                and canonical_service_level_code(rule.service_level_code) in matching_codes
-            )
-        ],
-    )
-
-
-def _find_fallback_rule(rules, store_code: str, state_code: str | None, fulfillment_method_code: str, service_level_code: str | None):
-    matching_codes = compatible_service_level_codes(service_level_code)
-    return _select_storefront_rule(
-        [
-            rule
-            for rule in rules
-            if (
-                rule.store_code == store_code
-                and rule.fulfillment_method_code == fulfillment_method_code
-                and canonical_service_level_code(rule.service_level_code) in matching_codes
-                and (
-                    (rule.state_code is not None and rule.state_code == state_code)
-                    or (rule.state_code is None and rule.geopolitical_zone_code is not None)
-                )
-            )
-        ],
-        tie_breaker=lambda rule: 0 if rule.state_code is not None else 1,
-    )
-
-
-def _find_same_day_policy(rules, store_code: str, service_level_code: str | None):
-    if service_level_code != "same_day":
-        return None
-    return _select_storefront_rule(
-        [rule for rule in rules if rule.store_code == store_code and rule.service_level_code == service_level_code],
-    )
 
 
 def _select_preferred_rules(rules, *, key_builder) -> list:

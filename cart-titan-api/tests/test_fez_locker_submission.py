@@ -22,6 +22,7 @@ from app.models import (
     ProviderOrderSubmission,
 )
 from app.services.auth_bootstrap import bootstrap_auth
+from app.services.fez_locker import deliver_pending_fez_bookings
 
 
 def _build_session() -> Session:
@@ -339,6 +340,11 @@ def test_woo_completed_ingest_auto_submits_fez_locker_order_when_enabled(monkeyp
     operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "520001").one()
     assert operation.current_status == "needs_printing"
     submission = session.query(ProviderOrderSubmission).filter(ProviderOrderSubmission.order_operation_id == operation.id).one()
+    assert calls == []
+    assert submission.submission_status == "pending"
+    assert not session.new and not session.dirty
+    deliver_pending_fez_bookings(session)
+    session.refresh(submission)
     assert submission.submission_status == "succeeded"
     assert submission.provider_location_id == "2100016566"
     assert submission.provider_reference == "FEZ-520001"
@@ -355,7 +361,10 @@ def test_mark_ready_auto_submits_fez_locker_order_when_enabled(monkeypatch) -> N
     _login(client)
     monkeypatch.setattr("app.services.fez_locker.get_settings", lambda: _settings(auto_submit=True))
 
+    calls = []
+
     def fake_post(url, **kwargs):
+        calls.append(url)
         if str(url).endswith("/user/authenticate"):
             return httpx.Response(
                 200,
@@ -376,6 +385,11 @@ def test_mark_ready_auto_submits_fez_locker_order_when_enabled(monkeypatch) -> N
     session.refresh(operation)
     assert operation.current_status == "ready"
     submission = session.query(ProviderOrderSubmission).filter(ProviderOrderSubmission.order_operation_id == operation.id).one()
+    assert calls == []
+    assert submission.submission_status == "pending"
+    assert not session.new and not session.dirty
+    deliver_pending_fez_bookings(session)
+    session.refresh(submission)
     assert submission.submission_status == "succeeded"
     assert submission.provider_location_id == "2100016566"
     assert submission.provider_reference == "FEZ-519999"

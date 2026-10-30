@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, postJson } from "../../shared/api/client";
-import type { FulfillmentFilter, OrderQueueItem, QueueResponse, ServiceLevelFilter } from "../../shared/api/types";
+import type { OrderQueueItem, QueueResponse } from "../../shared/api/types";
 import { money, dateTime, titleCase } from "../../shared/formatting/format";
 import { PageHeader } from "../../shared/ui/PageHeader";
 import { QueueRail } from "../../shared/ui/QueueRail";
@@ -55,7 +55,7 @@ const csv = (rows: OrderQueueItem[]) => {
     row.payment_state,
     String(row.order_total_amount),
     String(row.checkout_delivery_charge_amount || ""),
-    row.latest_provider_code || "",
+    row.latest_provider_name || row.latest_provider_code || "",
     row.fulfillment_option_label || row.fulfillment_label || row.fulfillment_method_code || "",
     row.service_level_code || "",
     row.latest_operational_event_at,
@@ -73,7 +73,7 @@ const downloadCsv = (rows: OrderQueueItem[], filename: string) => {
   URL.revokeObjectURL(url);
 };
 
-type QueueFilterOption = FulfillmentFilter | ServiceLevelFilter;
+type QueueFilterOption = { key: string; label: string; count?: number };
 type BatchAction = {
   label: string;
   disabled?: boolean;
@@ -87,7 +87,8 @@ const WORK_FILTERS: QueueFilterOption[] = [
 
 const statusLabels: Record<string, string> = {
   cancelled_complete: "Cancelled",
-  refunded_complete: "Refunded",
+  refunded_complete: "Outcome needs review",
+  closed: "Outcome needs review",
   returned_complete: "Returned",
   pickup_completed: "Pickup completed",
 };
@@ -232,11 +233,14 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const navigate = useNavigate();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [params, setParams] = useSearchParams();
-  const bucket = params.get("bucket") || config.defaultBucket;
+  const requestedBucket = params.get("bucket") || config.defaultBucket;
+  const retiredBucket = requestedBucket === "closed" || (kind !== "finance" && requestedBucket === "refunded");
+  const bucket = retiredBucket ? config.defaultBucket : requestedBucket;
   const search = params.get("search") || "";
   const fulfillment = params.get("fulfillment") || "";
   const serviceLevel = params.get("service_level") || "";
   const routeFilter = params.get("route_filter") || "";
+  const providerFilter = params.get("provider_filter") || "";
   const ownerFilter = params.get("owner_filter") || "";
   const dateFrom = params.get("date_from") || "";
   const dateTo = params.get("date_to") || "";
@@ -253,20 +257,36 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     setSelected(new Set());
     const updated = new URLSearchParams(params);
     Object.entries(next).forEach(([key, value]) => {
-      if (value === null || value === "") updated.delete(key);
+      if (value === null || value === "" || (key === "offset" && String(value) === "0")) updated.delete(key);
       else updated.set(key, String(value));
     });
     setParams(updated);
   };
 
+  useEffect(() => {
+    if (!retiredBucket) return;
+    const updated = new URLSearchParams(params);
+    updated.delete("bucket");
+    updated.delete("offset");
+    setParams(updated, { replace: true });
+  }, [retiredBucket, params, setParams]);
+
+  useEffect(() => {
+    if (params.get("offset") !== "0") return;
+    const updated = new URLSearchParams(params);
+    updated.delete("offset");
+    setParams(updated, { replace: true });
+  }, [params, setParams]);
+
   const query = useQuery({
-    queryKey: [config.queryKey, bucket, search, fulfillment, serviceLevel, routeFilter, ownerFilter, dateFrom, dateTo, limit, offset],
+    queryKey: [config.queryKey, bucket, search, fulfillment, serviceLevel, routeFilter, providerFilter, ownerFilter, dateFrom, dateTo, limit, offset],
     queryFn: () => {
       const requestParams = new URLSearchParams({ bucket, limit: String(limit), offset: String(offset) });
       if (search) requestParams.set("search", search);
       if (fulfillment) requestParams.set("fulfillment", fulfillment);
       if (serviceLevel) requestParams.set("service_level", serviceLevel);
       if (routeFilter) requestParams.set("route_filter", routeFilter);
+      if (providerFilter) requestParams.set("provider_filter", providerFilter);
       if (ownerFilter) requestParams.set("owner_filter", ownerFilter);
       if (dateFrom) requestParams.set("date_from", dateFrom);
       if (dateTo) requestParams.set("date_to", dateTo);
@@ -287,13 +307,13 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     const updated = new URLSearchParams(params);
       if (nextSearch) updated.set("search", nextSearch);
       else updated.delete("search");
-      updated.set("offset", "0");
+      updated.delete("offset");
       setParams(updated, { replace: true });
     }, 300);
     return () => window.clearTimeout(timeoutId);
   }, [params, search, searchDraft, setParams]);
 
-  useEffect(() => { setSelected(new Set()); }, [kind, bucket, search, fulfillment, serviceLevel, routeFilter, ownerFilter, dateFrom, dateTo, offset, limit]);
+  useEffect(() => { setSelected(new Set()); }, [kind, bucket, search, fulfillment, serviceLevel, routeFilter, providerFilter, ownerFilter, dateFrom, dateTo, offset, limit]);
 
   const printMutation = useMutation({
     mutationFn: async ({ ids, packingSlipFormat = "letter" }: { ids: string[]; packingSlipFormat?: PackingSlipFormat }) => {
@@ -346,6 +366,17 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
         },
       });
       actions.push({
+        label: "Print continuous slips",
+        disabled,
+        onRun: (target) => {
+          closeContainingDetails(target);
+          printMutation.mutate({
+            ids: selectedRows.map((row) => row.id),
+            packingSlipFormat: "thermal_roll",
+          });
+        },
+      });
+      actions.push({
         label: "Print 4x6 labels",
         disabled,
         onRun: (target) => {
@@ -381,14 +412,21 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
         <div>
           <strong>{row.external_order_ref}</strong>
           <p className="row-subtitle">{row.customer_name}</p>
+          {row.placed_at ? <p className="row-subtitle">Placed {new Date(row.placed_at).toLocaleDateString("en-NG", { timeZone: "Africa/Lagos", day: "numeric", month: "short", year: "numeric" })}</p> : null}
         </div>
       ),
     },
     { key: "status", header: "Status", render: (row: OrderQueueItem) => <span className="status-chip">{statusLabel(row.current_status)}</span> },
     { key: "fulfillment", header: "Fulfillment", render: (row: OrderQueueItem) => row.fulfillment_option_label || row.fulfillment_label || titleCase(row.route_code) },
+    ...(kind !== "finance" ? [{
+      key: "logistics_partner",
+      header: "Logistics partner",
+      render: (row: OrderQueueItem) => row.latest_provider_name || (row.latest_provider_code ? titleCase(row.latest_provider_code) : "Not assigned"),
+    }] : []),
     ...(kind === "finance"
       ? [{ key: "payment", header: "Payment", render: (row: OrderQueueItem) => `${titleCase(row.payment_state)}${row.verification_status ? ` / ${titleCase(row.verification_status)}` : ""}` }]
       : []),
+    ...(kind === "finance" ? [{ key: "refund", header: "Refund", render: (row: OrderQueueItem) => row.refund_summary?.label || "No refund recorded" }] : []),
     { key: "total", header: "Total", render: (row: OrderQueueItem) => money(row.order_total_amount) },
     { key: "latest", header: "Latest event", render: (row: OrderQueueItem) => dateTime(row.latest_operational_event_at) },
   ];
@@ -401,6 +439,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
         copy={config.copy}
         actions={
           <div className="hero-actions">
+            {kind === "logistics" && hasPermission(user, "provider.assign") ? <button type="button" className="dub-button" onClick={() => navigate("/logistics/new")}>New delivery</button> : null}
             {kind === "orders" && hasPermission(user, "order.pack.mark") ? (
               <button className="dub-button dub-button-outline" type="button" onClick={() => setQuickPickOpen((open) => !open)}>
                 Quick pick scan
@@ -475,7 +514,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                     onChange={(event) => { setSelected(new Set()); setSearchDraft(event.target.value); }}
                     placeholder={
                       kind === "logistics"
-                        ? "Search delivery, customer, route, or channel"
+                        ? "Search delivery, customer, waybill, or route"
                         : kind === "finance"
                           ? "Search order, customer, or payment reference"
                           : "Search order, customer, channel, or route"
@@ -511,6 +550,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                     onChange={(next) => setRouteState({ route_filter: next, offset: 0 })}
                   />
                 ) : null}
+                {kind !== "finance" ? <FilterDropdown label="Provider" value={providerFilter} filters={queueData.provider_filters || []} onChange={next => setRouteState({ provider_filter: next, offset: 0 })} /> : null}
                 <DateFilterDropdown
                   dateFrom={dateFrom}
                   dateTo={dateTo}

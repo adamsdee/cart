@@ -120,6 +120,7 @@ def request_order_feedback_notification(
     auth: AuthContext,
     provider: Provider | None = None,
     settings: RuntimeSettings | None = None,
+    defer: bool = False,
 ) -> bool:
     runtime_settings = _settings_or_default(settings)
     request = _get_latest_request_for_trigger(
@@ -143,6 +144,7 @@ def request_order_feedback_notification(
         feedback_url=request.public_url,
         trigger_event_type=trigger_event_type,
         provider=provider,
+        **({"handoff_db": db} if defer else {}),
     )
     if response is None:
         request.status = "send_failed"

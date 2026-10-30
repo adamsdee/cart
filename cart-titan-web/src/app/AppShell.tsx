@@ -21,7 +21,7 @@ import {
 import { firstAccessibleRoute, routes } from "./access";
 import { useAuth } from "../shared/auth/AuthContext";
 import { BlockedState, LoadingState } from "../shared/ui/StateViews";
-import { api } from "../shared/api/client";
+import { api, API_BASE_URL } from "../shared/api/client";
 import type { OverviewResponse } from "../shared/api/types";
 
 type SidebarState = "expanded" | "icon";
@@ -57,6 +57,7 @@ const breadcrumbsForPath = (pathname: string, businessName: string) => {
   if (pathname === "/") return [businessName, "Overview"];
   if (pathname.startsWith("/orders/")) return [businessName, "Orders", "Order"];
   if (pathname === "/orders") return [businessName, "Orders"];
+  if (pathname === "/logistics/new") return [businessName, "Logistics", "New delivery"];
   if (pathname.startsWith("/logistics/")) return [businessName, "Logistics", "Order"];
   if (pathname === "/logistics") return [businessName, "Logistics"];
   if (pathname === "/productivity") return [businessName, "Productivity"];
@@ -79,6 +80,11 @@ const formatCompactCount = (value: number | null | undefined) => {
 
 export const LoginPage = () => {
   const { login, loading, error } = useAuth();
+  const options = useQuery({
+    queryKey: ["auth-options"],
+    queryFn: () => api<{ zoho_enabled: boolean }>("/auth/options"),
+  });
+  const zohoError = new URLSearchParams(window.location.search).get("auth_error") === "zoho_sign_in_failed";
 
   return (
     <main className="auth-shell">
@@ -87,6 +93,10 @@ export const LoginPage = () => {
         <p className="eyebrow">BuyBetter operations</p>
         <h1>Run order work from one clean queue.</h1>
         <p className="muted">Sign in to print packing slips, move orders through QC, manage dispatch, and handle finance-sensitive exceptions.</p>
+        {options.data?.zoho_enabled ? (
+          <a className="dub-button dub-button-primary" href={`${API_BASE_URL}/auth/zoho/login`}>Sign in with Zoho</a>
+        ) : null}
+        {zohoError ? <p className="form-error" role="alert">Zoho sign-in failed. Try again with your assigned company account.</p> : null}
         <form
           className="login-form"
           onSubmit={(event) => {

@@ -141,7 +141,7 @@ jobs:
                       f"Abuja FEZ locker mismatch for {city_name}: "
                       f"codes={locker_codes} ids={locker_ids} providers={provider_hints}"
                   )
-              if locker_charges != [2500, 2500]:
+              if locker_charges != [3500, 3500]:
                   raise SystemExit(f"Abuja FEZ locker charge mismatch for {city_name}: charges={locker_charges}")
               print(f"ABUJA_LOCKER {city_name}: codes={locker_codes} locker_ids={locker_ids} providers={provider_hints} charges={locker_charges}")
 
@@ -158,7 +158,7 @@ jobs:
           )
           state_name_charges = [option.get("checkout_delivery_charge_amount") for option in state_name_body["options"]]
           state_name_codes = [option.get("locker_location_code") for option in state_name_body["options"]]
-          if state_name_codes != expected_locker_codes or state_name_charges != [2500, 2500]:
+          if state_name_codes != expected_locker_codes or state_name_charges != [3500, 3500]:
               raise SystemExit(f"Abuja FEZ locker state-name mismatch: codes={state_name_codes} charges={state_name_charges}")
           print(f"ABUJA_LOCKER_STATE_NAME: codes={state_name_codes} charges={state_name_charges}")
 

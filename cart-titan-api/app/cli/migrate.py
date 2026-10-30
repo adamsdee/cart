@@ -11,6 +11,12 @@ def main() -> None:
     config_path = _resolve_alembic_config_path()
     config = Config(str(config_path))
     command.upgrade(config, "head")
+    from app.db.session import SessionLocal
+    from app.services.checkout_initialization import initialize_checkout_configuration
+
+    with SessionLocal() as db:
+        created = initialize_checkout_configuration(db)
+    print(f"Checkout configuration initialized: {created} missing records created")
 
 
 def _resolve_alembic_config_path() -> Path:

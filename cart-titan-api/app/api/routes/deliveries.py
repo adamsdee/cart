@@ -6,11 +6,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import get_db, require_permission
+from app.api.dependencies import get_db, require_permission, require_any_permission
 from app.schemas.operations import (
     DeliveryAssignmentOptionsResponse,
     DeliveryCostRequest,
     FezLockerSubmissionResponse,
+    FezBookingReconcileRequest,
     HandoverRequest,
     OrderQueueResponse,
     PickupCompletionRequest,
@@ -18,14 +19,18 @@ from app.schemas.operations import (
     ProviderStatusUpdateRequest,
     StatusNoteRequest,
     WorkflowMutationResponse,
+    WaybillRequest,
+    ReturnReceiptRequest,
 )
-from app.services.fez_locker import submit_fez_locker_order
+from app.services.logistics_records import record_waybill, receive_return
+from app.services.fez_locker import submit_fez_locker_order, reconcile_fez_booking
 from app.services.operations import (
     add_provider_status_update,
     assign_provider,
     can_access_logistics_workspace,
     list_delivery_assignment_options,
     list_deliveries_queue,
+    queue_provider_filters,
     mark_collected,
     record_actual_delivery_cost,
     record_handover,
@@ -38,6 +43,44 @@ from app.services.token_auth import AuthContext
 router = APIRouter(prefix="/deliveries", tags=["deliveries"])
 
 
+@router.post("/{order_operation_id}/retry-woo-sync", response_model=WorkflowMutationResponse)
+def retry_woo_sync(order_operation_id: UUID, db: Session = Depends(get_db),
+                   auth: AuthContext = Depends(require_any_permission("provider_status.update", "pickup.collection.record"))):
+    from app.services.woo_fulfillment_sync import retry_sync
+    retry_sync(db, order_operation_id)
+    return WorkflowMutationResponse(status="pending", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/retry-shopify-sync", response_model=WorkflowMutationResponse)
+def retry_shopify_sync(order_operation_id: UUID, db: Session = Depends(get_db),
+                       auth: AuthContext = Depends(require_any_permission("provider_status.update", "pickup.collection.record"))):
+    from app.services.shopify_fulfillment_sync import retry_sync
+    retry_sync(db, order_operation_id)
+    return WorkflowMutationResponse(status="pending", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/waybill", response_model=WorkflowMutationResponse)
+def save_waybill(
+    order_operation_id: UUID,
+    payload: WaybillRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_any_permission("provider.assign", "provider_status.update")),
+) -> WorkflowMutationResponse:
+    record_waybill(db, auth=auth, order_id=order_operation_id, **payload.model_dump())
+    return WorkflowMutationResponse(status="waybill_saved", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/receive-return", response_model=WorkflowMutationResponse)
+def receive_returned_parcel(
+    order_operation_id: UUID,
+    payload: ReturnReceiptRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("provider_status.update")),
+) -> WorkflowMutationResponse:
+    receive_return(db, auth=auth, order_id=order_operation_id, **payload.model_dump())
+    return WorkflowMutationResponse(status="returned_complete", order_operation_id=order_operation_id)
+
+
 @router.get("", response_model=OrderQueueResponse)
 def list_deliveries(
     bucket: str = Query(default="ready"),
@@ -45,6 +88,7 @@ def list_deliveries(
     fulfillment: str | None = Query(default=None),
     service_level: str | None = Query(default=None),
     route_filter: str | None = Query(default=None),
+    provider_filter: str | None = Query(default=None, max_length=1000),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
     owner_filter: str = Query(default="all_work"),
@@ -61,6 +105,7 @@ def list_deliveries(
         fulfillment=fulfillment,
         service_level=service_level,
         route_filter=route_filter,
+        provider_filter=provider_filter,
         date_from=date_from,
         date_to=date_to,
         owner_filter=owner_filter,
@@ -73,6 +118,7 @@ def list_deliveries(
         fulfillment_filters=fulfillment_filters,
         service_level_filters=service_level_filters,
         route_filters=route_filters,
+        provider_filters=queue_provider_filters(db),
         items=items,
         total=total,
         limit=limit,
@@ -214,6 +260,20 @@ def fez_locker_submit(
     if not can_access_logistics_workspace(auth):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     result = submit_fez_locker_order(db, order_operation_id=order_operation_id, actor_ref=auth.email)
+    return FezLockerSubmissionResponse(**result.__dict__)
+
+
+@router.post("/{order_operation_id}/fez-locker/reconcile", response_model=FezLockerSubmissionResponse)
+def fez_locker_reconcile(
+    order_operation_id: UUID,
+    payload: FezBookingReconcileRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("provider.assign")),
+) -> FezLockerSubmissionResponse:
+    if not can_access_logistics_workspace(auth):
+        raise HTTPException(status_code=403, detail="forbidden")
+    result = reconcile_fez_booking(db, order_operation_id=order_operation_id, provider_reference=payload.provider_reference,
+                                   note=payload.note, actor_ref=auth.email)
     return FezLockerSubmissionResponse(**result.__dict__)
 
 

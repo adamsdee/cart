@@ -328,6 +328,8 @@ const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueRe
         if (init?.method === "PATCH") return response({ id: "policy-1", is_enabled: false, threshold_amount: "120000.00" });
         return response({ items: [], defaults: { is_enabled: false, threshold_amount: "120000.00", currency_code: "NGN" } });
       }
+      if (path === "/settings/pricing-rules") return response({ items: [{ id: "apo-price", area_label: "AP Filling Station, Apo", store_code: "uby", customer_charge_amount: "3500.00", fulfillment_method_code: "locker_pickup", is_active: true, approval_status: "approved" }] });
+      if (path === "/settings/pricing-rules/apo-price") return response({ id: "apo-price", area_label: "AP Filling Station, Apo", store_code: "uby", customer_charge_amount: "3500.00", currency_code: "NGN" });
       if (path.startsWith("/settings/")) return response({ items: [] });
       if (path === "/diagnostics/quote-audits") return response({ items: [], total: 0 });
       return response({});
@@ -709,6 +711,43 @@ describe("route-owned Cart Titan frontend", () => {
     expect(screen.getByLabelText("Select BB-100")).toBeChecked();
   });
 
+  it("combines the logistics Provider filter with existing filters and resets pagination", async () => {
+    installFetchMock(fullAccessUser, {
+      ...queueWithItem,
+      provider_filters: [
+        { key: "unassigned", label: "Unassigned" },
+        { key: "fez", label: "FEZ" },
+        { key: "island_only", label: "Island Only" },
+      ],
+    });
+    const { router } = renderRoute("/logistics?bucket=ready&fulfillment=delivery&service_level=standard&route_filter=lagos_mainland&date_from=2026-10-01&date_to=2026-10-28&offset=100");
+    const provider = (await screen.findByText("Provider: All")).closest("details")!;
+    fireEvent.click(within(provider).getByText("Provider: All"));
+    fireEvent.click(within(provider).getByLabelText("FEZ"));
+
+    await waitFor(() => {
+      const params = new URLSearchParams(router.state.location.search);
+      expect(params.get("provider_filter")).toBe("fez");
+      expect(params.has("offset")).toBe(false);
+      expect(params.get("route_filter")).toBe("lagos_mainland");
+      expect(params.get("fulfillment")).toBe("delivery");
+      expect(params.get("service_level")).toBe("standard");
+      expect(params.get("date_from")).toBe("2026-10-01");
+      expect(params.get("date_to")).toBe("2026-10-28");
+      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => new URL(String(input), "http://localhost"));
+      expect(calls.some(url => url.pathname.endsWith("/deliveries") && url.searchParams.get("provider_filter") === "fez" && url.searchParams.get("route_filter") === "lagos_mainland")).toBe(true);
+    });
+    fireEvent.click(within(provider).getByLabelText("Unassigned"));
+    await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("provider_filter")).toBe("fez,unassigned"));
+    fireEvent.click(within(provider).getByRole("button", { name: "All" }));
+    await waitFor(() => {
+      const params = new URLSearchParams(router.state.location.search);
+      expect(params.has("provider_filter")).toBe(false);
+      expect(params.get("route_filter")).toBe("lagos_mainland");
+      expect(params.get("date_from")).toBe("2026-10-01");
+    });
+  });
+
   it("keeps orders search and filters in the table column beside the queue rail", async () => {
     installFetchMock(fullAccessUser, {
       ...queueWithItem,
@@ -925,4 +964,21 @@ describe("route-owned Cart Titan frontend", () => {
     expect(sidebar).toBeInTheDocument();
     expect(within(sidebar as HTMLElement).getByRole("button", { name: /Settlement batches/i })).toHaveClass("is-active");
   });
+
+it("lets an admin save a locker rate directly from Settings", async () => {
+  renderRoute("/settings");
+  fireEvent.click(await screen.findByRole("button", { name: /Pickup & locker prices/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /AP Filling Station, Apo/ }));
+  fireEvent.change(await screen.findByLabelText("Customer charge (₦)"), { target: { value: "3600" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save price" }));
+  await waitFor(() => {
+    const calls = vi.mocked(fetch).mock.calls;
+    const patch = calls.find(([input, init]) => String(input).endsWith("/settings/pricing-rules/apo-price") && init?.method === "PATCH");
+    expect(patch).toBeTruthy();
+    expect(JSON.parse(String(patch?.[1]?.body))).toEqual({ customer_charge_amount: "3600.00" });
+    expect(calls.some(([input]) => /pricing-rules.*\/(submit|approve|reject)$/.test(String(input)))).toBe(false);
+  });
+  expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+});
+
 });

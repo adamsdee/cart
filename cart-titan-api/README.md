@@ -2,6 +2,16 @@
 
 Separate backend application boundary for Cart Titan Phase 1.
 
+## Full regression checks
+
+Install `.[dev]`, then run `python -m pytest` from this directory. Set
+`CT_TEST_POSTGRES_URL` to a disposable PostgreSQL 16 database and
+`CT_TEST_REDIS_URL` to a disposable Redis 7 instance. The PostgreSQL checks
+exercise competing order actions; Redis checks exercise independent serving
+processes, cache expiry and restart. Do not use production services for tests.
+PR, staging and production workflows provide both services and also run the
+frontend suite/build and Woo plugin compatibility tests before deployment.
+
 Current first slice:
 
 - auth tables

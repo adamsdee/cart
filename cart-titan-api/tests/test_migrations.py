@@ -503,3 +503,39 @@ def test_alembic_upgrade_marks_legacy_free_delivery_policy_done_and_creates_octo
             "2026-10-05 00:00:00.000000",
         ),
     ]
+
+
+def test_fez_price_restore_preserves_custom_disabled_and_unrelated_rates(tmp_path: Path, monkeypatch) -> None:
+    db_path = tmp_path / "fez_migration.db"
+    monkeypatch.setenv("CART_TITAN_DATABASE_URL", f"sqlite:///{db_path}")
+    config = Config("alembic.ini")
+    config.set_main_option("sqlalchemy.url", f"sqlite:///{db_path}")
+    command.upgrade(config, "20261005_0029")
+    engine = create_engine(f"sqlite:///{db_path}")
+    from sqlalchemy.orm import Session
+    from app.services.settings_workspace import ensure_seeded_settings_workspace
+    with Session(engine) as db:
+        ensure_seeded_settings_workspace(db)
+        db.commit()
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE delivery_pricing_rule SET customer_charge_amount=2500 WHERE area_code IN ('abuja_apo_ap_locker','abuja_maitama_ap_locker')"))
+        conn.execute(text("UPDATE delivery_pricing_rule SET customer_charge_amount=4200 WHERE store_code='trr' AND area_code='abuja_apo_ap_locker'"))
+        conn.execute(text("UPDATE delivery_pricing_rule SET is_active=false WHERE store_code='trr' AND area_code='abuja_maitama_ap_locker'"))
+        before = {str(r['id']): dict(r) for r in conn.execute(text("SELECT * FROM delivery_pricing_rule")).mappings()}
+    command.upgrade(config, "head")
+    with engine.begin() as conn:
+        after = {str(r['id']): dict(r) for r in conn.execute(text("SELECT * FROM delivery_pricing_rule")).mappings()}
+        changed = []
+        for rid, row in before.items():
+            if row['store_code'] == 'uby' and row['area_code'] in {'abuja_apo_ap_locker', 'abuja_maitama_ap_locker'}:
+                assert after[rid]['customer_charge_amount'] == 3500
+                changed.append(rid)
+            else:
+                assert after[rid] == row
+        assert len(changed) == 2
+        conn.execute(text("UPDATE delivery_pricing_rule SET customer_charge_amount=3900, last_updated_by='ops@example.com' WHERE id=:id"), {'id': before[changed[0]]['id']})
+    command.downgrade(config, "20261005_0029")
+    with engine.connect() as conn:
+        amounts = {str(r[0]): r[1] for r in conn.execute(text("SELECT id, customer_charge_amount FROM delivery_pricing_rule"))}
+        assert amounts[changed[0]] == 3900
+        assert amounts[changed[1]] == 2500

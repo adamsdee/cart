@@ -1,3 +1,5 @@
+import { sessionRequest } from "./shared/api/sessionRequest";
+
 const SURFACE_THEME = {
   purple: "#8B81E1",
   purpleDark: "#3C3489",
@@ -37,14 +39,6 @@ const escapeHtml = (value) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
 
-const readCookieValue = (name) =>
-  document.cookie
-    .split("; ")
-    .find((part) => part.startsWith(`${name}=`))
-    ?.split("=")
-    .slice(1)
-    .join("=") || "";
-
 const createApiClient = () => {
   const apiBaseUrl = `${window.location.origin}/api`;
 
@@ -52,13 +46,9 @@ const createApiClient = () => {
     const method = (options.method || "GET").toUpperCase();
     const headers = {
       ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...(method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && readCookieValue("cart_titan_csrf")
-        ? { "X-CSRF-Token": readCookieValue("cart_titan_csrf") }
-        : {}),
       ...(options.headers || {}),
     };
-    const response = await fetch(`${apiBaseUrl}${path}`, {
-      credentials: "include",
+    const response = await sessionRequest(`${apiBaseUrl}${path}`, {
       ...options,
       method,
       headers,

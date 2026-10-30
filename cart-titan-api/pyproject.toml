@@ -9,6 +9,8 @@ description = "Cart Titan Phase 1 backend"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+  "Authlib==1.9.1",
+  "itsdangerous>=2.2,<3.0",
   "alembic>=1.16.0,<2.0.0",
   "boto3>=1.39.0,<2.0.0",
   "fastapi>=0.115.0,<1.0.0",
@@ -25,6 +27,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
   "pytest>=8.3.2,<9.0.0",
+  "pypdf>=6.10.2,<7.0.0",
 ]
 
 [project.scripts]
@@ -43,6 +46,9 @@ cart-titan-verify-storefront-rules = "app.cli.verify_storefront_rules:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["app*"]
+
+[tool.setuptools.package-data]
+app = ["assets/fonts/*.ttf", "assets/fonts/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

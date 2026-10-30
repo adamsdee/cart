@@ -120,13 +120,16 @@ export type OrderQueueItem = {
   pickup_location_label?: string | null;
   current_status: string;
   payment_state: string;
+  refund_summary?: RefundSummary | null;
   verification_status?: string | null;
   settlement_status?: string | null;
   item_count: number;
   order_total_amount: string | number;
   checkout_delivery_charge_amount?: string | number | null;
   latest_operational_event_at: string;
+  placed_at?: string | null;
   latest_provider_code?: string | null;
+  latest_provider_name?: string | null;
   latest_provider_reference?: string | null;
   proof_status: string;
   is_actionable: boolean;
@@ -142,6 +145,7 @@ export type QueueResponse = {
   fulfillment_filters: FulfillmentFilter[];
   service_level_filters?: ServiceLevelFilter[];
   route_filters?: ServiceLevelFilter[];
+  provider_filters?: { key: string; label: string }[];
   items: OrderQueueItem[];
   total: number;
   limit: number;
@@ -205,7 +209,30 @@ export type ResolutionCase = {
   created_at: string;
 };
 
+export type RefundSummary = {
+  status: string; label: string; currency: string;
+  confirmed_amount: string; pending_amount: string;
+  source_reported: boolean; requires_review: boolean;
+  additional_payment?: {status:string;label:string;confirmed_amount:string;pending_amount:string;currency:string;confirmation_sources:string[]};
+};
+
+export type ResolutionHistory = {
+  id: string; type: string; status: string; problem?: string | null;
+  reported_by?: string | null; created_at: string; outcome?: string | null;
+  customer_decision?: string | null; customer_confirmed: boolean;
+  contact_channel?: string | null; decision_by?: string | null; decision_at?: string | null;
+  refund_due?: string | null; approved_by?: string | null; approved_at?: string | null;
+  resume_status?: string | null; refund_confirmed_amount?: string | null; additional_payment_due?: string | null; additional_payment_confirmed_amount?: string | null; local_test_adapter?: boolean;
+  items: Array<{sku: string; name: string; quantity: number; outcome: string; original_amount?: string | null;
+    replacement_sku?: string | null; replacement_name?: string | null; replacement_amount?: string | null}>;
+  actions: Array<{id: string; type: string; status: string}>;
+  events: Array<{type: string; note?: string | null; actor?: string | null; at: string}>;
+};
+
 export type OrderDetail = {
+  can_receive_return?: boolean;
+  woo_fulfillment_sync?: {target_status:string;status:string;attempt_count:number;last_error:string|null;acknowledged_at:string|null}|null;
+  shopify_fulfillment_sync?: {target_status:string;status:string;attempt_count:number;last_error:string|null;acknowledged_at:string|null}|null;
   id: string;
   external_order_ref: string;
   storefront_code: string;
@@ -234,12 +261,17 @@ export type OrderDetail = {
   delivery_country?: string | null;
   current_status: string;
   payment_state: string;
+  refund_summary?: RefundSummary | null;
+  fulfilment_status?: string | null;
+  fulfilment_on_hold?: boolean;
+  resolution_history?: ResolutionHistory[];
   customer_name_snapshot: string;
   customer_ref?: string | null;
   currency_code: string;
   order_total_amount: string | number;
   checkout_delivery_charge_amount?: string | number | null;
   reconciliation_block_reasons: string[];
+  source_charge_breakdown?: { shipping: string; fees: string; tax: string } | null;
   approved_zero_value_exception: boolean;
   odoo_sale_order_ref?: string | null;
   odoo_delivery_ref?: string | null;
@@ -250,6 +282,8 @@ export type OrderDetail = {
   assignments: Assignment[];
   resolutions: ResolutionCase[];
   payment_snapshots: PaymentSnapshot[];
+  provider_order_submissions?: Array<{ provider_code: string; submission_status: string; provider_reference?: string | null; failure_reason?: string | null }>;
+  notification_handoffs?: Array<{ id: string; event_type: string; status: string; attempt_count: number; last_error?: string | null }>;
   print_batch_ids: string[];
   feedback?: {
     request?: { status?: string; public_url?: string | null; created_at?: string | null } | null;
@@ -272,6 +306,10 @@ export type CustomerComms = {
     failed: number;
     suppressed: number;
     retryable: number;
+    delivered?: number;
+    delayed?: number;
+    bounced?: number;
+    sending_paused?: boolean;
     latest_status?: string | null;
     latest_event_label?: string | null;
     latest_at?: string | null;
@@ -291,6 +329,10 @@ export type CustomerComms = {
     next_attempt_at?: string | null;
     failure_reason?: string | null;
     can_retry: boolean;
+    delivery_status?: string | null;
+    delivery_status_label?: string | null;
+    delivery_reason?: string | null;
+    delivery_at?: string | null;
   }>;
 };
 

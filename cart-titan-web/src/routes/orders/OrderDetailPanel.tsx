@@ -1,3 +1,4 @@
+import { customerMessageLabel } from "../../shared/formatting/customerComms";
 import type { Eligibility, WorkflowAction } from "../../shared/orders/bulkWorkflow";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -30,6 +31,12 @@ import { canFinanceLane, hasPermission } from "../../app/access";
 import { useAuth } from "../../shared/auth/AuthContext";
 import { getPrintBlockReason, getPrintReadiness, openPackingSlipPdf, type PackingSlipFormat } from "../../shared/orders/packingSlips";
 import { CloseableDetails } from "../../shared/ui/CloseableDetails";
+import { FreeGoodsApproval } from "./FreeGoodsApproval";
+import { ReturnReceipt } from "./ReturnReceipt";
+import { MarkPending, StockResolutionPanel, ResolutionHistoryPanel } from "./StockResolution";
+import { Waybill } from "./Waybill";
+import { FezBookingStatus } from "./FezBookingStatus";
+import { FulfillmentCorrectionNote } from "./FulfillmentCorrectionNote";
 
 type Props = {
   orderId: string;
@@ -72,14 +79,16 @@ const workflowStatusDescriptions: Record<string, string> = {
   delivered: "Delivery was completed.",
   pickup_completed: "Customer pickup was completed.",
   cancelled_complete: "Source order was cancelled or failed and is no longer actionable.",
-  refunded_complete: "Refund is complete and the order is no longer actionable.",
+  refunded_complete: "Historical refund status: the physical order outcome needs review.",
   returned_complete: "Return is complete and the order is no longer actionable.",
-  closed: "Closed after a resolution or legacy terminal event.",
+  closed: "Historical order outcome needs review. Fulfilment remains on hold.",
 };
 
 const statusLabels: Record<string, string> = {
   cancelled_complete: "Cancelled",
-  refunded_complete: "Refunded",
+  refunded_complete: "Outcome needs review",
+  closed: "Outcome needs review",
+  outcome_needs_review: "Outcome needs review",
   returned_complete: "Returned",
   pickup_completed: "Pickup completed",
 };
@@ -87,6 +96,9 @@ const statusLabels: Record<string, string> = {
 const statusLabel = (status: string) => statusLabels[status] || titleCase(status);
 
 const timelineEventLabels: Record<string, string> = {
+  returned_parcel_received: "Returned parcel received",
+  waybill_recorded: "Waybill saved",
+  checkout_fulfillment_corrected: "Fulfillment corrected from checkout",
   slip_printed: "Slip printed",
   order_picked: "Marked picked",
   qc_passed: "QC passed",
@@ -277,6 +289,9 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const detailQuery = useQuery({
     queryKey: ["orders", orderId, "detail"],
     queryFn: () => api<OrderDetail>(`/orders/${orderId}`),
+    refetchInterval: (query) => query.state.data?.notification_handoffs?.some((row) => row.status !== "accepted")
+      || ["pending", "sending", "retrying"].includes(query.state.data?.woo_fulfillment_sync?.status || "")
+      || ["pending", "sending", "retrying"].includes(query.state.data?.shopify_fulfillment_sync?.status || "") ? 10000 : false,
   });
   const workflowEligibilityQuery = useQuery({
     queryKey: ["workflow-eligibility", orderId, detailQuery.dataUpdatedAt],
@@ -288,7 +303,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     queryFn: () => api<TimelineEntry[]>(`/orders/${orderId}/timeline`),
   });
   const commsQuery = useQuery({
-    queryKey: ["orders", orderId, "customer-comms"],
+    queryKey: ["orders", orderId, "customer-comms", detailQuery.data?.notification_handoffs?.map((row) => row.status).join("|")],
     queryFn: async () => {
       try {
         return await api<CustomerComms>(`/orders/${orderId}/customer-comms`);
@@ -387,6 +402,16 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const workflowActions = [
     can("print_batch.create") && !getPrintBlockReason(detail) ? (
       <button
+        key="print-continuous"
+        className="dub-button dub-button-outline order-detail-menu-action"
+        type="button"
+        onClick={() => printMutation.mutate({ detail, packingSlipFormat: "thermal_roll" })}
+      >
+        Print continuous slip
+      </button>
+    ) : null,
+    can("print_batch.create") && !getPrintBlockReason(detail) ? (
+      <button
         key="print-thermal"
         className="dub-button dub-button-outline order-detail-menu-action"
         type="button"
@@ -413,7 +438,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   ].filter(Boolean);
 
   const secondaryActions = [
-    can("resolution.case.create") ? (
+    can("resolution.case.create") && !detail.resolutions?.some(row => row.resolution_type === "stock_exception" && !["closed", "rejected"].includes(row.current_status)) ? (
       <button
         key="cancel"
         className="dub-button dub-button-outline order-detail-menu-action"
@@ -437,12 +462,12 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
         Send to finance review
       </button>
     ) : null,
-    caseId && canFinance ? (
+    caseId && canFinance && detail.resolutions.find(row => row.id === caseId)?.resolution_type !== "stock_exception" ? (
       <button key="approve" className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => postAction(`/resolution-cases/${caseId}/approve`, { note: "Approved from Cart Titan", customer_visible_outcome: "Approved" })}>
         Approve case
       </button>
     ) : null,
-    caseId && canFinance ? (
+    caseId && canFinance && detail.resolutions.find(row => row.id === caseId)?.resolution_type !== "stock_exception" ? (
       <button key="refund" className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => postAction(`/resolution-cases/${caseId}/effects`, { effect_type: "refund", effect_status: "succeeded", target_system: "manual_finance", target_reference: latestPayment?.provider_transaction_ref || null, note: "Refund/reversal recorded by finance." })}>
         Record refund
       </button>
@@ -476,6 +501,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
               <p className="order-detail-menu-label">Packing slip</p>
               <div className="order-detail-menu-stack">
                 <button className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => printMutation.mutate({ detail })}>Reprint slip</button>
+                <button className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => printMutation.mutate({ detail, packingSlipFormat: "thermal_roll" })}>Reprint continuous slip</button>
                 <button className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => printMutation.mutate({ detail, packingSlipFormat: "thermal_4x6" })}>Reprint 4x6 label</button>
               </div>
             </div>
@@ -490,7 +516,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     const flag = workflowFlag(detail);
     return (
       <section className="order-detail-card">
-        <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Activity} tone="amber" /><h3>Workflow state</h3></div></div>
+        <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Activity} tone="amber" /><h3>Workflow state</h3></div><MarkPending detail={detail} allowed={can("order.pack.mark")} /></div>
         <div className="order-detail-copy-stack"><strong>{statusLabel(detail.current_status)}</strong><span>{workflowStatusDescriptions[detail.current_status] || "Operational status currently active on this order."}</span></div>
         <div className="ct-rail" aria-label="Order workflow progress">
           {stages.map((stage, index) => {
@@ -593,6 +619,8 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
           </div>
         </div>
       ) : <div className="ct-detail-note"><strong>No payment evidence captured yet</strong><span>Use the finance tools in the top-right menu only if Ymir or the payment relay has not yet written the payment truth.</span></div>}
+      {detail.refund_summary && detail.refund_summary.status !== "none" ? <div className="ct-detail-note" aria-label="Refund summary"><strong>{detail.refund_summary.label}</strong><span>{money(detail.refund_summary.confirmed_amount)} confirmed · {money(detail.refund_summary.pending_amount)} pending. Refunds are tracked separately from fulfilment.</span></div> : null}
+      {detail.refund_summary?.additional_payment && detail.refund_summary.additional_payment.status !== "none" ? <div className="ct-detail-note" aria-label="Additional payment summary"><strong>{detail.refund_summary.additional_payment.label}</strong><span>{money(detail.refund_summary.additional_payment.confirmed_amount)} received · {money(detail.refund_summary.additional_payment.pending_amount)} pending.</span></div> : null}
     </section>
   );
 
@@ -611,6 +639,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
           </div>
         </div>
         <div className="ct-fulfillment-facts">
+          <div><span>Logistics partner</span><strong>{detail.assignments?.[0]?.provider_name || (detail.assignments?.[0]?.provider_code ? titleCase(detail.assignments[0].provider_code) : "Not assigned")}</strong></div>
           <div><span>Service</span><strong>{fulfillmentOptionLabel(detail) || fulfillmentLabel(detail)}</strong></div>
           <div><span>{isDeliveryOrder ? "Zone code" : "Pickup point"}</span><strong>{isDeliveryOrder ? detail.coverage_code || "No zone code" : detail.pickup_location_label || detail.route_name || "Not captured"}</strong></div>
         </div>
@@ -625,6 +654,11 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
         <span className="ct-card-state-pill ct-pill-blue">{statusLabel(detail.current_status)}</span>
       </div>
       {renderFulfillmentSummary()}
+      {detail.woo_fulfillment_sync ? <div className="ct-detail-note"><strong>Woo status: {detail.woo_fulfillment_sync.status === "updated" ? "Updated" : detail.woo_fulfillment_sync.status === "needs_attention" ? "Needs attention" : "Pending"}</strong><p>{titleCase(detail.woo_fulfillment_sync.target_status)}{detail.woo_fulfillment_sync.last_error ? ` · ${detail.woo_fulfillment_sync.last_error}` : ""}</p>{["needs_attention", "retrying"].includes(detail.woo_fulfillment_sync.status) && (can("provider_status.update") || can("pickup.collection.record")) ? <button type="button" className="dub-button dub-button-outline" disabled={actionMutation.isPending} onClick={() => postAction(`/deliveries/${detail.id}/retry-woo-sync`, {})}>Retry Woo update</button> : null}</div> : null}
+      {detail.shopify_fulfillment_sync ? <div className="ct-detail-note"><strong>Shopify status: {detail.shopify_fulfillment_sync.status === "updated" ? "Updated" : detail.shopify_fulfillment_sync.status === "needs_attention" ? "Needs attention" : "Pending"}</strong><p>{detail.shopify_fulfillment_sync.target_status === "completed" ? "Delivered" : "Shipped"}{detail.shopify_fulfillment_sync.last_error ? ` · ${detail.shopify_fulfillment_sync.last_error}` : ""}</p>{["needs_attention", "retrying"].includes(detail.shopify_fulfillment_sync.status) && (can("provider_status.update") || can("pickup.collection.record")) ? <button type="button" className="dub-button dub-button-outline" disabled={actionMutation.isPending} onClick={() => postAction(`/deliveries/${detail.id}/retry-shopify-sync`, {})}>Retry Shopify update</button> : null}</div> : null}
+      <ReturnReceipt orderId={detail.id} available={Boolean(detail.can_receive_return) && can("provider_status.update")} />
+      <Waybill key={detail.id} orderId={detail.id} assignment={detail.assignments?.[0]} canEdit={can("provider.assign") || can("provider_status.update")} />
+      <FezBookingStatus reconcile={can("provider.assign") && routeKind === "logistics" ? (reference, note) => postAction(`/deliveries/${detail.id}/fez-locker/reconcile`, { provider_reference: reference, note }) : undefined} detail={detail} refresh={() => { void detailQuery.refetch(); }} submit={can("provider.assign") && routeKind === "logistics" ? () => postAction(`/deliveries/${detail.id}/fez-locker/submit`, { note: "Manual FEZ booking requested from order detail" }) : undefined} busy={actionMutation.isPending || detailQuery.isFetching} />
     </section>
   );
 
@@ -681,22 +715,27 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   };
 
   const renderCustomerCommsSection = () => {
+    const pending = (detail.notification_handoffs || []).filter((row) => row.status !== "accepted");
+    const handoffNotice = pending.length ? <div className="ct-detail-note" role="status"><strong>Saved; notification processing is pending</strong><span>Your order action is saved. {pending.some((row) => row.status === "retrying") ? "The notification handoff is being retried automatically." : "The notification request is waiting to be handed over."} You do not need to repeat the order action.</span></div> : null;
     if (!comms) {
-      return <section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Mail} tone="blue" /><h3>Customer comms</h3></div></div><div className="ct-detail-note"><strong>Loading customer comms</strong><span>Checking Ymir for live customer-facing email history on this order.</span></div></section>;
+      return <section className="order-detail-card"><div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Mail} tone="blue" /><h3>Customer comms</h3></div></div>{handoffNotice}<div className="ct-detail-note"><strong>Loading customer comms</strong><span>Checking Ymir for live customer-facing email history on this order.</span></div></section>;
     }
     const isAvailable = comms.status === "available" || comms.status === "ok";
     const summary = isAvailable ? comms.summary || commsFallback(detail).summary : null;
     const latestItem = isAvailable ? comms.items?.[0] || null : null;
-    const stats = isAvailable ? { sent: summary?.sent ?? 0, retryable: summary?.retryable || summary?.failed || 0, inFlight: (summary?.pending || 0) + (summary?.processing || 0), latestStatus: latestItem ? titleCase(latestItem.status) : "No activity" } : { sent: "Unavailable", retryable: "Unavailable", inFlight: "Unavailable", latestStatus: "Bridge unavailable" };
+    const stats = isAvailable ? { sent: summary?.delivered ?? 0, retryable: summary?.retryable || summary?.failed || 0, inFlight: (summary?.pending || 0) + (summary?.processing || 0), latestStatus: latestItem ? customerMessageLabel(latestItem) : "No activity" } : { sent: "Unavailable", retryable: "Unavailable", inFlight: "Unavailable", latestStatus: "Bridge unavailable" };
     return (
       <section className="order-detail-card">
         <div className="order-detail-card-head"><div className="order-detail-title-row"><DetailIcon icon={Mail} tone="blue" /><h3>Customer comms</h3></div><button className="dub-button dub-button-outline compact-btn" type="button" onClick={() => navigate(`/customer-comms?order=${detail.id}`)}>Open message page</button></div>
         <div className="ct-comms-stats"><div className="ct-comms-stat"><b>{stats.sent}</b>Delivered</div><div className="ct-comms-stat"><b>{stats.retryable}</b>Needs retry</div><div className="ct-comms-stat"><b>{stats.inFlight}</b>In flight</div><div className="ct-comms-stat"><b>{stats.latestStatus}</b>Latest status</div></div>
+        {handoffNotice}
+        {summary?.sending_paused ? <div className="ct-detail-note" role="status"><strong>Automated customer sending is paused</strong><span>Messages remain queued while email delivery is repaired.</span></div> : null}
         {comms.source_ref ? <p className="muted order-detail-footnote"><span className="ct-mono">Ymir source ref: {comms.source_ref}</span></p> : null}
         {!isAvailable ? <div className="ct-detail-note"><strong>Unavailable right now</strong><span>{comms.unavailable_reason || "Customer comms are temporarily unavailable from Ymir."}</span></div> : !comms.items?.length ? <div className="ct-detail-note"><strong>No emails recorded yet</strong><span>Ymir has no persisted email notifications for this order at the moment.</span></div> : latestItem ? (
           <>
-            <article className="ct-email-card"><div className="ct-email-top"><span>{latestItem.event_label || titleCase(latestItem.event_type)}</span><span>{titleCase(latestItem.status)}</span></div><div className="muted">{latestItem.subject || "No subject captured"}</div><div className="muted">{latestItem.recipient_email || comms.customer_email || "No recipient email"}</div></article>
-            <div className="ct-detail-rows"><div className="ct-detail-row"><span>Attempts</span><strong>{latestItem.attempt_count} / {latestItem.max_attempts}</strong></div><div className="ct-detail-row"><span>Last attempt</span><strong>{dateTime(latestItem.last_attempted_at || latestItem.created_at)}</strong></div>{latestItem.next_attempt_at ? <div className="ct-detail-row"><span>Next automatic retry</span><strong>{dateTime(latestItem.next_attempt_at)}</strong></div> : null}</div>
+            <article className="ct-email-card"><div className="ct-email-top"><span>{latestItem.event_label || titleCase(latestItem.event_type)}</span><span>{customerMessageLabel(latestItem)}</span></div><div className="muted">{latestItem.subject || "No subject captured"}</div><div className="muted">{latestItem.recipient_email || comms.customer_email || "No recipient email"}</div></article>
+            <div className="ct-detail-rows"><div className="ct-detail-row"><span>Attempts</span><strong>{latestItem.attempt_count} / {latestItem.max_attempts}</strong></div><div className="ct-detail-row"><span>Last attempt</span><strong>{dateTime(latestItem.last_attempted_at || latestItem.created_at)}</strong></div>{latestItem.status === "pending" && !summary?.sending_paused && latestItem.delivery_status !== "held" && latestItem.next_attempt_at ? <div className="ct-detail-row"><span>Next automatic retry</span><strong>{dateTime(latestItem.next_attempt_at)}</strong></div> : null}</div>
+            {latestItem.delivery_reason ? <div className="ct-detail-note"><strong>Delivery update</strong><span>{latestItem.delivery_reason}{latestItem.delivery_at ? ` · ${dateTime(latestItem.delivery_at)}` : ""}</span></div> : null}
             {latestItem.failure_reason ? <div className="ct-detail-note"><strong>Last failure</strong><span>{latestItem.failure_reason}</span></div> : null}
             {latestItem.can_retry ? <div className="detail-form-actions"><button className="dub-button dub-button-outline" type="button" disabled={replayMutation.isPending} onClick={() => replayMutation.mutate()}>Retry email</button></div> : null}
             {comms.items.length > 1 ? <p className="muted order-detail-footnote">Open the message page to inspect the full notification history for this order.</p> : null}
@@ -861,7 +900,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
       !detail.reconciliation_block_reasons.length && timeline.some((event) => event.event_type === "source_reconciliation_resolved");
     return <div className="ct-audit-list">{timeline.map((event, index) => {
       const note = timelineNote(event, { sourceReconciliationResolved });
-      return <article className="ct-audit-item" key={`${event.event_type}-${event.occurred_at}-${index}`}><span className="ct-audit-dot" /><div><div className="ct-audit-label">{timelineEventLabels[event.event_type] || titleCase(event.event_type)}</div><div className="ct-audit-meta">{timelineActor(event)} · {dateTime(timelineOccurredAt(event))}{event.from_status && event.to_status ? <> · <span className="audit-transition">{titleCase(event.from_status)} → {titleCase(event.to_status)}</span></> : null}</div>{note ? <p className="audit-note">{note}</p> : null}</div></article>;
+      return <article className="ct-audit-item" key={`${event.event_type}-${event.occurred_at}-${index}`}><span className="ct-audit-dot" /><div><div className="ct-audit-label">{timelineEventLabels[event.event_type] || titleCase(event.event_type)}</div><div className="ct-audit-meta">{timelineActor(event)} · {dateTime(timelineOccurredAt(event))}{event.from_status && event.to_status ? <> · <span className="audit-transition">{titleCase(event.from_status)} → {titleCase(event.to_status)}</span></> : null}</div>{note ? event.event_type === "checkout_fulfillment_corrected" ? <FulfillmentCorrectionNote note={note} /> : <p className="audit-note">{note}</p> : null}</div></article>;
     })}</div>;
   };
 
@@ -894,13 +933,15 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
       {variant === "page" ? <nav className="ct-order-detail-tabs" aria-label="Order detail sections"><a className="is-active" href="#sec-workflow"><Activity size={14} />Workflow</a><a href="#sec-items"><Package size={14} />Items</a><a href="#sec-payment"><CreditCard size={14} />Payment</a><a href="#sec-comms"><Mail size={14} />Customer comms</a><a href="#sec-feedback"><MessageSquare size={14} />Feedback</a><a href="#sec-finance"><ShieldCheck size={14} />Finance review</a><a href="#sec-customer"><UserRound size={14} />Customer</a><a href="#sec-slip"><FileText size={14} />Packing slip</a><a href="#sec-fulfillment"><MapPin size={14} />Fulfillment</a><a href="#sec-audit"><History size={14} />Audit history</a></nav> : null}
       <div className={variant === "page" ? "ct-order-detail-page-body" : "ct-order-drawer-scroll"}>
         <main className="ct-order-detail-main">
-          <div id="sec-workflow">{renderWorkflowCard()}</div>
+          <div id="sec-workflow">{renderWorkflowCard()}<FreeGoodsApproval detail={detail} canApprove={can("zero_value_exception.approve")} busy={actionMutation.isPending} approve={(reason_code, note) => postAction(`/orders/${detail.id}/zero-value-exception/approve`, { reason_code, note })} /></div>
+          <StockResolutionPanel detail={detail} canRecover={can("stock_resolution.recover")} canDecide={can("stock_resolution.decide")} canApprove={can("refund.approve")} />
           <div id="sec-items">{renderItemsCard()}</div>
           <div id="sec-payment">{renderPaymentEvidenceCard()}</div>
           <div id="sec-comms">{renderCustomerCommsSection()}</div>
           {renderMappingRepair()}
           <div id="sec-feedback">{renderOrderFeedbackSection()}</div>
           <div id="sec-finance">{renderFinanceWorkspace()}</div>
+          <ResolutionHistoryPanel detail={detail} compact />
         </main>
         <aside className="ct-order-detail-side">
           <div id="sec-customer">{renderCustomerCard()}</div>

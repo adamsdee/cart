@@ -49,6 +49,24 @@ pull_app_images() {
 echo "==> ensuring stateful services are running"
 compose up -d cart-titan-postgres cart-titan-redis
 
+if [ -z "$(compose ps -q cart-titan-notification-handoff)" ]; then
+  available_kb="$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)"
+  echo "==> notification handoff capacity: ${available_kb} KiB available; worker limit 256 MiB"
+  if [ "$available_kb" -lt 524288 ]; then
+    echo "insufficient memory headroom for first notification handoff deployment" >&2
+    exit 1
+  fi
+fi
+
+if [ -z "$(compose ps -q cart-titan-fez-booking)" ]; then
+  available_kb="$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)"
+  echo "==> FEZ booking capacity: ${available_kb} KiB available; worker limit 256 MiB"
+  if [ "$available_kb" -lt 524288 ]; then
+    echo "insufficient memory headroom for first FEZ booking worker deployment" >&2
+    exit 1
+  fi
+fi
+
 if [ "${SKIP_IMAGE_PULL:-false}" != "true" ]; then
   echo "==> pulling cart titan app images"
   pull_app_images
@@ -59,6 +77,8 @@ fi
 echo "==> migrating cart titan schema"
 compose run --rm --no-deps cart-titan-api sh -lc "cd /app && cart-titan-migrate"
 echo "==> migrations applied"
+# Approved initial owner; idempotent binding refuses implicit reassignment.
+compose run --rm --no-deps cart-titan-api python -m app.cli.bootstrap_access_owner --email admin@buybetter.ng --manager-email bunmi@buybetter.ng --manager-email fure@buybetter.ng --manager-email temi@buybetter.ng
 
 echo "==> syncing cart titan rbac"
 compose run --rm --no-deps cart-titan-api sh -lc "cd /app && cart-titan-sync-rbac"
@@ -73,6 +93,25 @@ compose run --rm --no-deps cart-titan-api sh -lc "cd /app && cart-titan-backfill
 echo "==> printable order delivery mappings backfilled"
 
 clear_storefront_config_cache
+
+# Persist the explicit environment-specific worker gate. Staging never sends
+# background bookings to the real provider; isolated fixtures exercise execution.
+python3 - "$STACK_ENV" "${CART_TITAN_FEZ_BOOKING_WORKER_ENABLED:-false}" <<'PYCONFIG'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+key = "CART_TITAN_FEZ_BOOKING_WORKER_ENABLED="
+lines = [line for line in path.read_text().splitlines() if not line.startswith(key)]
+path.write_text("\n".join([*lines, key + sys.argv[2]]) + "\n")
+PYCONFIG
+
+# The release pipeline opts production into the verified Woo bridge only.
+python3 - "$STACK_ENV" "${CART_TITAN_WOO_FULFILLMENT_SYNC_ENABLED:-false}" <<'PYWOO'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+key = "CART_TITAN_WOO_FULFILLMENT_SYNC_ENABLED="
+lines = [line for line in path.read_text().splitlines() if not line.startswith(key)]
+path.write_text("\n".join([*lines, key + sys.argv[2]]) + "\n")
+PYWOO
 
 echo "==> applying cart titan runtime stack"
 compose up -d --remove-orphans --pull never

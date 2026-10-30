@@ -121,7 +121,7 @@ import sys
 from app.config import RuntimeSettings
 from app.db.session import SessionLocal
 from app.repositories.auth import get_user_by_email
-from app.services.token_auth import issue_token
+from app.services.auth_sessions import issue_session
 
 email = sys.argv[1]
 settings = RuntimeSettings()
@@ -129,7 +129,9 @@ with SessionLocal() as db:
     user = get_user_by_email(db, email)
     if user is None or not user.is_active:
         raise SystemExit(3)
-    print(issue_token(user, settings))
+    # Root-only operational credential, never issued by an HTTP login route.
+    token, _ = issue_session(db, user, settings, auth_method="deployment_probe")
+    print(token)
 PY
 }
 
@@ -203,6 +205,37 @@ check_json_has_key() {
 }
 
 check_compose_service_running cart-titan-api
+check_compose_service_running cart-titan-notification-handoff
+# The handoff process must be healthy and run the exact API release image.
+handoff_healthy=false
+for _ in $(seq 1 "$RETRY_ATTEMPTS"); do
+  if [ "$(docker inspect --format '{{.State.Health.Status}}' cart-titan-notification-handoff 2>/dev/null || true)" = healthy ]; then
+    handoff_healthy=true
+    break
+  fi
+  sleep "$RETRY_DELAY_SECONDS"
+done
+if [ "$handoff_healthy" = true ] && [ "$(docker inspect --format '{{.Image}}' cart-titan-notification-handoff)" = "$(docker inspect --format '{{.Image}}' cart-titan-api)" ]; then
+  echo "ok: notification handoff heartbeat and release image"
+else
+  echo "fail: notification handoff heartbeat or release image"
+  failures=$((failures + 1))
+fi
+check_compose_service_running cart-titan-fez-booking
+fez_healthy=false
+for _ in $(seq 1 "$RETRY_ATTEMPTS"); do
+  if [ "$(docker inspect --format '{{.State.Health.Status}}' cart-titan-fez-booking 2>/dev/null || true)" = healthy ]; then
+    fez_healthy=true
+    break
+  fi
+  sleep "$RETRY_DELAY_SECONDS"
+done
+if [ "$fez_healthy" = true ] && [ "$(docker inspect --format '{{.Image}}' cart-titan-fez-booking)" = "$(docker inspect --format '{{.Image}}' cart-titan-api)" ] && [ "$(docker inspect --format '{{.State.OOMKilled}}' cart-titan-fez-booking)" = false ]; then
+  echo "ok: FEZ booking heartbeat, release image and memory state"
+else
+  echo "fail: FEZ booking heartbeat, release image or memory state"
+  failures=$((failures + 1))
+fi
 check_compose_service_running cart-titan-web
 check_compose_service_running cart-titan-postgres
 check_compose_service_running cart-titan-redis
@@ -217,6 +250,20 @@ fi
 if [ -n "$EXPECTED_API_CONTRACT_VERSION" ]; then
   check_json_field_equals "${PUBLIC_API_BASE_URL}/build-info" "cart titan public contract version" "api_contract_version" "$EXPECTED_API_CONTRACT_VERSION"
 fi
+
+# Always revoke the root-minted probe, including after a failed deployment guard.
+cleanup_probe_session() {
+  if [ -n "${ADMIN_TOKEN:-}" ]; then
+    printf '%s' "$ADMIN_TOKEN" | docker exec -i -w /app cart-titan-api python -c '
+import sys
+from app.db.session import SessionLocal
+from app.services.auth_sessions import revoke_session
+with SessionLocal() as db:
+    revoke_session(db, sys.stdin.read())
+' || echo "warning: probe revocation failed; credential expires within 15 minutes" >&2
+  fi
+}
+trap cleanup_probe_session EXIT
 
 ADMIN_TOKEN="$(mint_admin_token "$SMOKE_ADMIN_EMAIL" 2>/dev/null || true)"
 if [ -z "$ADMIN_TOKEN" ]; then
@@ -235,4 +282,13 @@ if [ "$failures" -gt 0 ]; then
   exit 1
 fi
 
+echo "==> checking deployed pricing and checkout behavior"
+export PUBLIC_API_BASE_URL ADMIN_TOKEN
+export BACKEND_ENV="${DEPLOY_ROOT}/backend.env"
+python3 "${DEPLOY_ROOT}/scripts/post_deploy_regression.py"
+
+docker exec -i cart-titan-api python - < "${DEPLOY_ROOT}/scripts/verify_fez_runtime.py"
+docker exec -i cart-titan-api python - < "${DEPLOY_ROOT}/scripts/verify_free_goods_runtime.py"
+docker exec -i cart-titan-api python - < "${DEPLOY_ROOT}/scripts/verify_fulfillment_runtime.py"
+docker exec -i cart-titan-api python - < "${DEPLOY_ROOT}/scripts/verify_thermal_slip_runtime.py"
 echo "healthcheck passed"

@@ -139,6 +139,16 @@ final class CT_Woo_Settings
                 'default' => '',
                 'help' => 'Secret for post-order ingest into Cart Titan.',
             ],
+            'consult_service_base_url' => [
+                'label' => 'Consult Service Base URL',
+                'default' => 'https://consult.buybetter.ng',
+                'help' => 'Base URL for consult recommendation handoff lookup.',
+            ],
+            'consult_website_token' => [
+                'label' => 'Consult Website Token',
+                'default' => '',
+                'help' => 'Server-side token used to load consult recommendation handoffs.',
+            ],
             'request_timeout' => [
                 'label' => 'Request Timeout Seconds',
                 'default' => '10',
@@ -155,6 +165,12 @@ final class CT_Woo_Settings
                 'type' => 'checkbox',
                 'default' => '1',
                 'help' => 'When enabled, completed Woo orders are relayed into Cart Titan after checkout.',
+            ],
+            'enable_consult_handoffs' => [
+                'label' => 'Enable consult recommendation handoffs',
+                'type' => 'checkbox',
+                'default' => '1',
+                'help' => 'When enabled, bb_consult_code links load recommended products into the Woo cart.',
             ],
             'debug_logging' => [
                 'label' => 'Debug logging',

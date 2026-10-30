@@ -7,6 +7,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.models.operations import FulfillmentRoute, HandoverRecord, OrderOperation, Provider
@@ -193,6 +194,7 @@ def send_order_feedback_notification(
     feedback_url: str,
     trigger_event_type: str,
     provider: Provider | None = None,
+    handoff_db: Session | None = None,
 ) -> dict[str, object] | None:
     return _send_cart_titan_notification(
         context=context,
@@ -209,6 +211,7 @@ def send_order_feedback_notification(
             },
         },
         occurrence_key_suffix=trigger_event_type,
+        handoff_db=handoff_db,
     )
 
 
@@ -219,6 +222,7 @@ def _send_cart_titan_notification(
     event_type: str,
     handover: HandoverRecord | None = None,
     provider: Provider | None = None,
+    handoff_db: Session | None = None,
     payload_overrides: dict[str, object] | None = None,
     occurrence_key_suffix: str | None = None,
 ) -> dict[str, object] | None:
@@ -253,6 +257,10 @@ def _send_cart_titan_notification(
         "payload": payload,
         "occurrence_key": occurrence_key,
     }
+    if handoff_db is not None:
+        from app.services.notification_handoff import enqueue_notification
+        enqueue_notification(handoff_db, order_id=context.operation.id, payload=request_payload)
+        return {"status": "requested"}
     try:
         response = httpx.post(
             f"{settings.ymir_admin_base_url.rstrip('/')}/internal/notifications/cart-titan/fulfillment",
