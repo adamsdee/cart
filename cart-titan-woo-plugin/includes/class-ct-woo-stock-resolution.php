@@ -4,7 +4,7 @@ if (!defined('ABSPATH')) { exit; }
 /** Resolution stock belongs to its native order; no expiry or generic REST restock. */
 final class CT_Woo_Stock_Resolution
 {
-    private function clear_order_cache($id, array $items = []): void
+    public function clear_order_cache($id, array $items = []): void
     {
         clean_post_cache($id);
         wp_cache_delete('order-items-' . $id, 'orders');
@@ -36,12 +36,12 @@ final class CT_Woo_Stock_Resolution
         return array_map([$this, 'canonical'], $value);
     }
 
-    private function fingerprint(array $value): string
+    public function fingerprint(array $value): string
     {
         return hash('sha256', wp_json_encode($this->canonical($value)));
     }
 
-    private function snapshot($order): array
+    public function snapshot($order): array
     {
         $items = [];
         foreach ($order->get_items('line_item') as $item) {
@@ -53,11 +53,17 @@ final class CT_Woo_Stock_Resolution
                 'reduced_stock' => (string)$item->get_meta('_reduced_stock')];
         }
         usort($items, static fn($a, $b) => $a['id'] <=> $b['id']);
-        return ['id' => $order->get_id(), 'store_origin' => rtrim(site_url(), '/'),
+        $snapshot = ['id' => $order->get_id(), 'store_origin' => rtrim(site_url(), '/'),
             'status' => $order->get_status(), 'currency' => $order->get_currency(),
             'total' => wc_format_decimal($order->get_total(), 2), 'items' => $items,
             'shipping_total' => wc_format_decimal($order->get_shipping_total(), 2),
             'discount_total' => wc_format_decimal($order->get_discount_total(), 2)];
+        if (method_exists($order, 'get_refunds')) {
+            $snapshot['native_refund_ids'] = array_map(static fn($refund) => $refund->get_id(), $order->get_refunds());
+            sort($snapshot['native_refund_ids']);
+        }
+        if (method_exists($order, 'get_transaction_id')) { $snapshot['original_capture_reference'] = $order->get_transaction_id(); }
+        return class_exists('CT_Woo_Financial_Resolution') ? CT_Woo_Financial_Resolution::current_snapshot($order, $snapshot) : $snapshot;
     }
 
     public function handle($request)
@@ -70,6 +76,19 @@ final class CT_Woo_Stock_Resolution
             $snapshot = $this->snapshot($order);
             $result = ['snapshot' => $snapshot, 'source_version' => $this->fingerprint($snapshot),
                 'native_resolution_enabled' => get_option('ct_native_resolutions_enabled', 'no') === 'yes'];
+            if (class_exists('CT_Woo_Financial_Resolution')) {
+                $result['financial_resolution_contract'] = CT_Woo_Financial_Resolution::CONTRACT;
+                $result['native_financial_resolution_enabled'] = get_option('ct_native_financial_resolutions_enabled', 'no') === 'yes';
+                $reservation = $request->get_param('reservation_id');
+                if ($reservation !== null && wp_is_uuid($reservation)) {
+                    $saved = $order->get_meta('_ct_resolution_' . $reservation);
+                    $result['financial_replacement_commitment'] = $saved ? [
+                        'decision_hash' => $saved['decision_hash'],
+                        'status' => isset($saved['apply']) ? 'applied' : (isset($saved['release']) ? 'released' : 'reserved'),
+                        'lines' => $saved['reserve']['receipt']['lines'] ?? [],
+                    ] : null;
+                }
+            }
             if ($request->get_param('quote_products') !== null) {
                 $ids = explode(',', (string)$request->get_param('quote_products'));
                 $quantity = filter_var($request->get_param('quote_quantity'), FILTER_VALIDATE_INT);
@@ -99,6 +118,9 @@ final class CT_Woo_Stock_Resolution
             return new WP_Error('native_resolution_disabled', 'Native resolution writes are disabled.', ['status' => 503]);
         }
         $body = $request->get_json_params();
+        if (is_array($body) && ($body['action'] ?? '') === 'apply_financial' && class_exists('CT_Woo_Financial_Resolution')) {
+            return (new CT_Woo_Financial_Resolution($this))->apply($request);
+        }
         if (!is_array($body) || !preg_match('/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/', $body['reservation_id'] ?? '')
             || !preg_match('/^[a-f0-9]{64}$/', $body['decision_hash'] ?? '')
             || !in_array($body['action'] ?? '', ['reserve', 'apply', 'release'], true)) {
@@ -271,6 +293,7 @@ final class CT_Woo_Stock_Resolution
                     'final_total' => wc_format_decimal($order->get_total(), 2), 'currency' => $order->get_currency(),
                     'missing_goods_restocked' => false, 'replacement_stock_deducted_again' => false];
             }
+            if ($action === 'apply') { $receipt['current_snapshot'] = $this->snapshot($order); }
             $saved = $saved ?: ['decision_hash' => $body['decision_hash'], 'original_snapshot' => $this->snapshot($order)];
             $saved[$action] = ['request_hash' => $hash, 'receipt' => $receipt];
             $order->update_meta_data($key, $saved); $order->save();

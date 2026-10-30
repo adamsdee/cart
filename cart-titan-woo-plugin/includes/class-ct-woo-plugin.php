@@ -16,6 +16,7 @@ require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-order-ingest.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-order-admin.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-fulfillment-reflection.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-stock-resolution.php';
+require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-financial-resolution.php';
 require_once CT_WOO_PLUGIN_DIR . 'includes/class-ct-woo-consult-handoff.php';
 
 final class CT_Woo_Plugin
