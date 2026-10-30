@@ -303,6 +303,18 @@ def execute(db,order_id,*,actor):
     # repeating any write; the durable UUID is also the Ymir idempotency key.
     try:
         from app.services import resolution_finance
+        if case.decision_json['outcome']=='cancel_order' and 'reported_missing_items' not in existing.request_payload_json:
+            original_lines={line.id:line for line in db.scalars(select(OrderOperationLine).where(
+                OrderOperationLine.order_operation_id==order.id))}
+            missing={}
+            for item in db.scalars(select(ResolutionItem).where(ResolutionItem.resolution_case_id==case.id)):
+                line=original_lines.get(item.order_operation_line_id)
+                if line is None or not line.external_line_ref:
+                    raise HTTPException(409,'The original missing goods need exact order line identities before cancellation')
+                missing[line.external_line_ref]=missing.get(line.external_line_ref,0)+item.quantity_requested
+            existing.request_payload_json={**existing.request_payload_json,'reported_missing_items':[
+                {'line_ref':reference,'quantity':quantity} for reference,quantity in sorted(missing.items())]}
+            db.commit()
         if physical and not existing.request_payload_json.get('warehouse_confirmation'):
             existing.request_payload_json={**existing.request_payload_json,'warehouse_confirmation':physical}
             db.commit()

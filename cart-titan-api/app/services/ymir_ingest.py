@@ -14,7 +14,7 @@ from app.services.order_financials import PHYSICAL_OUTCOMES, ensure_review_case,
 
 from app.domain.workflow import TERMINAL_ORDER_STATUSES
 from app.models.operations import DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation, OrderOperationLine, Provider, ProviderAssignment
-from app.models.resolutions import PaymentTransactionSnapshot, ResolutionCase
+from app.models.resolutions import PaymentTransactionSnapshot, ResolutionCase, ResolutionExecutionEffect
 from app.repositories.operations import get_order_operation_by_source
 from app.services.zero_value_approval import approval_snapshot, has_approved_exception, normalize_charges
 from app.services.service_levels import canonical_service_level_code
@@ -47,6 +47,10 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict, *, commit: bool = 
             return existing.id, False
         _update_existing_operation_from_ymir(db, operation=existing, payload=payload, envelope=envelope, commit=commit)
         return existing.id, False
+
+    proof = payload.get('payment_verified_source')
+    if isinstance(proof, dict) and proof.get('source') == 'odoo_cart_financial_execution':
+        raise YmirOrderIngestValidationError('A native financial correction must match its existing Cart order and completed case')
 
     try:
         placed_at = _parse_datetime(payload.get("placed_at"))
@@ -206,6 +210,18 @@ def _update_existing_operation_from_ymir(
     commit: bool = True,
 ) -> None:
     db.refresh(operation, with_for_update=True)
+    approved_case = db.scalar(select(ResolutionCase.id).where(
+        ResolutionCase.order_operation_id == operation.id,
+        ResolutionCase.current_status.notin_(("closed", "rejected")),
+        ResolutionCase.decision_json["decision_hash"].as_string().is_not(None)).limit(1))
+    if approved_case:
+        # Native financial steps can emit intermediate source snapshots. Only
+        # the exact execution acknowledgement may replace the approved goods.
+        # Source events remain retained by Ymir; recovery uses this same case.
+        if commit:
+            db.commit()
+        return
+    _completed_resolution_payment(db, operation, payload)
     checkout_mode = _validate_checkout_fulfillment(payload)
     updated = False
     mapping_reasons = _fulfillment_mapping_reasons(payload, operation=operation)
@@ -890,6 +906,37 @@ def _upsert_checkout_provider_assignment_from_ymir(
     return True
 
 
+def _completed_resolution_payment(db, operation, payload):
+    proof = payload.get('payment_verified_source')
+    if not isinstance(proof, dict) or proof.get('source') != 'odoo_cart_financial_execution':
+        return False
+    try:
+        effect = db.get(ResolutionExecutionEffect, UUID(proof['execution_id']))
+        case = db.get(ResolutionCase, effect.resolution_case_id) if effect else None
+        result = (effect.response_payload_json or {}) if effect else {}
+        native = result.get('native') or {}
+        saved_cash = (native.get('odoo') or {}).get('cash') or {}
+        cash = proof['cash']
+        valid = (case and case.order_operation_id == operation.id and case.current_status == 'closed'
+            and effect.effect_status == 'completed' and effect.effect_type == 'stock_resolution' and effect.target_system == 'ymir'
+            and result.get('test_adapter') is False and native.get('confirmed') is True
+            and result['execution_id'] == str(effect.id)
+            and result['decision_hash'] == proof['decision_hash'] == case.decision_json['decision_hash']
+            and result['currency'] == proof['currency'] == operation.currency_code
+            and _decimal_or_none(result['final_total']) == _decimal_or_none(proof['final_total']) == operation.order_total_amount
+            and cash['native_confirmed'] is True and cash['currency'] == operation.currency_code
+            and set(cash['payment_ids']) == set(saved_cash['payment_ids'])
+            and set(cash['invoice_ids']) == set(saved_cash['invoice_ids'])
+            and _decimal_or_none(cash['residual']) == Decimal(0)
+            and all(_decimal_or_none(cash[key]) == operation.order_total_amount for key in ('net_cash', 'commercial_total'))
+            and payload.get('payment_state') == ('cancelled' if case.decision_json['outcome'] == 'cancel_order' else 'cleared'))
+    except (KeyError, ValueError, TypeError, AttributeError):
+        valid = False
+    if not valid:
+        raise YmirOrderIngestValidationError('The financial source update must match the exact completed native Cart execution')
+    return True
+
+
 def _upsert_payment_snapshot_from_ymir(
     db: Session,
     *,
@@ -899,6 +946,10 @@ def _upsert_payment_snapshot_from_ymir(
     occurred_at: datetime | None,
     payment_state: str | None,
 ) -> bool:
+    if _completed_resolution_payment(db, operation, payload):
+        # The case already records each real refund/top-up. Its current net
+        # balance must never replace or duplicate the original capture.
+        return False
     if not _has_payment_evidence_payload(payload):
         return False
 
