@@ -87,6 +87,7 @@ from app.services.order_feedback import get_order_feedback_summary, request_orde
 from app.services.provider_directory import provider_supports_assignment
 from app.services.source_reconciliation import fetch_source_reconciliation_envelope
 from app.services.ymir_ingest import retry_ymir_source_reconciliation
+from app.services.storefront_scope import BUYBETTER_SHOPIFY_STORE_CODE, delivery_store_code_for_source
 
 from app.services.zero_value_approval import approval_snapshot, has_approved_exception, paid_free_goods_error
 from app.services.order_financials import LEGACY_OUTCOMES, can_review_refunds, physical_outcome, refund_summary, additional_payment_summary
@@ -1445,7 +1446,7 @@ def list_delivery_mapping_options(db: Session, *, order_operation_id: UUID) -> D
     operation = context.operation
     query = (
         db.query(DeliveryArea)
-        .filter(DeliveryArea.store_code == operation.storefront_code)
+        .filter(DeliveryArea.store_code == delivery_store_code_for_source(operation.storefront_code))
         .filter(DeliveryArea.is_active.is_(True))
     )
     if operation.state_code:
@@ -1454,7 +1455,7 @@ def list_delivery_mapping_options(db: Session, *, order_operation_id: UUID) -> D
     if not areas and operation.state_code:
         areas = (
             db.query(DeliveryArea)
-            .filter(DeliveryArea.store_code == operation.storefront_code)
+            .filter(DeliveryArea.store_code == delivery_store_code_for_source(operation.storefront_code))
             .filter(DeliveryArea.is_active.is_(True))
             .order_by(DeliveryArea.state_code.asc(), DeliveryArea.city_label.asc(), DeliveryArea.delivery_area_code.asc())
             .all()
@@ -1500,7 +1501,7 @@ def update_order_delivery_mapping(
 
     area = (
         db.query(DeliveryArea)
-        .filter(DeliveryArea.store_code == operation.storefront_code)
+        .filter(DeliveryArea.store_code == delivery_store_code_for_source(operation.storefront_code))
         .filter(DeliveryArea.delivery_area_code == normalized_area_code)
         .filter(DeliveryArea.is_active.is_(True))
         .first()
@@ -3114,13 +3115,14 @@ def _get_delivery_area_cached(
         return None
     key = (storefront_code, normalized)
     if key not in area_cache:
+        store_code = delivery_store_code_for_source(storefront_code)
         area = (
             db.query(DeliveryArea)
-            .filter(DeliveryArea.store_code == storefront_code)
+            .filter(DeliveryArea.store_code == store_code)
             .filter(DeliveryArea.delivery_area_code == normalized)
             .first()
         )
-        if area is None:
+        if area is None and store_code != BUYBETTER_SHOPIFY_STORE_CODE:
             area = db.query(DeliveryArea).filter(DeliveryArea.delivery_area_code == normalized).first()
         area_cache[key] = area
     return area_cache[key]

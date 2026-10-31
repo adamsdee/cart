@@ -18,6 +18,7 @@ from app.models.resolutions import PaymentTransactionSnapshot, ResolutionCase, R
 from app.repositories.operations import get_order_operation_by_source
 from app.services.zero_value_approval import approval_snapshot, has_approved_exception, normalize_charges
 from app.services.service_levels import canonical_service_level_code
+from app.services.storefront_scope import delivery_store_code_for_source
 from app.services.source_reconciliation import fetch_source_reconciliation_envelope
 
 logger = logging.getLogger(__name__)
@@ -1443,7 +1444,7 @@ def _resolve_delivery_area(db: Session, *, store_code: str, delivery_area_code: 
         return None
     return (
         db.query(DeliveryArea)
-        .filter(DeliveryArea.store_code == store_code)
+        .filter(DeliveryArea.store_code == delivery_store_code_for_source(store_code))
         .filter(DeliveryArea.delivery_area_code == delivery_area_code)
         .first()
     )
