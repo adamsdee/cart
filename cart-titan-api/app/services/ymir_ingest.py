@@ -917,18 +917,27 @@ def _completed_resolution_payment(db, operation, payload):
         native = result.get('native') or {}
         saved_cash = (native.get('odoo') or {}).get('cash') or {}
         cash = proof['cash']
+        expected_total = operation.order_total_amount
+        if case and case.decision_json.get('outcome') == 'cancel_order':
+            # Cancellation keeps the original commercial snapshot for history;
+            # its completed native correction has zero current goods and cash.
+            if (operation.current_status != 'cancelled_complete'
+                    or operation.order_total_amount != _decimal_or_none(case.decision_json.get('original_total'))
+                    or _decimal_or_none(case.decision_json.get('final_total')) != Decimal(0)):
+                raise ValueError('The completed cancellation must retain its approved original history')
+            expected_total = Decimal(0)
         valid = (case and case.order_operation_id == operation.id and case.current_status == 'closed'
             and effect.effect_status == 'completed' and effect.effect_type == 'stock_resolution' and effect.target_system == 'ymir'
             and result.get('test_adapter') is False and native.get('confirmed') is True
             and result['execution_id'] == str(effect.id)
             and result['decision_hash'] == proof['decision_hash'] == case.decision_json['decision_hash']
             and result['currency'] == proof['currency'] == operation.currency_code
-            and _decimal_or_none(result['final_total']) == _decimal_or_none(proof['final_total']) == operation.order_total_amount
+            and _decimal_or_none(result['final_total']) == _decimal_or_none(proof['final_total']) == expected_total
             and cash['native_confirmed'] is True and cash['currency'] == operation.currency_code
             and set(cash['payment_ids']) == set(saved_cash['payment_ids'])
             and set(cash['invoice_ids']) == set(saved_cash['invoice_ids'])
             and _decimal_or_none(cash['residual']) == Decimal(0)
-            and all(_decimal_or_none(cash[key]) == operation.order_total_amount for key in ('net_cash', 'commercial_total'))
+            and all(_decimal_or_none(cash[key]) == expected_total for key in ('net_cash', 'commercial_total'))
             and payload.get('payment_state') == ('cancelled' if case.decision_json['outcome'] == 'cancel_order' else 'cleared'))
     except (KeyError, ValueError, TypeError, AttributeError):
         valid = False
