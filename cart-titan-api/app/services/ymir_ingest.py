@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -790,13 +792,17 @@ def retry_ymir_source_reconciliation(
 
 
 def _replace_operation_lines(db: Session, *, operation: OrderOperation, line_items: list[dict]) -> Decimal:
+    saved_lines = list(db.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id))
     saved_barcodes = {
         (line.external_line_ref, line.product_ref): (line.barcode, line.alternate_barcodes)
-        for line in db.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id)
+        for line in saved_lines
     }
-    db.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id).delete(
-        synchronize_session=False
-    )
+    by_identity = defaultdict(list)
+    for line in saved_lines:
+        by_identity[(line.external_line_ref, line.sku)].append(line)
+    incoming_counts = Counter((str(row.get("id") or index), str(row.get("sku") or f"unknown-{index}"))
+        for index, row in enumerate(line_items, start=1))
+    retained = set()
     line_total = Decimal("0")
     for index, row in enumerate(line_items, start=1):
         quantity = int(_decimal_or_zero(row.get("quantity")))
@@ -805,7 +811,18 @@ def _replace_operation_lines(db: Session, *, operation: OrderOperation, line_ite
         line_total += unit_price * Decimal(quantity)
         item_ref = str(row.get("id") or index)
         product_ref = row.get("product_ref") or f"sku:{sku}"
-        old_primary, old_alternates = saved_barcodes.get((item_ref, product_ref), (None, None))
+        matches = by_identity[(item_ref, sku)]
+        # The native product reference can be enriched after the first relay.
+        # Stable source line + SKU preserves the exact pending-case identity;
+        # duplicate or changed identities must never choose an arbitrary row.
+        current = matches[0] if len(matches) == incoming_counts[(item_ref, sku)] == 1 else None
+        if current and current.product_ref != product_ref:
+            references = {current.product_ref, product_ref}
+            if f"sku:{sku}" not in references or not any(
+                    re.fullmatch(r"product\.product:[1-9][0-9]*", value or "") for value in references):
+                current = None
+        old_primary, old_alternates = ((current.barcode, current.alternate_barcodes) if current else
+            saved_barcodes.get((item_ref, product_ref), (None, None)))
         primary = _text_or_none(row.get("barcode")) if "barcode" in row else old_primary
         alternates = old_alternates
         if isinstance(row.get("alternate_barcodes"), list):
@@ -813,21 +830,28 @@ def _replace_operation_lines(db: Session, *, operation: OrderOperation, line_ite
         if alternates is not None:
             alternates = sorted({value.strip() for value in alternates
                                  if isinstance(value, str) and value.strip() and value.strip() != primary})
-        db.add(
-            OrderOperationLine(
-                order_operation_id=operation.id,
-                external_line_ref=item_ref,
-                product_ref=product_ref,
-                barcode=primary,
-                alternate_barcodes=alternates,
-                sku=sku,
-                product_name_snapshot=row.get("name") or sku,
-                variant_name_snapshot=row.get("variant_name"),
-                quantity_ordered=quantity,
-                unit_price_amount=unit_price,
-                line_total_amount=unit_price * Decimal(quantity),
-            )
+        values = dict(
+            order_operation_id=operation.id,
+            external_line_ref=item_ref,
+            product_ref=product_ref,
+            barcode=primary,
+            alternate_barcodes=alternates,
+            sku=sku,
+            product_name_snapshot=row.get("name") or sku,
+            variant_name_snapshot=row.get("variant_name"),
+            quantity_ordered=quantity,
+            unit_price_amount=unit_price,
+            line_total_amount=unit_price * Decimal(quantity),
         )
+        if current is None:
+            db.add(OrderOperationLine(**values))
+        else:
+            retained.add(current.id)
+            for field, value in values.items():
+                setattr(current, field, value)
+    for previous in saved_lines:
+        if previous.id not in retained:
+            db.delete(previous)
     return line_total
 
 
