@@ -87,7 +87,8 @@ const WORK_FILTERS: QueueFilterOption[] = [
 
 const statusLabels: Record<string, string> = {
   cancelled_complete: "Cancelled",
-  refunded_complete: "Refunded",
+  refunded_complete: "Outcome needs review",
+  closed: "Outcome needs review",
   returned_complete: "Returned",
   pickup_completed: "Pickup completed",
 };
@@ -232,7 +233,9 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const navigate = useNavigate();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [params, setParams] = useSearchParams();
-  const bucket = params.get("bucket") || config.defaultBucket;
+  const requestedBucket = params.get("bucket") || config.defaultBucket;
+  const retiredBucket = requestedBucket === "closed" || (kind !== "finance" && requestedBucket === "refunded");
+  const bucket = retiredBucket ? config.defaultBucket : requestedBucket;
   const search = params.get("search") || "";
   const fulfillment = params.get("fulfillment") || "";
   const serviceLevel = params.get("service_level") || "";
@@ -259,6 +262,14 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     });
     setParams(updated);
   };
+
+  useEffect(() => {
+    if (!retiredBucket) return;
+    const updated = new URLSearchParams(params);
+    updated.delete("bucket");
+    updated.delete("offset");
+    setParams(updated, { replace: true });
+  }, [retiredBucket, params, setParams]);
 
   useEffect(() => {
     if (params.get("offset") !== "0") return;
@@ -415,6 +426,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
     ...(kind === "finance"
       ? [{ key: "payment", header: "Payment", render: (row: OrderQueueItem) => `${titleCase(row.payment_state)}${row.verification_status ? ` / ${titleCase(row.verification_status)}` : ""}` }]
       : []),
+    ...(kind === "finance" ? [{ key: "refund", header: "Refund", render: (row: OrderQueueItem) => row.refund_summary?.label || "No refund recorded" }] : []),
     { key: "total", header: "Total", render: (row: OrderQueueItem) => money(row.order_total_amount) },
     { key: "latest", header: "Latest event", render: (row: OrderQueueItem) => dateTime(row.latest_operational_event_at) },
   ];

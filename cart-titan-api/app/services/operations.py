@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 import html
@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import HTTPException, status
 from sqlalchemy import and_, case, func, not_, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.config import get_settings
 from app.domain.workflow import DELIVERY_ATTENTION_STATUSES, DELIVERY_QUEUE_BUCKETS, ORDER_QUEUE_BUCKETS, TERMINAL_ORDER_STATUSES
@@ -30,7 +30,7 @@ from app.models.operations import (
     QualityCheck,
     SameDayEligibilityPolicy,
 )
-from app.models.resolutions import ResolutionCase, ResolutionEvent
+from app.models.resolutions import ResolutionCase, ResolutionEvent, ResolutionItem
 from app.models.resolutions import PaymentTransactionSnapshot, ResolutionExecutionEffect
 from app.repositories.providers import list_providers
 from app.repositories.operations import (
@@ -87,8 +87,10 @@ from app.services.order_feedback import get_order_feedback_summary, request_orde
 from app.services.provider_directory import provider_supports_assignment
 from app.services.source_reconciliation import fetch_source_reconciliation_envelope
 from app.services.ymir_ingest import retry_ymir_source_reconciliation
+from app.services.storefront_scope import BUYBETTER_SHOPIFY_STORE_CODE, delivery_store_code_for_source
 
 from app.services.zero_value_approval import approval_snapshot, has_approved_exception, paid_free_goods_error
+from app.services.order_financials import LEGACY_OUTCOMES, can_review_refunds, physical_outcome, refund_summary, additional_payment_summary
 
 logger = logging.getLogger(__name__)
 
@@ -108,9 +110,8 @@ QUEUE_LABELS = {
     "needs_resolution": "Needs Resolution",
     "completed": "Completed",
     "cancelled": "Cancelled",
-    "refunded": "Refunded",
     "returned": "Returned",
-    "closed": "Closed After Resolution",
+    "finance_refunds": "Refunds",
     "finance_review": "Finance Review",
     "in_progress": "In Progress",
     "needs_attention": "Needs Attention",
@@ -125,9 +126,8 @@ QUEUE_OWNER_ROLES = {
     "needs_resolution": ["CS", "OP lead", "Logistics lead"],
     "completed": ["OP", "Logistics", "CS"],
     "cancelled": ["CS", "Logistics lead", "Finance", "OP lead"],
-    "refunded": ["Finance", "CS"],
     "returned": ["Logistics", "CS", "Finance"],
-    "closed": ["OP lead", "Logistics lead", "Finance", "Head Ops"],
+    "finance_refunds": ["Finance", "Finance lead"],
     "finance_review": ["Finance"],
     "finance_all": ["Finance"],
     "payment_mismatch": ["Finance"],
@@ -148,9 +148,8 @@ QUEUE_ALLOWED_ACTIONS = {
     "needs_resolution": ["Create/resolve case", "Send to finance"],
     "completed": ["View audit", "Customer follow-up"],
     "cancelled": ["View source reason", "Refund review", "Confirm no handover"],
-    "refunded": ["View refund evidence"],
     "returned": ["Review return", "Refund/exchange case"],
-    "closed": ["View resolution audit"],
+    "finance_refunds": ["Review refund status and evidence"],
     "finance_review": ["Review payment evidence", "Add finance note"],
     "finance_all": ["Review payment evidence"],
     "payment_mismatch": ["Investigate payment"],
@@ -221,6 +220,7 @@ FINANCE_QUEUE_BUCKETS = [
     "pending_settlement",
     "settlement_exception",
     "refund_ready",
+    "finance_refunds",
 ]
 
 FULFILLMENT_FILTER_DEFINITIONS = (
@@ -425,21 +425,14 @@ def _order_bucket_clause(bucket: str):
     if bucket == "needs_resolution":
         return and_(
             OrderOperation.current_status.notin_(("needs_reconciliation", "finance_review")),
-            or_(OrderOperation.current_status == "needs_resolution", open_resolution),
+            or_(OrderOperation.current_status.in_(("needs_resolution", "closed", "refunded_complete")), open_resolution),
         )
     if bucket == "completed":
-        return and_(OrderOperation.current_status.in_(("delivered", "pickup_completed")), no_open_resolution)
+        return OrderOperation.current_status.in_(("delivered", "pickup_completed"))
     if bucket == "cancelled":
-        return and_(OrderOperation.current_status == "cancelled_complete", no_open_resolution)
-    if bucket == "refunded":
-        return and_(OrderOperation.current_status == "refunded_complete", no_open_resolution)
+        return OrderOperation.current_status == "cancelled_complete"
     if bucket == "returned":
         return and_(OrderOperation.current_status == "returned_complete", no_open_resolution)
-    if bucket == "closed":
-        return and_(
-            OrderOperation.current_status == "closed",
-            no_open_resolution,
-        )
     if bucket in {"picked", "ready", "ready_to_pack"}:
         return and_(OrderOperation.current_status == bucket, no_open_resolution)
     if bucket == "needs_printing":
@@ -476,8 +469,6 @@ def _delivery_bucket_clause(bucket: str):
         return OrderOperation.current_status == "cancelled_complete"
     if bucket == "returned":
         return OrderOperation.current_status == "returned_complete"
-    if bucket == "closed":
-        return OrderOperation.current_status == "closed"
     return OrderOperation.current_status == bucket
 
 
@@ -642,18 +633,34 @@ def _list_operations_page(
     limit: int,
     offset: int,
     join_fulfillment_route: bool = False,
+    resolution_entry_first: bool = False,
 ) -> list[OrderOperation]:
+    ordering = [OrderOperation.placed_at.desc().nullslast(), OrderOperation.latest_operational_event_at.desc(), OrderOperation.created_at.desc()]
+    if resolution_entry_first:
+        entered_at = select(func.max(FulfillmentEvent.occurred_at)).where(
+            FulfillmentEvent.order_operation_id == OrderOperation.id,
+            FulfillmentEvent.to_status == "needs_resolution",
+            or_(FulfillmentEvent.from_status.is_(None), FulfillmentEvent.from_status != "needs_resolution"),
+        ).correlate(OrderOperation).scalar_subquery()
+        case_opened_at = select(func.max(ResolutionCase.created_at)).where(
+            ResolutionCase.order_operation_id == OrderOperation.id,
+            ResolutionCase.current_status.notin_(("closed", "rejected")),
+        ).correlate(OrderOperation).scalar_subquery()
+        # Some cases enter this queue without replacing the physical order state.
+        # Use the later recorded entry/case creation, never routine activity time.
+        entry_time = func.coalesce(case(
+            (case_opened_at.is_(None), entered_at),
+            (entered_at > case_opened_at, entered_at),
+            else_=case_opened_at,
+        ), OrderOperation.created_at)
+        ordering = [entry_time.desc(), OrderOperation.created_at.desc(), OrderOperation.id.desc()]
     stmt = select(OrderOperation)
     if join_fulfillment_route:
         stmt = stmt.outerjoin(FulfillmentRoute, OrderOperation.route_code == FulfillmentRoute.route_code)
     return list(
         db.scalars(
             stmt.where(*clauses)
-            .order_by(
-                OrderOperation.placed_at.desc().nullslast(),
-                OrderOperation.latest_operational_event_at.desc(),
-                OrderOperation.created_at.desc(),
-            )
+            .order_by(*ordering)
             .limit(limit)
             .offset(offset)
         )
@@ -793,7 +800,8 @@ def list_orders_queue(
     join_fulfillment_route = bool(fulfillment_clauses or route_clauses)
     total = _count_operations(db, filtered_clauses, join_fulfillment_route=join_fulfillment_route) if bucket in visible_buckets else 0
     operations = (
-        _list_operations_page(db, filtered_clauses, limit=limit, offset=offset, join_fulfillment_route=join_fulfillment_route)
+        _list_operations_page(db, filtered_clauses, limit=limit, offset=offset, join_fulfillment_route=join_fulfillment_route,
+                              resolution_entry_first=bucket == "needs_resolution")
         if bucket in visible_buckets
         else []
     )
@@ -850,6 +858,8 @@ def list_finance_orders_queue(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="unknown queue bucket")
     if not _can_view_finance_lane(auth):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+    if bucket == "finance_refunds" and not can_review_refunds(auth):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Finance refund review permission required")
 
     normalized_owner_filter = _normalize_owner_filter(owner_filter)
     owner_clauses = _operation_owner_filter_clauses(auth, normalized_owner_filter)
@@ -876,7 +886,7 @@ def list_finance_orders_queue(
         context = contexts[operation.id]
         classified = classify_order_bucket(context)
         counts["finance_all"] += 1
-        if classified.bucket == "finance_review":
+        if _include_in_finance_bucket(context, classified, "finance_review"):
             counts["finance_review"] += 1
         for finance_bucket in FINANCE_QUEUE_BUCKETS[2:]:
             if _matches_finance_bucket(context, classified, finance_bucket):
@@ -910,7 +920,8 @@ def list_finance_orders_queue(
             continue
         items.append(_build_queue_item(db, context, classified, fulfillment_display=fulfillment_display))
 
-    summaries = [_bucket_summary(key, counts[key]) for key in FINANCE_QUEUE_BUCKETS]
+    summaries = [_bucket_summary(key, counts[key]) for key in FINANCE_QUEUE_BUCKETS
+                 if key != "finance_refunds" or can_review_refunds(auth)]
     return (
         summaries,
         items,
@@ -1154,6 +1165,73 @@ def get_overdue_summary(db: Session, *, auth: AuthContext) -> dict:
     }
 
 
+def _fulfilment_status(db, context, events):
+    current = context.operation.current_status
+    if current in LEGACY_OUTCOMES:
+        return "outcome_needs_review"
+    if current != "needs_resolution":
+        return current
+    for event in sorted(events, key=lambda row: row.occurred_at, reverse=True):
+        if event.to_status == "needs_resolution" and event.from_status and event.from_status not in LEGACY_OUTCOMES | {"needs_resolution", "finance_review"}:
+            return event.from_status
+    return "outcome_needs_review"
+
+
+def _resolution_history(db, context):
+    events = list_resolution_events(db, context.operation.id)
+    case_ids = [case.id for case in context.resolutions]
+    items = list(db.scalars(select(ResolutionItem).where(ResolutionItem.resolution_case_id.in_(case_ids)))) if case_ids else []
+    history = []
+    for case in context.resolutions:
+        decision = case.decision_json or {}
+        original_lines = {line.get("sku"): line for line in decision.get("original_lines", [])}
+        current_lines = {line.id: line for line in context.lines}
+        choices = {choice.get("resolution_item_id"): choice for choice in decision.get("items", [])}
+        replacements = {line.get("external_line_ref"): line for line in decision.get("final_lines", [])}
+        history_items = []
+        for item in items:
+            if item.resolution_case_id != case.id:
+                continue
+            choice = choices.get(str(item.id), {})
+            original = original_lines.get(item.sku_snapshot, {})
+            current = current_lines.get(item.order_operation_line_id)
+            replacement = choice.get("replacement") or {}
+            replacement_line = replacements.get("resolution:" + str(item.id), {})
+            original_amount = choice.get("original_amount")
+            if original_amount is None:
+                total = original.get("line_total_amount") if original else current.line_total_amount if current else None
+                quantity = original.get("quantity_ordered") if original else current.quantity_ordered if current else None
+                if total is not None and quantity:
+                    original_amount = str((Decimal(str(total)) * item.quantity_requested / quantity).quantize(Decimal(".01")))
+            history_items.append({"sku": item.sku_snapshot,
+                "name": original.get("product_name_snapshot") or (current.product_name_snapshot if current else item.sku_snapshot),
+                "quantity": item.quantity_requested, "outcome": item.requested_outcome,
+                "original_amount": original_amount, "replacement_sku": item.replacement_sku_snapshot,
+                "replacement_name": replacement.get("name"), "replacement_amount": replacement_line.get("line_total_amount")})
+        # Reuse the financial authority, restricted to this case, rather than an order-wide refund label.
+        case_refund = refund_summary(replace(context, resolutions=[case]))
+        history.append({"id": str(case.id), "type": case.resolution_type, "status": case.current_status,
+            "problem": case.request_reason_note or case.request_reason_code,
+            "reported_by": case.requested_by_actor_ref or case.request_source,
+            "created_at": case.created_at.isoformat(), "outcome": case.customer_visible_outcome,
+            "customer_decision": decision.get("outcome"), "customer_confirmed": decision.get("customer_confirmed", False),
+            "contact_channel": decision.get("contact_channel"), "decision_by": decision.get("recorded_by"),
+            "decision_at": decision.get("recorded_at"), "refund_due": decision.get("refund_due"),
+            "refund_confirmed_amount": case_refund["confirmed_amount"], "resume_status": decision.get("return_status"),
+            "additional_payment_due": decision.get("additional_payment_due"),
+            "additional_payment_confirmed_amount":case_refund["additional_payment"]["confirmed_amount"],
+            "local_test_adapter": get_settings().resolution_test_adapter_allowed,
+            "approved_by": case.approved_by_actor_ref,
+            "approved_at": case.approved_at.isoformat() if case.approved_at else None,
+            "items": history_items,
+            "actions": [{"id": str(effect.id), "type": effect.effect_type, "status": effect.effect_status}
+                for effect in context.resolution_effects if effect.resolution_case_id == case.id],
+            "events": [{"type": event.event_type, "note": event.event_note, "actor": event.actor_ref,
+                "at": event.created_at.isoformat()} for event in reversed(events) if event.resolution_case_id == case.id
+                and event.event_type != "shortage_intake_received"]})
+    return history
+
+
 def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailResponse:
     from app.services.notification_handoff import list_notification_handoffs
     from app.services.logistics_records import can_receive_return
@@ -1212,6 +1290,12 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
         same_day_policy_version_used=operation.same_day_policy_version_used,
         current_status=operation.current_status,
         payment_state=operation.payment_state,
+        refund_summary=refund_summary(context),
+        fulfilment_status=_fulfilment_status(db, context, pickup_events),
+        fulfilment_on_hold=operation.current_status not in {"delivered", "pickup_completed", "cancelled_complete", "returned_complete"}
+            and (any(row.current_status not in {"closed", "rejected"} for row in context.resolutions)
+                 or operation.current_status in LEGACY_OUTCOMES | {"needs_resolution"}),
+        resolution_history=_resolution_history(db, context),
         customer_name_snapshot=operation.customer_name_snapshot,
         customer_ref=operation.customer_ref,
         currency_code=operation.currency_code,
@@ -1362,7 +1446,7 @@ def list_delivery_mapping_options(db: Session, *, order_operation_id: UUID) -> D
     operation = context.operation
     query = (
         db.query(DeliveryArea)
-        .filter(DeliveryArea.store_code == operation.storefront_code)
+        .filter(DeliveryArea.store_code == delivery_store_code_for_source(operation.storefront_code))
         .filter(DeliveryArea.is_active.is_(True))
     )
     if operation.state_code:
@@ -1371,7 +1455,7 @@ def list_delivery_mapping_options(db: Session, *, order_operation_id: UUID) -> D
     if not areas and operation.state_code:
         areas = (
             db.query(DeliveryArea)
-            .filter(DeliveryArea.store_code == operation.storefront_code)
+            .filter(DeliveryArea.store_code == delivery_store_code_for_source(operation.storefront_code))
             .filter(DeliveryArea.is_active.is_(True))
             .order_by(DeliveryArea.state_code.asc(), DeliveryArea.city_label.asc(), DeliveryArea.delivery_area_code.asc())
             .all()
@@ -1417,7 +1501,7 @@ def update_order_delivery_mapping(
 
     area = (
         db.query(DeliveryArea)
-        .filter(DeliveryArea.store_code == operation.storefront_code)
+        .filter(DeliveryArea.store_code == delivery_store_code_for_source(operation.storefront_code))
         .filter(DeliveryArea.delivery_area_code == normalized_area_code)
         .filter(DeliveryArea.is_active.is_(True))
         .first()
@@ -1460,6 +1544,8 @@ def get_timeline(db: Session, order_operation_id: UUID) -> list[TimelineEntry]:
     context = get_order_operation_context(db, order_operation_id)
     if context is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="order operation not found")
+    workflow_rows = list_fulfillment_events(db, order_operation_id)
+    workflow_ids = {row.id for row in workflow_rows}
     workflow_events = [
         TimelineEntry(
             source="workflow",
@@ -1470,7 +1556,7 @@ def get_timeline(db: Session, order_operation_id: UUID) -> list[TimelineEntry]:
             to_status=row.to_status,
             note=row.note,
         )
-        for row in list_fulfillment_events(db, order_operation_id)
+        for row in workflow_rows
         if row.event_type != "bulk_workflow_completed"
     ]
     events = list(workflow_events)
@@ -1485,6 +1571,7 @@ def get_timeline(db: Session, order_operation_id: UUID) -> list[TimelineEntry]:
             note=row.event_note,
         )
         for row in list_resolution_events(db, order_operation_id)
+        if row.id not in workflow_ids and row.event_type != "shortage_intake_received"
     )
     events.extend(_build_overdue_timeline_entries(db, context, workflow_events))
     events.sort(key=lambda row: (_as_utc(row.occurred_at), _timeline_event_sort_rank(row.event_type)), reverse=True)
@@ -2077,7 +2164,16 @@ def open_resolution_case(
     request_reason_note: str | None,
     financial_effect_mode: str | None,
 ) -> UUID:
-    context = _require_operation_context(db, order_operation_id)
+    context = _require_operation_context(db, order_operation_id, lock=True)
+    if resolution_type not in {"cancellation", "refund", "replacement", "exchange", "redelivery"}:
+        raise HTTPException(422,"Unsupported resolution type")
+    open_cases=list(db.scalars(select(ResolutionCase).where(ResolutionCase.order_operation_id==order_operation_id,
+        ResolutionCase.current_status.notin_(("closed","rejected")))))
+    for existing in open_cases:
+        if existing.resolution_type=="stock_exception":
+            raise HTTPException(409,"Record the customer choice in the existing product resolution case")
+        if existing.resolution_type==resolution_type and existing.financial_effect_mode==financial_effect_mode:
+            return existing.id
     row = create_resolution_case(
         db,
         ResolutionCase(
@@ -2227,8 +2323,10 @@ def record_resolution_effect(
     note: str | None,
 ) -> tuple[UUID, UUID]:
     case = _require_resolution_case(db, resolution_case_id)
+    if case.resolution_type == "stock_exception" or case.financial_effect_mode == "partial_refund":
+        raise HTTPException(409, "Use the line-level product resolution workflow and verified execution receipt")
     context = _require_operation_context(db, case.order_operation_id)
-    if effect_type in {"refund", "payment_reversal"} and "refund.initiate" not in auth.permissions:
+    if effect_type in {"refund", "payment_reversal"} and ("refund.initiate" not in auth.permissions or not can_review_refunds(auth)):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     if case.current_status != "approved":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="resolution case must be approved first")
@@ -2255,8 +2353,11 @@ def record_resolution_effect(
         ),
     )
     if effect_status in {"succeeded", "completed"}:
-        case.current_status = "closed"
-        _transition_operation(db, context.operation, "closed", "resolution_effect_completed", auth.email, note or effect_type)
+        outcome = physical_outcome(db, context.operation)
+        case.current_status = "needs_review"  # A manual success label is not verified execution evidence.
+        _transition_operation(db, context.operation, outcome or "needs_resolution", "resolution_effect_completed", auth.email,
+            note or "Effect recorded; actual fulfilment outcome requires review")
+        context.operation.is_actionable = False
     db.commit()
     return context.operation.id, effect.id
 
@@ -2613,18 +2714,14 @@ def classify_order_bucket(context: OrderOperationContext) -> ClassifiedOperation
         return ClassifiedOperation("needs_reconciliation", _reconciliation_blocked_reason(operation))
     if operation.current_status == "finance_review":
         return ClassifiedOperation("finance_review", "Only finance can complete the next step on this order.")
-    if open_resolutions or operation.current_status == "needs_resolution":
-        return ClassifiedOperation("needs_resolution", None)
     if operation.current_status in {"delivered", "pickup_completed"}:
         return ClassifiedOperation("completed", None)
     if operation.current_status == "cancelled_complete":
         return ClassifiedOperation("cancelled", None)
-    if operation.current_status == "refunded_complete":
-        return ClassifiedOperation("refunded", None)
+    if open_resolutions or operation.current_status in LEGACY_OUTCOMES | {"needs_resolution"}:
+        return ClassifiedOperation("needs_resolution", None)
     if operation.current_status == "returned_complete":
         return ClassifiedOperation("returned", None)
-    if operation.current_status == "closed":
-        return ClassifiedOperation("closed", None)
     if operation.current_status == "picked":
         return ClassifiedOperation("picked", None)
     if operation.current_status == "ready":
@@ -2653,8 +2750,6 @@ def classify_delivery_bucket(context: OrderOperationContext) -> ClassifiedOperat
         return ClassifiedOperation("cancelled", None)
     if operation.current_status == "returned_complete":
         return ClassifiedOperation("returned", None)
-    if operation.current_status == "closed":
-        return ClassifiedOperation("closed", None)
     return None
 
 
@@ -2694,6 +2789,7 @@ def _build_queue_item(
         pickup_location_label=display.pickup_location_label,
         current_status=context.operation.current_status,
         payment_state=context.operation.payment_state,
+        refund_summary=refund_summary(context),
         verification_status=latest_payment_snapshot.verification_status if latest_payment_snapshot else None,
         settlement_status=_derive_settlement_status(latest_payment_snapshot),
         item_count=sum(line.quantity_ordered for line in context.lines),
@@ -3019,13 +3115,14 @@ def _get_delivery_area_cached(
         return None
     key = (storefront_code, normalized)
     if key not in area_cache:
+        store_code = delivery_store_code_for_source(storefront_code)
         area = (
             db.query(DeliveryArea)
-            .filter(DeliveryArea.store_code == storefront_code)
+            .filter(DeliveryArea.store_code == store_code)
             .filter(DeliveryArea.delivery_area_code == normalized)
             .first()
         )
-        if area is None:
+        if area is None and store_code != BUYBETTER_SHOPIFY_STORE_CODE:
             area = db.query(DeliveryArea).filter(DeliveryArea.delivery_area_code == normalized).first()
         area_cache[key] = area
     return area_cache[key]
@@ -3036,7 +3133,7 @@ def _title_case(value: str) -> str:
 
 
 def _visible_order_buckets(auth: AuthContext) -> list[str]:
-    terminal_buckets = ["completed", "cancelled", "refunded", "returned", "closed"]
+    terminal_buckets = ["completed", "cancelled", "returned"]
     if "order.status.override" in auth.permissions or "override.reopen" in auth.permissions:
         buckets = ["needs_reconciliation", "needs_printing", "ready_to_pack", "picked", "ready", "needs_resolution", *terminal_buckets]
     elif "qc.perform" in auth.permissions and "order.pack.mark" not in auth.permissions:
@@ -3105,7 +3202,10 @@ def _include_in_finance_bucket(context: OrderOperationContext, classified: Class
     if bucket == "finance_all":
         return True
     if bucket == "finance_review":
-        return classified.bucket == "finance_review"
+        financial_case=any(case.resolution_type=='stock_exception' and case.requires_approval
+            and case.current_status in {'awaiting_finance','approved','pending','awaiting_payment','awaiting_refund','needs_review'}
+            for case in context.resolutions)
+        return classified.bucket == "finance_review" or financial_case or additional_payment_summary(context)["status"]=="pending"
     return _matches_finance_bucket(context, classified, bucket)
 
 
@@ -3124,6 +3224,8 @@ def _matches_finance_bucket(context: OrderOperationContext, classified: Classifi
         return settlement_status == "settlement_exception"
     if bucket == "refund_ready":
         return _is_refund_ready(context, verification_status=verification_status)
+    if bucket == "finance_refunds":
+        return refund_summary(context)["status"] != "none"
     return False
 
 
@@ -3881,7 +3983,13 @@ def _require_pickup_available(operation: OrderOperation, route: FulfillmentRoute
 
 
 def _require_resolution_approval_permission(auth: AuthContext, case: ResolutionCase) -> None:
-    if case.resolution_type == "exchange" and "exchange.approve" not in auth.permissions:
+    if case.resolution_type == "stock_exception":
+        raise HTTPException(409, "Use the product-resolution approval action")
+    if case.resolution_type not in {"cancellation", "refund", "exchange", "replacement", "redelivery"}:
+        raise HTTPException(422, "Unsupported resolution type")
+    if case.resolution_type in {"exchange", "replacement", "redelivery"} and "exchange.approve" not in auth.permissions:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
+    if case.resolution_type == "refund" and "refund.approve" not in auth.permissions:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     if case.resolution_type == "cancellation" and case.financial_effect_mode in {"full_refund", "partial_refund", "refund_required"}:
         if "refund.approve" not in auth.permissions:
@@ -3892,6 +4000,14 @@ def _require_resolution_approval_permission(auth: AuthContext, case: ResolutionC
 
 
 def _require_actionable(operation: OrderOperation) -> None:
+    if operation.current_status in LEGACY_OUTCOMES:
+        raise HTTPException(409, "Historical order outcome requires review before any fulfilment action")
+    db = object_session(operation)
+    if db is not None and db.scalar(select(ResolutionCase.id).where(
+        ResolutionCase.order_operation_id == operation.id,
+        ResolutionCase.current_status.notin_(("closed", "rejected")),
+    ).limit(1)):
+        raise HTTPException(409, "Resolve the open order case before continuing")
     if operation.current_status == "needs_reconciliation":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_reconciliation_blocked_reason(operation))
     if _has_approved_zero_value_exception(operation) and operation.is_actionable:

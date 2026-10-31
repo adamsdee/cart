@@ -5,7 +5,7 @@ from uuid import UUID
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, Numeric, String, Text
+from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -36,6 +36,7 @@ class ResolutionCase(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     financial_effect_mode: Mapped[str | None] = mapped_column(String(64), nullable=True)
     linked_follow_on_operation_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     external_reference: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    decision_json: Mapped[dict | None] = mapped_column(JSON(none_as_null=True), nullable=True)
 
 
 class ResolutionItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -77,6 +78,8 @@ class ResolutionExecutionEffect(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     target_system: Mapped[str] = mapped_column(String(80), nullable=False)
     target_reference: Mapped[str | None] = mapped_column(String(255), nullable=True)
     failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    request_payload_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    response_payload_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class PaymentTransactionSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
@@ -98,3 +101,25 @@ class PaymentTransactionSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     verification_source: Mapped[str | None] = mapped_column(String(80), nullable=True)
     raw_reference_snapshot_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class ResolutionFinancialReceipt(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Private documentary evidence; no bank or gateway verification is implied."""
+    __tablename__ = "resolution_financial_receipt"
+    __table_args__ = (CheckConstraint("purpose IN ('refund', 'additional_payment')", name="ck_resolution_financial_receipt_purpose"),)
+
+    resolution_case_id: Mapped[UUID] = mapped_column(ForeignKey("resolution_case.id", ondelete="RESTRICT"), unique=True, nullable=False)
+    decision_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    purpose: Mapped[str] = mapped_column(String(32), default="refund", server_default="refund", nullable=False)
+    bank_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    transaction_reference: Mapped[str] = mapped_column(String(255), nullable=False)
+    transaction_identity: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(16), nullable=False)
+    paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    confirmed_by: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(80), nullable=False)
+    file_sha256: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    file_payload: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, deferred=True)
+    odoo_journal_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)

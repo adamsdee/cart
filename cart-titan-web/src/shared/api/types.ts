@@ -120,6 +120,7 @@ export type OrderQueueItem = {
   pickup_location_label?: string | null;
   current_status: string;
   payment_state: string;
+  refund_summary?: RefundSummary | null;
   verification_status?: string | null;
   settlement_status?: string | null;
   item_count: number;
@@ -208,6 +209,26 @@ export type ResolutionCase = {
   created_at: string;
 };
 
+export type RefundSummary = {
+  status: string; label: string; currency: string;
+  confirmed_amount: string; pending_amount: string;
+  source_reported: boolean; requires_review: boolean;
+  additional_payment?: {status:string;label:string;confirmed_amount:string;pending_amount:string;currency:string;confirmation_sources:string[]};
+};
+
+export type ResolutionHistory = {
+  id: string; type: string; status: string; problem?: string | null;
+  reported_by?: string | null; created_at: string; outcome?: string | null;
+  customer_decision?: string | null; customer_confirmed: boolean;
+  contact_channel?: string | null; decision_by?: string | null; decision_at?: string | null;
+  refund_due?: string | null; approved_by?: string | null; approved_at?: string | null;
+  resume_status?: string | null; refund_confirmed_amount?: string | null; additional_payment_due?: string | null; additional_payment_confirmed_amount?: string | null; local_test_adapter?: boolean;
+  items: Array<{sku: string; name: string; quantity: number; outcome: string; original_amount?: string | null;
+    replacement_sku?: string | null; replacement_name?: string | null; replacement_amount?: string | null}>;
+  actions: Array<{id: string; type: string; status: string}>;
+  events: Array<{type: string; note?: string | null; actor?: string | null; at: string}>;
+};
+
 export type OrderDetail = {
   can_receive_return?: boolean;
   woo_fulfillment_sync?: {target_status:string;status:string;attempt_count:number;last_error:string|null;acknowledged_at:string|null}|null;
@@ -240,6 +261,10 @@ export type OrderDetail = {
   delivery_country?: string | null;
   current_status: string;
   payment_state: string;
+  refund_summary?: RefundSummary | null;
+  fulfilment_status?: string | null;
+  fulfilment_on_hold?: boolean;
+  resolution_history?: ResolutionHistory[];
   customer_name_snapshot: string;
   customer_ref?: string | null;
   currency_code: string;

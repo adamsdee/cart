@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
+from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -17,6 +18,9 @@ from app.schemas.operations import (
 )
 from app.services.fez_locker import ingest_fez_status_update
 from app.services.ymir_ingest import YmirOrderIngestValidationError, ingest_ymir_normalized_order
+from app.schemas.stock_resolutions import StockAlertRequest, MarkPendingRequest, MissingItem
+from app.models import OrderOperationLine, ResolutionCase
+from app.services import stock_resolutions as stock
 
 router = APIRouter(prefix="/ingest", tags=["ingest"])
 
@@ -39,6 +43,48 @@ def ingest_ymir_order(
     except YmirOrderIngestValidationError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     return WorkflowMutationResponse(status="created" if created else "existing", order_operation_id=operation_id)
+
+
+@router.post("/ymir/orders/{external_order_ref}/stock-shortage", status_code=202)
+def ingest_shortage(external_order_ref: str,payload: StockAlertRequest,db: Session=Depends(get_db),
+    ingest_secret: str | None=Header(default=None,alias="X-Cart-Titan-Ingest-Secret")):
+    if not get_settings().ymir_ingest_secret:
+        raise HTTPException(503,"System shortage ingest is not configured")
+    _require_ingest_secret(ingest_secret)
+    order=get_order_operation_by_source(db,storefront_code=payload.source_system,external_order_ref=external_order_ref)
+    if order is None: raise HTTPException(404,"Relay the order before its shortage alert")
+    if order.payment_state!="cleared": raise HTTPException(409,"Verify the paid order before reporting a fulfillment shortage")
+    lines=list(db.scalars(select(OrderOperationLine).where(OrderOperationLine.order_operation_id==order.id)))
+    missing=[]
+    for item in payload.items:
+        matches=[line for line in lines if line.sku==item.sku and (item.external_line_ref is None or line.external_line_ref==item.external_line_ref)]
+        if not matches or len({line.product_ref for line in matches})!=1:
+            raise HTTPException(409,"Shortage product identity needs review")
+        remaining=item.missing_quantity
+        # Repeated lines for the same exact product share the shortage. Keep the
+        # allocation stable and never assign more than a line's ordered quantity.
+        for line in sorted(matches,key=lambda row:(row.external_line_ref or '',str(row.id)),reverse=True):
+            quantity=min(remaining,line.quantity_ordered)
+            if quantity:missing.append(MissingItem(order_line_id=line.id,missing_quantity=quantity))
+            remaining-=quantity
+        if remaining:raise HTTPException(422,"Shortage exceeds this order's demand")
+    case=stock.mark_pending(db,order.id,MarkPendingRequest(items=missing,note=payload.note,request_id=payload.event_id),actor="ymir",source="ymir")
+    return stock.case_view(db,case)
+
+
+@router.get("/ymir/orders/{external_order_ref}/resolution-hold")
+def resolution_hold(external_order_ref: str,source_system: str="woocommerce",db: Session=Depends(get_db),
+    ingest_secret: str | None=Header(default=None,alias="X-Cart-Titan-Ingest-Secret")):
+    if not get_settings().ymir_ingest_secret:
+        raise HTTPException(503,"System hold lookup is not configured")
+    _require_ingest_secret(ingest_secret)
+    order=get_order_operation_by_source(db,storefront_code=source_system,external_order_ref=external_order_ref)
+    if order is None: return {"known":False,"held":False,"case_ids":[]}
+    cases=list(db.scalars(select(ResolutionCase).where(ResolutionCase.order_operation_id==order.id,ResolutionCase.current_status.notin_(("closed","rejected")))))
+    applied=db.scalar(select(ResolutionCase.id).where(ResolutionCase.order_operation_id==order.id,
+        ResolutionCase.current_status=="closed",ResolutionCase.decision_json["decision_hash"].as_string().is_not(None)).limit(1))
+    return {"known":True,"held":bool(cases) or bool(applied),"case_ids":[str(case.id) for case in cases],
+        "original_attempt_superseded":bool(applied),"order_status":order.current_status}
 
 
 @router.get(

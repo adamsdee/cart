@@ -188,3 +188,17 @@ def test_bootstrap_auth_restores_missing_permission_and_role_mapping() -> None:
 
         head_ops = session.query(AuthRole).filter(AuthRole.code == "head_ops").one()
         assert "view_cart_titan_diagnostics" in sorted(permission.key for permission in head_ops.permissions)
+
+
+def test_bootstrap_limits_recovery_to_order_processing_and_admins():
+    with _build_session() as session:
+        settings = RuntimeSettings(bootstrap_users_json="[]")
+        bootstrap_auth(session, settings=settings)
+        permission = session.query(AuthPermission).filter_by(key="stock_resolution.recover").one()
+        cs = session.query(AuthRole).filter_by(code="customer_service").one()
+        cs.permissions.append(permission)  # Simulate the older installed permission map.
+        session.commit()
+        bootstrap_auth(session, settings=settings)
+        session.commit()
+        holders = {role.code for role in session.query(AuthRole).all() if permission in role.permissions}
+        assert holders == {"order_processor", "order_processing_lead", "head_ops"}

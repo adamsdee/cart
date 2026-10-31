@@ -171,8 +171,14 @@ def test_phase1_e2e_from_ymir_ingest_to_delivery_and_refund_resolution() -> None
         f"/resolution-cases/{case_id}/effects",
         json={"effect_type": "refund", "effect_status": "succeeded", "target_system": "paystack", "target_reference": "trx_433737"},
     ).status_code == 200
-    closed = processor.get("/orders?bucket=closed")
-    assert closed.status_code == 200
-    assert closed.json()["items"][0]["id"] == refund_id
+    assert processor.get("/orders?bucket=closed").status_code == 404
+    held = processor.get("/orders?bucket=needs_resolution")
+    assert held.status_code == 200
+    assert held.json()["items"][0]["id"] == refund_id
+    assert held.json()["items"][0]["current_status"] == "needs_resolution"
+    refunds = finance.get("/orders?bucket=finance_refunds")
+    assert refunds.status_code == 200
+    assert refunds.json()["items"][0]["id"] == refund_id
+    assert refunds.json()["items"][0]["refund_summary"]["status"] == "reported"
 
     app.dependency_overrides.clear()

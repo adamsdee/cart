@@ -30,6 +30,11 @@ STORE_VALUES = {definition.store_code for definition in STOREFRONT_DEFINITIONS}
 _LEGACY_SHOPIFY_STORE_CODES = {"buybetter", "uby", BUYBETTER_SHOPIFY_STORE_CODE}
 
 
+def delivery_store_code_for_source(source_system: str) -> str:
+    """Keep Ymir's source identity separate from Shopify's delivery-rule store."""
+    return BUYBETTER_SHOPIFY_STORE_CODE if source_system == "shopify" else source_system
+
+
 def canonicalize_store_code(store_code: str, channel_code: str | None = None) -> str:
     normalized_store = str(store_code or "").strip()
     normalized_channel = str(channel_code or "").strip().lower() or None

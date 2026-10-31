@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from sqlalchemy import Select, select
@@ -19,7 +19,7 @@ from app.models.operations import (
     ProviderStatusUpdate,
     QualityCheck,
 )
-from app.models.resolutions import PaymentTransactionSnapshot, ResolutionCase, ResolutionEvent, ResolutionExecutionEffect
+from app.models.resolutions import PaymentTransactionSnapshot, ResolutionCase, ResolutionEvent, ResolutionExecutionEffect, ResolutionFinancialReceipt
 
 
 @dataclass(frozen=True)
@@ -34,6 +34,8 @@ class OrderOperationContext:
     payment_snapshots: list[PaymentTransactionSnapshot]
     provider_order_submissions: list[ProviderOrderSubmission]
     print_batch_ids: list[UUID]
+    resolution_effects: list[ResolutionExecutionEffect] = field(default_factory=list)
+    financial_receipts: list[ResolutionFinancialReceipt] = field(default_factory=list)
 
 
 def list_order_operations(db: Session, *, search: str | None = None) -> list[OrderOperation]:
@@ -145,6 +147,10 @@ def get_order_operation_context(db: Session, order_operation_id: UUID) -> OrderO
         payment_snapshots=payment_snapshots,
         provider_order_submissions=provider_order_submissions,
         print_batch_ids=print_batch_ids,
+        resolution_effects=list(db.scalars(select(ResolutionExecutionEffect).join(ResolutionCase).where(
+            ResolutionCase.order_operation_id == order_operation_id))),
+        financial_receipts=list(db.scalars(select(ResolutionFinancialReceipt).join(ResolutionCase).where(
+            ResolutionCase.order_operation_id==order_operation_id))),
     )
 
 
@@ -221,6 +227,15 @@ def list_contexts_for_operations(db: Session, operations: list[OrderOperation]) 
     ):
         print_batch_ids_by_id[order_operation_id].append(print_batch_id)
 
+    effects_by_id: dict[UUID, list[ResolutionExecutionEffect]] = defaultdict(list)
+    for effect, order_id in db.execute(select(ResolutionExecutionEffect, ResolutionCase.order_operation_id)
+        .join(ResolutionCase).where(ResolutionCase.order_operation_id.in_(operation_ids))):
+        effects_by_id[order_id].append(effect)
+    receipts_by_id:dict[UUID,list[ResolutionFinancialReceipt]]=defaultdict(list)
+    for receipt,order_id in db.execute(select(ResolutionFinancialReceipt,ResolutionCase.order_operation_id)
+        .join(ResolutionCase).where(ResolutionCase.order_operation_id.in_(operation_ids))):
+        receipts_by_id[order_id].append(receipt)
+
     return {
         operation.id: OrderOperationContext(
             operation=operation,
@@ -233,6 +248,8 @@ def list_contexts_for_operations(db: Session, operations: list[OrderOperation]) 
             payment_snapshots=payment_by_id[operation.id],
             provider_order_submissions=provider_order_submissions_by_id[operation.id],
             print_batch_ids=print_batch_ids_by_id[operation.id],
+            resolution_effects=effects_by_id[operation.id],
+            financial_receipts=receipts_by_id[operation.id],
         )
         for operation in operations
     }

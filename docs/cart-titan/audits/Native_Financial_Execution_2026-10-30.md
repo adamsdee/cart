@@ -1,0 +1,13 @@
+# Native financial execution and source replay
+
+Status: local behavior verified; full connected staging acceptance and live release pending.
+
+Woo plugin 0.1.40 reuses native order items/refunds, transactions and the existing stock-resolution route. It records only Finance-confirmed actual refund amounts with `refund_payment=false` and `restock_items=false`. Original capture references and earlier native refund allocations remain intact. Current order quantities, revenue, tax and retained cash are projected from actual native item/refund history. Extra payments are acknowledged through the exact native Odoo accounting receipt, without inventing a second Woo gateway capture. Missing stock is not restored and replacement stock is not deducted twice.
+
+Native receipts retain the resulting current storefront snapshot so ordinary replays can reject later foreign goods, price or cash changes while permitting fulfillment status to advance. Writes require both explicit native stock and financial capability switches; this source/package change enables neither.
+
+Verification: all 24 existing PHP contract tests pass unchanged. A real isolated local WordPress/Woo database passed 91 checks spanning replacement prices 0/80/100/120, VAT and no-VAT, native cash/tax allocation, lost acknowledgement, discounted goods, shipping/fees, successive cancellation and a cheaper swap followed by an extra-payment swap. The component harness supplies synthetic upstream Odoo acknowledgements; this is not full connected acceptance. Evidence: `outputs/cart_resolution_integrated_20261030/woo-plugin-contract-regression.json` and `woo-native-financial-journeys-replay-proof.json` in the shared Odoo workspace.
+
+Cart preserves an approved case while native execution is in progress and sends the original missing-item report during cancellation. A later financial source update must match its exact completed native execution before Cart acknowledges the corrected net balance, preserving the original capture snapshot. The selected Cart backend suite passed 124 tests, including the new replay and original-capture cases. Existing tests were retained unchanged.
+
+Reuse/consistency review traced existing native source snapshots, case execution receipts, original payment snapshots and later order updates. Current quantities and tax remain consistent with native history, and actual Finance evidence remains separate from the original capture. No new global product, financial ledger or notification framework was introduced. Connected integrations and final deployed UI/printing checks remain release requirements.

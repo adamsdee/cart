@@ -12,6 +12,8 @@ class RoleDefinition:
 
 
 PERMISSION_DEFINITIONS: dict[str, str] = {
+    "stock_resolution.recover": "Order Processing confirms physically found original products before a customer decision",
+    "stock_resolution.decide": "Record customer-approved stock resolution decisions",
     "queue.read": "Read operational queues",
     "order.read": "Read order details",
     "print_batch.create": "Create print batches",
@@ -57,19 +59,20 @@ ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
         code="customer_service",
         label="Customer Service",
         description="Supports customers with order lookup, held-order source reconciliation, and first-line resolution cases.",
-        permission_keys=("queue.read", "order.read", "order.reconciliation.retry", "resolution.case.create", "productivity.read"),
+        permission_keys=("queue.read", "order.read", "order.reconciliation.retry", "resolution.case.create", "productivity.read", "stock_resolution.decide"),
     ),
     RoleDefinition(
         code="order_processor",
         label="Order Processor",
         description="Picks next actionable orders, prints packets, and marks orders packed.",
-        permission_keys=("queue.read", "order.read", "print_batch.create", "order.pack.mark", "qc.perform", "resolution.case.create", "productivity.read"),
+        permission_keys=("queue.read", "order.read", "print_batch.create", "order.pack.mark", "qc.perform", "resolution.case.create", "productivity.read", "stock_resolution.recover"),
     ),
     RoleDefinition(
         code="order_processing_lead",
         label="Order Processing Lead",
         description="Supervises the pre-handover lane and approves simple cancellation decisions.",
         permission_keys=(
+            "stock_resolution.recover",
             "queue.read",
             "order.read",
             "print_batch.create",
@@ -169,6 +172,7 @@ ROLE_DEFINITIONS: tuple[RoleDefinition, ...] = (
         code="head_ops",
         label="Head Ops",
         description="Full operational control and final escalation lane.",
-        permission_keys=tuple(PERMISSION_DEFINITIONS.keys()),
+        # Admins retain every operational action for testing and oversight.
+        permission_keys=tuple(PERMISSION_DEFINITIONS),
     ),
 )

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+from collections import Counter, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -10,13 +12,15 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from app.services.order_financials import PHYSICAL_OUTCOMES, ensure_review_case, observe_source_refund
 
 from app.domain.workflow import TERMINAL_ORDER_STATUSES
 from app.models.operations import DeliveryArea, FulfillmentEvent, FulfillmentRoute, OrderOperation, OrderOperationLine, Provider, ProviderAssignment
-from app.models.resolutions import PaymentTransactionSnapshot
+from app.models.resolutions import PaymentTransactionSnapshot, ResolutionCase, ResolutionExecutionEffect
 from app.repositories.operations import get_order_operation_by_source
 from app.services.zero_value_approval import approval_snapshot, has_approved_exception, normalize_charges
 from app.services.service_levels import canonical_service_level_code
+from app.services.storefront_scope import delivery_store_code_for_source
 from app.services.source_reconciliation import fetch_source_reconciliation_envelope
 
 logger = logging.getLogger(__name__)
@@ -46,6 +50,10 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict, *, commit: bool = 
             return existing.id, False
         _update_existing_operation_from_ymir(db, operation=existing, payload=payload, envelope=envelope, commit=commit)
         return existing.id, False
+
+    proof = payload.get('payment_verified_source')
+    if isinstance(proof, dict) and proof.get('source') == 'odoo_cart_financial_execution':
+        raise YmirOrderIngestValidationError('A native financial correction must match its existing Cart order and completed case')
 
     try:
         placed_at = _parse_datetime(payload.get("placed_at"))
@@ -139,6 +147,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict, *, commit: bool = 
     )
     db.add(operation)
     db.flush()
+    observe_source_refund(db, operation, payload, envelope, occurred_at)
     if source_terminal_status:
         _record_source_terminal_event(
             db,
@@ -203,6 +212,19 @@ def _update_existing_operation_from_ymir(
     allow_auto_reconcile: bool = True,
     commit: bool = True,
 ) -> None:
+    db.refresh(operation, with_for_update=True)
+    approved_case = db.scalar(select(ResolutionCase.id).where(
+        ResolutionCase.order_operation_id == operation.id,
+        ResolutionCase.current_status.notin_(("closed", "rejected")),
+        ResolutionCase.decision_json["decision_hash"].as_string().is_not(None)).limit(1))
+    if approved_case:
+        # Native financial steps can emit intermediate source snapshots. Only
+        # the exact execution acknowledgement may replace the approved goods.
+        # Source events remain retained by Ymir; recovery uses this same case.
+        if commit:
+            db.commit()
+        return
+    _completed_resolution_payment(db, operation, payload)
     checkout_mode = _validate_checkout_fulfillment(payload)
     updated = False
     mapping_reasons = _fulfillment_mapping_reasons(payload, operation=operation)
@@ -372,6 +394,15 @@ def _update_existing_operation_from_ymir(
         operation.latest_operational_event_at = occurred_at
         updated = True
 
+    executed_decision = db.scalar(select(ResolutionCase.id).where(
+        ResolutionCase.order_operation_id == operation.id,
+        ResolutionCase.current_status == "closed",
+        ResolutionCase.decision_json["decision_hash"].as_string().is_not(None)).limit(1))
+    if executed_decision:
+        # A source snapshot cannot replace the customer-approved contents or
+        # their price after execution. Execution already confirmed source lines.
+        line_items = []
+        incoming_order_total = None
     if previous_approval and not line_items and incoming_order_total is not None:
         operation.order_total_amount = incoming_order_total
         updated = True
@@ -460,6 +491,7 @@ def _update_existing_operation_from_ymir(
         _hold_for_source_reconciliation(db, operation=operation, reasons=reasons, occurred_at=occurred_at)
         updated = True
     updated = _apply_source_terminal_status(db, operation=operation, payload=payload, envelope=envelope, occurred_at=occurred_at) or updated
+    updated = observe_source_refund(db, operation, payload, envelope, occurred_at) or updated
     # Verified payment does not release a source fulfillment or integration hold.
     if _shopify_packing_hold(payload, envelope) and operation.is_actionable:
         operation.is_actionable = False
@@ -548,8 +580,6 @@ def _source_terminal_order_status(*, payload: dict, envelope: dict) -> str | Non
     source_status = str(payload.get("source_order_status") or payload.get("order_status") or "").strip().lower()
     if source_status in {"cancelled", "failed"}:
         return "cancelled_complete"
-    if source_status == "refunded":
-        return "refunded_complete"
     return None
 
 
@@ -566,11 +596,18 @@ def _apply_woo_processing_revival_status(
     source_status = str(payload.get("source_order_status") or payload.get("order_status") or "").strip().lower()
     if source_status != "processing":
         return False
-    if operation.current_status not in TERMINAL_ORDER_STATUSES or operation.current_status == "returned_complete":
+    if operation.current_status not in TERMINAL_ORDER_STATUSES or operation.current_status in {"returned_complete", "closed", "refunded_complete"}:
         return False
+    if operation.refund_source_snapshot:
+        return False  # A refund observation cannot be undone by a processing replay.
+    if db.scalar(select(ResolutionCase.id).where(ResolutionCase.order_operation_id==operation.id,
+        ResolutionCase.current_status=="closed",ResolutionCase.decision_json["decision_hash"].as_string().is_not(None)).limit(1)):
+        return False  # A source replay cannot undo an executed customer decision.
 
     previous_status = operation.current_status
-    operation.current_status = "needs_printing"
+    has_case=db.scalar(select(ResolutionCase.id).where(ResolutionCase.order_operation_id==operation.id,
+        ResolutionCase.current_status.notin_(("closed","rejected"))).limit(1))
+    operation.current_status = "needs_resolution" if has_case else "needs_printing"
     operation.is_actionable = operation.payment_state == "cleared"
     db.add(
         FulfillmentEvent(
@@ -579,9 +616,10 @@ def _apply_woo_processing_revival_status(
             actor_type="system",
             actor_ref="ymir_ingest",
             from_status=previous_status,
-            to_status="needs_printing",
+            to_status=operation.current_status,
             note=(
-                "Woo returned this terminal order to processing; Cart Titan reopened it to needs printing "
+                "Woo returned this terminal order to processing; Cart Titan retained its open resolution case."
+                if has_case else "Woo returned this terminal order to processing; Cart Titan reopened it to needs printing "
                 "so operations can process it from the start of the floor workflow."
             ),
             occurred_at=_source_status_modified_at(payload) or occurred_at or datetime.now(UTC),
@@ -601,6 +639,25 @@ def _apply_source_terminal_status(
     target_status = _source_terminal_order_status(payload=payload, envelope=envelope)
     if target_status is None:
         return False
+    executed = db.scalar(select(ResolutionCase).where(
+        ResolutionCase.order_operation_id == operation.id, ResolutionCase.current_status == "closed",
+        ResolutionCase.decision_json["decision_hash"].as_string().is_not(None))
+        .order_by(ResolutionCase.updated_at.desc()).limit(1))
+    if executed and operation.current_status != target_status:
+        source_time = _source_status_modified_at(payload) or occurred_at
+        if source_time and source_time.replace(tzinfo=source_time.tzinfo or UTC) <= executed.updated_at.replace(tzinfo=executed.updated_at.tzinfo or UTC):
+            return False
+        ensure_review_case(db, operation, reason="source_changed_after_resolution",
+            note="The source now reports cancellation after an executed customer decision. Review the new request; the agreed decision has been retained.")
+        previous = operation.current_status
+        if previous not in PHYSICAL_OUTCOMES:
+            operation.current_status = "needs_resolution"
+        operation.is_actionable = False
+        if previous != operation.current_status:
+            db.add(FulfillmentEvent(order_operation_id=operation.id, event_type="source_change_requires_review",
+                from_status=previous, to_status=operation.current_status, actor_type="system", actor_ref="ymir_ingest",
+                note="Source cancellation requires review after an executed resolution."))
+        return True
     if operation.current_status == target_status and not operation.is_actionable:
         return False
 
@@ -735,13 +792,17 @@ def retry_ymir_source_reconciliation(
 
 
 def _replace_operation_lines(db: Session, *, operation: OrderOperation, line_items: list[dict]) -> Decimal:
+    saved_lines = list(db.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id))
     saved_barcodes = {
         (line.external_line_ref, line.product_ref): (line.barcode, line.alternate_barcodes)
-        for line in db.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id)
+        for line in saved_lines
     }
-    db.query(OrderOperationLine).filter(OrderOperationLine.order_operation_id == operation.id).delete(
-        synchronize_session=False
-    )
+    by_identity = defaultdict(list)
+    for line in saved_lines:
+        by_identity[(line.external_line_ref, line.sku)].append(line)
+    incoming_counts = Counter((str(row.get("id") or index), str(row.get("sku") or f"unknown-{index}"))
+        for index, row in enumerate(line_items, start=1))
+    retained = set()
     line_total = Decimal("0")
     for index, row in enumerate(line_items, start=1):
         quantity = int(_decimal_or_zero(row.get("quantity")))
@@ -750,7 +811,18 @@ def _replace_operation_lines(db: Session, *, operation: OrderOperation, line_ite
         line_total += unit_price * Decimal(quantity)
         item_ref = str(row.get("id") or index)
         product_ref = row.get("product_ref") or f"sku:{sku}"
-        old_primary, old_alternates = saved_barcodes.get((item_ref, product_ref), (None, None))
+        matches = by_identity[(item_ref, sku)]
+        # The native product reference can be enriched after the first relay.
+        # Stable source line + SKU preserves the exact pending-case identity;
+        # duplicate or changed identities must never choose an arbitrary row.
+        current = matches[0] if len(matches) == incoming_counts[(item_ref, sku)] == 1 else None
+        if current and current.product_ref != product_ref:
+            references = {current.product_ref, product_ref}
+            if f"sku:{sku}" not in references or not any(
+                    re.fullmatch(r"product\.product:[1-9][0-9]*", value or "") for value in references):
+                current = None
+        old_primary, old_alternates = ((current.barcode, current.alternate_barcodes) if current else
+            saved_barcodes.get((item_ref, product_ref), (None, None)))
         primary = _text_or_none(row.get("barcode")) if "barcode" in row else old_primary
         alternates = old_alternates
         if isinstance(row.get("alternate_barcodes"), list):
@@ -758,21 +830,28 @@ def _replace_operation_lines(db: Session, *, operation: OrderOperation, line_ite
         if alternates is not None:
             alternates = sorted({value.strip() for value in alternates
                                  if isinstance(value, str) and value.strip() and value.strip() != primary})
-        db.add(
-            OrderOperationLine(
-                order_operation_id=operation.id,
-                external_line_ref=item_ref,
-                product_ref=product_ref,
-                barcode=primary,
-                alternate_barcodes=alternates,
-                sku=sku,
-                product_name_snapshot=row.get("name") or sku,
-                variant_name_snapshot=row.get("variant_name"),
-                quantity_ordered=quantity,
-                unit_price_amount=unit_price,
-                line_total_amount=unit_price * Decimal(quantity),
-            )
+        values = dict(
+            order_operation_id=operation.id,
+            external_line_ref=item_ref,
+            product_ref=product_ref,
+            barcode=primary,
+            alternate_barcodes=alternates,
+            sku=sku,
+            product_name_snapshot=row.get("name") or sku,
+            variant_name_snapshot=row.get("variant_name"),
+            quantity_ordered=quantity,
+            unit_price_amount=unit_price,
+            line_total_amount=unit_price * Decimal(quantity),
         )
+        if current is None:
+            db.add(OrderOperationLine(**values))
+        else:
+            retained.add(current.id)
+            for field, value in values.items():
+                setattr(current, field, value)
+    for previous in saved_lines:
+        if previous.id not in retained:
+            db.delete(previous)
     return line_total
 
 
@@ -852,6 +931,46 @@ def _upsert_checkout_provider_assignment_from_ymir(
     return True
 
 
+def _completed_resolution_payment(db, operation, payload):
+    proof = payload.get('payment_verified_source')
+    if not isinstance(proof, dict) or proof.get('source') != 'odoo_cart_financial_execution':
+        return False
+    try:
+        effect = db.get(ResolutionExecutionEffect, UUID(proof['execution_id']))
+        case = db.get(ResolutionCase, effect.resolution_case_id) if effect else None
+        result = (effect.response_payload_json or {}) if effect else {}
+        native = result.get('native') or {}
+        saved_cash = (native.get('odoo') or {}).get('cash') or {}
+        cash = proof['cash']
+        expected_total = operation.order_total_amount
+        if case and case.decision_json.get('outcome') == 'cancel_order':
+            # Cancellation keeps the original commercial snapshot for history;
+            # its completed native correction has zero current goods and cash.
+            if (operation.current_status != 'cancelled_complete'
+                    or operation.order_total_amount != _decimal_or_none(case.decision_json.get('original_total'))
+                    or _decimal_or_none(case.decision_json.get('final_total')) != Decimal(0)):
+                raise ValueError('The completed cancellation must retain its approved original history')
+            expected_total = Decimal(0)
+        valid = (case and case.order_operation_id == operation.id and case.current_status == 'closed'
+            and effect.effect_status == 'completed' and effect.effect_type == 'stock_resolution' and effect.target_system == 'ymir'
+            and result.get('test_adapter') is False and native.get('confirmed') is True
+            and result['execution_id'] == str(effect.id)
+            and result['decision_hash'] == proof['decision_hash'] == case.decision_json['decision_hash']
+            and result['currency'] == proof['currency'] == operation.currency_code
+            and _decimal_or_none(result['final_total']) == _decimal_or_none(proof['final_total']) == expected_total
+            and cash['native_confirmed'] is True and cash['currency'] == operation.currency_code
+            and set(cash['payment_ids']) == set(saved_cash['payment_ids'])
+            and set(cash['invoice_ids']) == set(saved_cash['invoice_ids'])
+            and _decimal_or_none(cash['residual']) == Decimal(0)
+            and all(_decimal_or_none(cash[key]) == expected_total for key in ('net_cash', 'commercial_total'))
+            and payload.get('payment_state') == ('cancelled' if case.decision_json['outcome'] == 'cancel_order' else 'cleared'))
+    except (KeyError, ValueError, TypeError, AttributeError):
+        valid = False
+    if not valid:
+        raise YmirOrderIngestValidationError('The financial source update must match the exact completed native Cart execution')
+    return True
+
+
 def _upsert_payment_snapshot_from_ymir(
     db: Session,
     *,
@@ -861,6 +980,10 @@ def _upsert_payment_snapshot_from_ymir(
     occurred_at: datetime | None,
     payment_state: str | None,
 ) -> bool:
+    if _completed_resolution_payment(db, operation, payload):
+        # The case already records each real refund/top-up. Its current net
+        # balance must never replace or duplicate the original capture.
+        return False
     if not _has_payment_evidence_payload(payload):
         return False
 
@@ -1345,7 +1468,7 @@ def _resolve_delivery_area(db: Session, *, store_code: str, delivery_area_code: 
         return None
     return (
         db.query(DeliveryArea)
-        .filter(DeliveryArea.store_code == store_code)
+        .filter(DeliveryArea.store_code == delivery_store_code_for_source(store_code))
         .filter(DeliveryArea.delivery_area_code == delivery_area_code)
         .first()
     )

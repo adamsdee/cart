@@ -37,6 +37,7 @@ from app.models.operations import (
 )
 from app.models.productivity import ProductivityKpi
 from app.models.resolutions import (
+    ResolutionFinancialReceipt,
     PaymentTransactionSnapshot,
     ResolutionCase,
     ResolutionEvent,
@@ -85,6 +86,7 @@ __all__ = [
     "ReferenceState",
     "QualityCheck",
     "ResolutionCase",
+    "ResolutionFinancialReceipt",
     "ResolutionEvent",
     "ResolutionExecutionEffect",
     "ResolutionItem",
