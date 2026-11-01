@@ -80,3 +80,4 @@ class StockAlertRequest(BaseModel):
     items: list[StockAlertItem] = Field(min_length=1, max_length=100)
     note: str = Field(default="Odoo cannot supply this order", max_length=2000)
     event_id: UUID
+    expected_order_version: str | None = Field(default=None, max_length=512)
