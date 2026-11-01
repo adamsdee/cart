@@ -19,8 +19,14 @@ OPEN = ("closed", "rejected")
 PRE_PICK = {"needs_printing", "ready_to_pack", "picked", "ready", "needs_resolution", "needs_reconciliation"}
 
 
+def order_version(order: OrderOperation) -> str:
+    """Bind an observation to this attempt and its latest operational change."""
+    return f"{order.active_attempt_key or ''}:{order.latest_operational_event_at.isoformat()}"
+
+
 def order_for_update(db: Session, order_id: UUID) -> OrderOperation:
-    order = db.scalar(select(OrderOperation).where(OrderOperation.id == order_id).with_for_update())
+    order = db.scalar(select(OrderOperation).where(OrderOperation.id == order_id)
+        .with_for_update().execution_options(populate_existing=True))
     if order is None:
         raise HTTPException(404, "Order not found")
     return order
@@ -49,6 +55,15 @@ def mark_pending(db: Session, order_id: UUID, request: MarkPendingRequest, *, ac
         if recorded_case.order_operation_id != order_id:
             raise HTTPException(409,"Request identity belongs to a different order")
         return recorded_case
+    if source == "ymir":
+        if order.current_status not in PRE_PICK:
+            raise HTTPException(409, "The order is no longer eligible for a pre-handover stock case")
+        applied = db.scalar(select(ResolutionCase.id).where(
+            ResolutionCase.order_operation_id == order_id,
+            ResolutionCase.current_status == "closed",
+            ResolutionCase.decision_json["decision_hash"].as_string().is_not(None)).limit(1))
+        if applied:
+            raise HTTPException(409, "The original order attempt has already been corrected")
     case = active_case(db, order_id)
     if case is None:
         other=db.scalar(select(ResolutionCase.id).where(ResolutionCase.order_operation_id==order_id,
@@ -57,7 +72,8 @@ def mark_pending(db: Session, order_id: UUID, request: MarkPendingRequest, *, ac
         allowed = order.current_status in PRE_PICK if source=="ymir" else order.current_status=="ready_to_pack"
         if not allowed:
             raise HTTPException(409, "Mark as pending is available from Ready to Pack")
-    lines = {line.id:line for line in db.scalars(select(OrderOperationLine).where(OrderOperationLine.order_operation_id==order_id))}
+    lines = {line.id:line for line in db.scalars(select(OrderOperationLine)
+        .where(OrderOperationLine.order_operation_id==order_id).execution_options(populate_existing=True))}
     if len({item.order_line_id for item in request.items}) != len(request.items):
         raise HTTPException(422, "Choose each missing product once")
     for item in request.items:

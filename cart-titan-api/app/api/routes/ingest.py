@@ -53,13 +53,34 @@ def ingest_shortage(external_order_ref: str,payload: StockAlertRequest,db: Sessi
     _require_ingest_secret(ingest_secret)
     order=get_order_operation_by_source(db,storefront_code=payload.source_system,external_order_ref=external_order_ref)
     if order is None: raise HTTPException(404,"Relay the order before its shortage alert")
+    order=stock.order_for_update(db,order.id)
+    # A lost acknowledgement must return the original result even if the order
+    # has subsequently advanced. A new observation must match the current attempt.
+    from app.models import ResolutionEvent
+    receipt=db.get(ResolutionEvent,payload.event_id)
+    if receipt is not None:
+        case=db.get(ResolutionCase,receipt.resolution_case_id)
+        if case.order_operation_id!=order.id:
+            raise HTTPException(409,"Request identity belongs to a different order")
+        return stock.case_view(db,case)
+    if payload.expected_order_version is not None and payload.expected_order_version!=stock.order_version(order):
+        raise HTTPException(409,"Order changed after the shortage observation; read current facts again")
     if order.payment_state!="cleared": raise HTTPException(409,"Verify the paid order before reporting a fulfillment shortage")
-    lines=list(db.scalars(select(OrderOperationLine).where(OrderOperationLine.order_operation_id==order.id)))
+    if not order.is_actionable and stock.active_case(db,order.id) is None:
+        raise HTTPException(409,"The source order is held for payment, fulfilment or reconciliation review")
+    lines=list(db.scalars(select(OrderOperationLine).where(OrderOperationLine.order_operation_id==order.id)
+        .execution_options(populate_existing=True)))
     missing=[]
     for item in payload.items:
         matches=[line for line in lines if line.sku==item.sku and (item.external_line_ref is None or line.external_line_ref==item.external_line_ref)]
         if not matches or len({line.product_ref for line in matches})!=1:
             raise HTTPException(409,"Shortage product identity needs review")
+        if any(line.quantity_ordered<=0 for line in matches):
+            raise HTTPException(409,"Shortage original line quantities need review")
+        if item.external_line_ref is None and len({
+            (line.unit_price_amount,line.line_total_amount/line.quantity_ordered) for line in matches
+        })!=1:
+            raise HTTPException(409,"Repeated product lines need an exact source line because their paid values differ")
         remaining=item.missing_quantity
         # Repeated lines for the same exact product share the shortage. Keep the
         # allocation stable and never assign more than a line's ordered quantity.
@@ -84,7 +105,8 @@ def resolution_hold(external_order_ref: str,source_system: str="woocommerce",db:
     applied=db.scalar(select(ResolutionCase.id).where(ResolutionCase.order_operation_id==order.id,
         ResolutionCase.current_status=="closed",ResolutionCase.decision_json["decision_hash"].as_string().is_not(None)).limit(1))
     return {"known":True,"held":bool(cases) or bool(applied),"case_ids":[str(case.id) for case in cases],
-        "original_attempt_superseded":bool(applied),"order_status":order.current_status}
+        "original_attempt_superseded":bool(applied),"order_status":order.current_status,
+        "order_version":stock.order_version(order)}
 
 
 @router.get(
