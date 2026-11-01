@@ -27,7 +27,9 @@ def storefront_woo_quotes(
     db: Session = Depends(get_db),
     _: None = Depends(_require_storefront_secret),
 ) -> dict:
-    return build_woo_quote(db, payload)
+    # Release read connections before response validation needs another worker.
+    with db:
+        return build_woo_quote(db, payload)
 
 
 @router.post("/quotes")
@@ -36,7 +38,9 @@ def storefront_quotes(
     db: Session = Depends(get_db),
     _: None = Depends(_require_storefront_secret),
 ) -> dict:
-    return build_woo_quote(db, payload)
+    # Release read connections before response validation needs another worker.
+    with db:
+        return build_woo_quote(db, payload)
 
 
 @router.get("/areas")
