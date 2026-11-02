@@ -4511,6 +4511,17 @@ textarea:focus {
   overflow-y: auto;
 }
 
+@media (max-width: 640px), (max-height: 600px) {
+  .filter-dropdown-menu-grouped {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    width: min(360px, calc(100vw - 32px));
+    max-height: min(70dvh, 520px);
+    transform: translate(-50%, -50%);
+  }
+}
+
 .service-filter-group {
   margin: 4px 0 0;
   padding: 6px 8px;
