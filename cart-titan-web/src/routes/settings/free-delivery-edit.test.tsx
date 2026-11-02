@@ -36,7 +36,7 @@ function mount(overrides: Partial<typeof original> = {}) {
 it("turns off the selected existing policy without creating a replacement", async () => {
   const { records } = mount();
   fireEvent.click(await screen.findByText("Existing campaign"));
-  fireEvent.click(screen.getByRole("button", { name: "Off", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Off" }));
   fireEvent.click(screen.getByRole("button", { name: "Save free delivery policy" }));
   await waitFor(() => expect(patchJson).toHaveBeenCalled());
   expect(patchJson).toHaveBeenCalledWith("/settings/free-delivery-policy", expect.objectContaining({
@@ -61,7 +61,7 @@ it("edits dates on the same policy across repeated saves", async () => {
 it("retains Off when an ordinary background query refreshes before Save", async () => {
   const { client } = mount();
   fireEvent.click(await screen.findByText("Existing campaign"));
-  fireEvent.click(screen.getByRole("button", { name: "Off", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Off" }));
   await client.invalidateQueries({ queryKey: ["settings", "freeDelivery"] });
   fireEvent.click(screen.getByRole("button", { name: "Save free delivery policy" }));
   await waitFor(() => expect(patchJson).toHaveBeenCalledWith("/settings/free-delivery-policy", expect.objectContaining({
@@ -73,7 +73,7 @@ it("does not rewrite an unchanged campaign timeframe when switching Off", async 
   const effective_to = "2026-12-31T18:00:07.806095Z";
   mount({ effective_to });
   fireEvent.click(await screen.findByText("Existing campaign"));
-  fireEvent.click(screen.getByRole("button", { name: "Off", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Off" }));
   fireEvent.click(screen.getByRole("button", { name: "Save free delivery policy" }));
   await waitFor(() => expect(patchJson).toHaveBeenCalledWith("/settings/free-delivery-policy", expect.objectContaining({
     policy_id: original.id, effective_from: original.effective_from, effective_to,
