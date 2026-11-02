@@ -4507,19 +4507,8 @@ textarea:focus {
 }
 
 .filter-dropdown-menu-grouped {
-  max-height: min(60vh, 520px);
+  max-height: min(60dvh, 520px, var(--service-menu-available-height, 520px));
   overflow-y: auto;
-}
-
-@media (max-width: 640px), (max-height: 600px) {
-  .filter-dropdown-menu-grouped {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    width: min(360px, calc(100vw - 32px));
-    max-height: min(70dvh, 520px);
-    transform: translate(-50%, -50%);
-  }
 }
 
 .service-filter-group {

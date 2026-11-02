@@ -131,6 +131,7 @@ const FilterDropdown = ({
   const selected = selectedFilterValues(value);
   const options = filters.filter((filter) => filter.key !== "all" && filter.key !== "all_work");
   const allOption = filters.find((filter) => filter.key === "all" || filter.key === "all_work");
+  const grouped = options.some((option) => option.group);
   const allCount = allOption?.count;
   const allLabel = allOption?.label || "All";
 
@@ -138,11 +139,27 @@ const FilterDropdown = ({
 
   return (
     <CloseableDetails className="filter-dropdown">
-      <summary>
+      <summary onClick={(event) => {
+        if (!grouped) return;
+        const summary = event.currentTarget;
+        const menu = summary.nextElementSibling;
+        if (!(menu instanceof HTMLElement)) return;
+        requestAnimationFrame(() => {
+          if (!summary.isConnected || !summary.closest("details")?.open) return;
+          const rect = summary.getBoundingClientRect();
+          const below = window.innerHeight - rect.bottom - 24;
+          const above = rect.top - 24;
+          const openAbove = below < 160 && above > below;
+          menu.style.setProperty("--service-menu-available-height", `${Math.max(0, openAbove ? above : below)}px`);
+          menu.style.top = openAbove ? "auto" : "calc(100% + 6px)";
+          menu.style.bottom = openAbove ? "calc(100% + 6px)" : "auto";
+          menu.style.left = `${Math.max(16 - rect.left, Math.min(0, window.innerWidth - rect.left - menu.getBoundingClientRect().width - 16))}px`;
+        });
+      }}>
         <span>{selected.length ? filterSummary(label, selected, options) : `${label}: ${allLabel}`}</span>
         {selected.length ? <strong>{selected.length}</strong> : null}
       </summary>
-      <div className={`filter-dropdown-menu${options.some((option) => option.group) ? " filter-dropdown-menu-grouped" : ""}`}>
+      <div className={`filter-dropdown-menu${grouped ? " filter-dropdown-menu-grouped" : ""}`}>
         <button className={`filter-dropdown-option ${selected.length ? "" : "active"}`} type="button" onClick={() => onChange("")}>
           <span>{allLabel}</span>
           {typeof allCount === "number" ? <strong>{allCount.toLocaleString("en-NG")}</strong> : null}
