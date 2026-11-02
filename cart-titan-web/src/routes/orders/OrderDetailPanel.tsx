@@ -482,7 +482,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     ) : null,
   ].filter(Boolean);
 
-  const actionMenuVisible = workflowActions.length || secondaryActions.length || (can("print_batch.create") && printCount);
+  const actionMenuVisible = workflowActions.length || secondaryActions.length;
 
   const renderActionMenu = () =>
     actionMenuVisible ? (
