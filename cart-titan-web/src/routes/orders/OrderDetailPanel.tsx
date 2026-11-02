@@ -383,6 +383,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const isPickupOrder = isStorePickup(detail);
   const printReadiness = getPrintReadiness(detail);
   const printCount = detail.print_batch_ids?.length || 0;
+  const printVerb = printReadiness.state === "printed" ? "Reprint" : "Print";
   const caseId = detail.resolutions?.[0]?.id;
   const placedAt = detail.placed_at || orderCreatedAt(detail, timeline);
   const lineSubtotal = detail.lines.reduce((sum, line) => sum + Number(line.line_total_amount || 0), 0);
@@ -400,14 +401,20 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const Wrapper = variant === "page" ? "section" : "aside";
 
   const workflowActions = [
+    can("print_batch.create") && !getPrintBlockReason(detail) && detail.current_status !== "needs_printing" ? (
+      <button key="print-slip" className="dub-button dub-button-outline order-detail-menu-action" type="button" disabled={printMutation.isPending} onClick={() => printMutation.mutate({ detail })}>
+        {printVerb} slip
+      </button>
+    ) : null,
     can("print_batch.create") && !getPrintBlockReason(detail) ? (
       <button
         key="print-continuous"
         className="dub-button dub-button-outline order-detail-menu-action"
         type="button"
+        disabled={printMutation.isPending}
         onClick={() => printMutation.mutate({ detail, packingSlipFormat: "thermal_roll" })}
       >
-        Print continuous slip
+        {printVerb} continuous slip
       </button>
     ) : null,
     can("print_batch.create") && !getPrintBlockReason(detail) ? (
@@ -415,9 +422,10 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
         key="print-thermal"
         className="dub-button dub-button-outline order-detail-menu-action"
         type="button"
+        disabled={printMutation.isPending}
         onClick={() => printMutation.mutate({ detail, packingSlipFormat: "thermal_4x6" })}
       >
-        Print 4x6 label
+        {printVerb} 4x6 label
       </button>
     ) : null,
     detail.current_status === "ready_to_pack" && can("order.pack.mark") ? (
@@ -494,16 +502,6 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
             <div className="order-detail-menu-group">
               <p className="order-detail-menu-label">Cases and exceptions</p>
               <div className="order-detail-menu-stack">{secondaryActions}</div>
-            </div>
-          ) : null}
-          {can("print_batch.create") && printCount ? (
-            <div className="order-detail-menu-group">
-              <p className="order-detail-menu-label">Packing slip</p>
-              <div className="order-detail-menu-stack">
-                <button className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => printMutation.mutate({ detail })}>Reprint slip</button>
-                <button className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => printMutation.mutate({ detail, packingSlipFormat: "thermal_roll" })}>Reprint continuous slip</button>
-                <button className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => printMutation.mutate({ detail, packingSlipFormat: "thermal_4x6" })}>Reprint 4x6 label</button>
-              </div>
             </div>
           ) : null}
         </div>
@@ -833,7 +831,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const primaryOrderAction = (() => {
     if (detail.current_status === "needs_printing" && can("print_batch.create")) {
       return {
-        label: printReadiness.state === "blocked" ? "Printing blocked" : "Print slip",
+        label: printReadiness.state === "blocked" ? "Printing blocked" : `${printVerb} slip`,
         title: printReadiness.reason || undefined,
         disabled: printMutation.isPending || printReadiness.state === "blocked",
         icon: Printer,

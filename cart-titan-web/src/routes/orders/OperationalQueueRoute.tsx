@@ -10,7 +10,7 @@ import { DataTable } from "../../shared/ui/DataTable";
 import { ErrorState, LoadingState } from "../../shared/ui/StateViews";
 import { hasPermission } from "../../app/access";
 import { useAuth } from "../../shared/auth/AuthContext";
-import { getPrintBlockReason, openPackingSlipPdf, type PackingSlipFormat } from "../../shared/orders/packingSlips";
+import { getPrintBlockReason, getPrintReadiness, openPackingSlipPdf, type PackingSlipFormat } from "../../shared/orders/packingSlips";
 import { CloseableDetails, closeContainingDetails } from "../../shared/ui/CloseableDetails";
 
 import { BulkWorkflow } from "../../shared/orders/BulkWorkflowControls";
@@ -356,9 +356,10 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const batchActions = useMemo<BatchAction[]>(() => {
     const disabled = printMutation.isPending || bulkBusy || isQueueRefreshing || selectedRows.some(row => Boolean(getPrintBlockReason(row)));
     const actions: BatchAction[] = [];
+    const printVerb = selectedRows.length > 0 && selectedRows.every(row => getPrintReadiness(row).state === "printed") ? "Reprint" : "Print";
     if (kind === "orders" && hasPermission(user, "print_batch.create")) {
       actions.push({
-        label: "Print selected",
+        label: `${printVerb} selected`,
         disabled,
         onRun: (target) => {
           closeContainingDetails(target);
@@ -366,7 +367,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
         },
       });
       actions.push({
-        label: "Print continuous slips",
+        label: `${printVerb} continuous slips`,
         disabled,
         onRun: (target) => {
           closeContainingDetails(target);
@@ -377,7 +378,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
         },
       });
       actions.push({
-        label: "Print 4x6 labels",
+        label: `${printVerb} 4x6 labels`,
         disabled,
         onRun: (target) => {
           closeContainingDetails(target);
@@ -450,7 +451,6 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                 Export selected{selectedRows.length ? ` (${selectedRows.length})` : ""}
               </button>
             ) : null}
-            {bucket === "needs_printing" && selectedRows.length > 0 && batchActions[0] && <button className="dub-button" type="button" disabled={batchActions[0].disabled} onClick={event => batchActions[0].onRun(event.currentTarget)}>Print selected ({selectedRows.length})</button>}
             <BatchMoreActionsDropdown
               rows={selectedRows}
               actions={batchActions}
