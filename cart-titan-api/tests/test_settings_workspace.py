@@ -458,3 +458,34 @@ def test_integration_setting_hides_secret_values_but_exposes_config_state() -> N
         approved = checker.post(f"/settings/integrations/{integration_id}/approve")
         assert approved.status_code == 200
         assert approved.json()["approval_status"] == "approved"
+
+
+def test_free_delivery_repeated_edits_keep_identity_history_and_actor() -> None:
+    with _build_session() as session:
+        _seed_admins(session)
+        client = _client(session)
+        _login(client, "ops1@buybetter.ng")
+        payload = {
+            "policy_name": "Existing campaign", "store_code": "trr",
+            "channel_code": "woocommerce", "is_enabled": True,
+            "threshold_amount": "120000.00", "currency_code": "NGN",
+            "effective_from": "2026-10-01T09:00:00Z",
+            "effective_to": "2026-12-31T18:00:07.806095Z", "notes": "Keep this history",
+        }
+        created = client.patch("/settings/free-delivery-policy", json=payload)
+        assert created.status_code == 200
+        policy_id = created.json()["id"]
+        for end in [payload["effective_to"], "2026-12-30T18:00:00Z", "2026-12-29T18:00:00Z"]:
+            saved = client.patch("/settings/free-delivery-policy", json={
+                **payload, "policy_id": policy_id, "is_enabled": False, "effective_to": end,
+            })
+            assert saved.status_code == 200
+            item = saved.json()
+            assert item["id"] == policy_id
+            assert item["is_enabled"] is False
+            assert item["updated_by"] == "ops1@buybetter.ng"
+            assert item["threshold_amount"] == "120000.00"
+            assert item["notes"] == "Keep this history"
+            assert item["effective_from"].startswith("2026-10-01T09:00:00")
+            assert item["effective_to"].startswith(str(end).removesuffix("Z"))
+            assert client.get("/settings/free-delivery-policy").json()["total"] == 1

@@ -80,7 +80,7 @@ const datetimeInputValue = (value: unknown) => {
   if (!value) return "";
   const date = new Date(String(value));
   if (Number.isNaN(date.getTime())) return "";
-  return date.toISOString().slice(0, 16);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 };
 
 const apiDatetimeValue = (value: FormDataEntryValue | null) => {
@@ -718,15 +718,20 @@ const FreeDeliveryPolicyDrawer = ({
     <form className="settings-form settings-drawer-form" key={String(formSeed.id || "__new__")} onSubmit={(event) => {
       event.preventDefault();
       const form = new FormData(event.currentTarget);
+      const savedDate = (field: "effective_from" | "effective_to") =>
+        String(form.get(field) || "") === datetimeInputValue(formSeed[field])
+          ? formSeed[field] || null
+          : apiDatetimeValue(form.get(field));
       onSave({
+        ...(formSeed.id && formSeed.id !== "__new__" ? { policy_id: String(formSeed.id) } : {}),
         policy_name: String(form.get("policy_name") || "Free delivery threshold"),
         store_code: String(form.get("store_code") || defaultStore),
         channel_code: String(form.get("channel_code") || defaultChannel),
         is_enabled: form.get("is_enabled") === "true",
         threshold_amount: String(form.get("threshold_amount") || defaultThreshold),
         currency_code: String(form.get("currency_code") || defaultCurrency),
-        effective_from: apiDatetimeValue(form.get("effective_from")),
-        effective_to: apiDatetimeValue(form.get("effective_to")),
+        effective_from: savedDate("effective_from"),
+        effective_to: savedDate("effective_to"),
         notes: String(form.get("notes") || "") || null,
       });
     }}>
