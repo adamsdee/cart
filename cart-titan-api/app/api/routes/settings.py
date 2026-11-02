@@ -76,6 +76,7 @@ from app.services.settings_workspace import (
     update_integration_draft,
     update_pricing_rule_draft,
 )
+from app.services.settings_counts import settings_directory_counts
 from app.services.token_auth import AuthContext
 
 router = APIRouter(prefix="/settings", tags=["settings"])
@@ -92,6 +93,15 @@ def _ensure_seeded(db: Session) -> None:
     created += ensure_seeded_same_day_policy_workspace(db)
     if created:
         db.commit()
+
+
+@router.get("/counts")
+def settings_counts(
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_any_permission("admin.settings", "provider.settings.approve", "staff.manage")),
+) -> dict:
+    _ensure_seeded(db)
+    return settings_directory_counts(db, auth)
 
 
 @router.get("/providers")

@@ -174,7 +174,7 @@ def list_storefront_area_rows(
     return results
 
 
-def list_coverage_directory(db: Session) -> dict:
+def list_coverage_directory(db: Session, *, include_resolution_posture: bool = True) -> dict:
     areas = list_delivery_areas(db)
     coverage_rows = list_delivery_area_coverage_rows(db)
     reference_lgas = {row.lga_code: row for row in list_reference_lgas(db)}
@@ -202,7 +202,7 @@ def list_coverage_directory(db: Session) -> dict:
             delivery_area_code=area.delivery_area_code if row.serviceable else None,
             state_code=state_code,
             serviceable=row.serviceable,
-        )
+        ) if include_resolution_posture else None
         items.append(
             {
                 "id": str(row.id),
@@ -232,7 +232,7 @@ def list_coverage_directory(db: Session) -> dict:
             delivery_area_code=area.delivery_area_code,
             state_code=area.state_code,
             serviceable=True,
-        )
+        ) if include_resolution_posture else None
         items.append(
             {
                 "id": f"default:{area.store_code}:{area.delivery_area_code}",
@@ -263,7 +263,7 @@ def list_coverage_directory(db: Session) -> dict:
                 delivery_area_code=None,
                 state_code=lga.state_code,
                 serviceable=False,
-            )
+            ) if include_resolution_posture else None
             items.append(
                 {
                     "id": f"unmapped:{store_code}:{lga.lga_code}",
