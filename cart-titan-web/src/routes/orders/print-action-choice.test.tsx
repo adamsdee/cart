@@ -142,6 +142,7 @@ it.each(["needs_resolution", "finance_review", "cancelled_complete"])("does not 
   mount("single", { current_status, print_batch_ids: ["print-1"] });
   await screen.findAllByText("Ada Buyer");
   expect(screen.queryAllByRole("button", { name: /^Reprint/ })).toHaveLength(0);
+  expect(screen.queryByLabelText("Order actions")).not.toBeInTheDocument();
 });
 
 it("keeps all print formats behind the existing permission after printing", async () => {
