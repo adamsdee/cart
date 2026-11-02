@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, postJson } from "../../shared/api/client";
@@ -74,7 +74,7 @@ const downloadCsv = (rows: OrderQueueItem[], filename: string) => {
   URL.revokeObjectURL(url);
 };
 
-type QueueFilterOption = { key: string; label: string; count?: number };
+type QueueFilterOption = { key: string; label: string; count?: number; group?: string };
 type BatchAction = {
   label: string;
   disabled?: boolean;
@@ -131,6 +131,7 @@ const FilterDropdown = ({
   const selected = selectedFilterValues(value);
   const options = filters.filter((filter) => filter.key !== "all" && filter.key !== "all_work");
   const allOption = filters.find((filter) => filter.key === "all" || filter.key === "all_work");
+  const grouped = options.some((option) => option.group);
   const allCount = allOption?.count;
   const allLabel = allOption?.label || "All";
 
@@ -138,23 +139,42 @@ const FilterDropdown = ({
 
   return (
     <CloseableDetails className="filter-dropdown">
-      <summary>
+      <summary onClick={(event) => {
+        if (!grouped) return;
+        const summary = event.currentTarget;
+        const menu = summary.nextElementSibling;
+        if (!(menu instanceof HTMLElement)) return;
+        requestAnimationFrame(() => {
+          if (!summary.isConnected || !summary.closest("details")?.open) return;
+          const rect = summary.getBoundingClientRect();
+          const below = window.innerHeight - rect.bottom - 24;
+          const above = rect.top - 24;
+          const openAbove = below < 160 && above > below;
+          menu.style.setProperty("--service-menu-available-height", `${Math.max(0, openAbove ? above : below)}px`);
+          menu.style.top = openAbove ? "auto" : "calc(100% + 6px)";
+          menu.style.bottom = openAbove ? "calc(100% + 6px)" : "auto";
+          menu.style.left = `${Math.max(16 - rect.left, Math.min(0, window.innerWidth - rect.left - menu.getBoundingClientRect().width - 16))}px`;
+        });
+      }}>
         <span>{selected.length ? filterSummary(label, selected, options) : `${label}: ${allLabel}`}</span>
         {selected.length ? <strong>{selected.length}</strong> : null}
       </summary>
-      <div className="filter-dropdown-menu">
+      <div className={`filter-dropdown-menu${grouped ? " filter-dropdown-menu-grouped" : ""}`}>
         <button className={`filter-dropdown-option ${selected.length ? "" : "active"}`} type="button" onClick={() => onChange("")}>
           <span>{allLabel}</span>
           {typeof allCount === "number" ? <strong>{allCount.toLocaleString("en-NG")}</strong> : null}
         </button>
-        {options.map((filter) => {
+        {options.map((filter, index) => {
           const checked = selected.includes(filter.key);
           return (
-            <label key={filter.key} className={`filter-dropdown-option ${checked ? "active" : ""}`}>
+            <Fragment key={filter.key}>
+            {filter.group && filter.group !== options[index - 1]?.group ? <p className="dub-card-label service-filter-group">{filter.group}</p> : null}
+            <label className={`filter-dropdown-option ${checked ? "active" : ""}`}>
               <input type="checkbox" checked={checked} onChange={() => onChange(toggleFilterValue(value, filter.key))} />
               <span>{filter.label || titleCase(filter.key)}</span>
               {typeof filter.count === "number" ? <strong>{filter.count.toLocaleString("en-NG")}</strong> : null}
             </label>
+            </Fragment>
           );
         })}
       </div>
@@ -350,6 +370,19 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   if (query.data) lastQueueDataRef.current = query.data;
 
   const queueData = query.data || lastQueueDataRef.current;
+  const speedOptions = (queueData?.service_level_filters || []).filter((option) => option.key !== "all");
+  const destinationOptions = (queueData?.route_filters || []).filter((option) => option.key !== "all");
+  const isCollectionOption = (option: QueueFilterOption) => /pickup|locker/.test(option.key);
+  const serviceOptions: QueueFilterOption[] = [
+    { key: "all", label: "All", count: queueData?.service_level_filters?.find((option) => option.key === "all")?.count ?? queueData?.route_filters?.find((option) => option.key === "all")?.count },
+    ...speedOptions.map((option) => ({ ...option, key: `speed:${option.key}`, group: "Delivery speed" })),
+    ...destinationOptions.filter((option) => !isCollectionOption(option)).map((option) => ({ ...option, key: `destination:${option.key}`, group: "Delivery area" })),
+    ...destinationOptions.filter(isCollectionOption).map((option) => ({ ...option, key: `destination:${option.key}`, group: "Pickup and lockers" })),
+  ];
+  const selectedServices = [
+    ...selectedFilterValues(serviceLevel).map((key) => `speed:${key}`),
+    ...selectedFilterValues(routeFilter).map((key) => `destination:${key}`),
+  ].join(",");
   const isQueueRefreshing = query.isFetching && Boolean(queueData);
   const visibleRows = queueData?.items || [];
   const selectedRows = useMemo(() => visibleRows.filter((row) => selected.has(row.id)), [selected, visibleRows]);
@@ -546,17 +579,16 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                 {kind !== "finance" ? (
                   <FilterDropdown
                     label="Service"
-                    value={serviceLevel}
-                    filters={queueData.service_level_filters || []}
-                    onChange={(next) => setRouteState({ service_level: next, offset: 0 })}
-                  />
-                ) : null}
-                {kind !== "finance" ? (
-                  <FilterDropdown
-                    label="Route/zone"
-                    value={routeFilter}
-                    filters={queueData.route_filters || []}
-                    onChange={(next) => setRouteState({ route_filter: next, offset: 0 })}
+                    value={selectedServices}
+                    filters={serviceOptions}
+                    onChange={(next) => {
+                      const values = selectedFilterValues(next);
+                      setRouteState({
+                        service_level: values.filter((key) => key.startsWith("speed:")).map((key) => key.slice("speed:".length)).join(","),
+                        route_filter: values.filter((key) => key.startsWith("destination:")).map((key) => key.slice("destination:".length)).join(","),
+                        offset: 0,
+                      });
+                    }}
                   />
                 ) : null}
                 {kind !== "finance" ? <FilterDropdown label="Provider" value={providerFilter} filters={queueData.provider_filters || []} onChange={next => setRouteState({ provider_filter: next, offset: 0 })} /> : null}
