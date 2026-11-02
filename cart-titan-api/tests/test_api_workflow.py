@@ -2691,6 +2691,8 @@ def test_orders_queue_exposes_fulfillment_labels_and_filters() -> None:
         assert body["service_level_filters"] == [
             {"key": "all", "label": "All service levels", "count": 3},
             {"key": "same_day", "label": "Same-day", "count": 1},
+            {"key": "standard", "label": "Standard", "count": 1},
+            {"key": "extended", "label": "Extended", "count": 0},
         ]
         assert body["route_filters"] == [
             {"key": "all", "label": "All routes", "count": 3},

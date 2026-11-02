@@ -82,6 +82,7 @@ from app.schemas.operations import (
     TimelineEntry,
     ZeroValueExceptionApprovalResponse,
 )
+from app.services.service_levels import canonical_service_level_code, compatible_service_level_codes
 from app.services.token_auth import AuthContext
 from app.services.order_feedback import get_order_feedback_summary, request_order_feedback_notification
 from app.services.provider_directory import provider_supports_assignment
@@ -233,6 +234,8 @@ FULFILLMENT_FILTER_DEFINITIONS = (
 SERVICE_LEVEL_FILTER_DEFINITIONS = (
     ("all", "All service levels"),
     ("same_day", "Same-day"),
+    ("standard", "Standard"),
+    ("extended", "Extended"),
 )
 
 ROUTE_FILTER_DEFINITIONS = (
@@ -515,13 +518,14 @@ def _operation_fulfillment_clauses(requested: tuple[str, ...]) -> list:
     return [or_(*clauses)] if clauses else []
 
 
+def _service_level_filter_clause_for_key(key: str):
+    return OrderOperation.service_level_code.in_(compatible_service_level_codes(key))
+
+
 def _operation_service_level_clauses(requested: tuple[str, ...]) -> list:
     if "all" in requested:
         return []
-    clauses = []
-    if "same_day" in requested:
-        clauses.append(OrderOperation.service_level_code == "same_day")
-    return [or_(*clauses)] if clauses else []
+    return [or_(*(_service_level_filter_clause_for_key(key) for key in requested))]
 
 
 def _operation_route_filter_clauses(requested: tuple[str, ...]) -> list:
@@ -563,16 +567,7 @@ def _normalize_owner_filter(value: str | None) -> str:
 
 
 def _pickup_location_clause(token: str):
-    return and_(
-        _route_text_clause(token),
-        and_(
-            or_(
-                OrderOperation.service_level_code.in_(("pickup", "locker")),
-                FulfillmentRoute.provider_fulfillment_method_code.in_(("store_pickup", "provider_pickup", "locker_pickup")),
-                FulfillmentRoute.handover_mode.in_(("pickup", "provider_pickup")),
-            )
-        ),
-    )
+    return and_(_route_text_clause(token), *_operation_fulfillment_clauses(("pickup",)))
 
 
 def _route_text_clause(token: str):
@@ -591,6 +586,13 @@ def _route_filter_clause_for_key(key: str):
         return _pickup_location_clause("lekki")
     if key == "surulere_pickup":
         return _pickup_location_clause("surulere")
+    if key == "lekki_locker":
+        return and_(_route_text_clause("lekki"), *_operation_fulfillment_clauses(("locker",)))
+    if key == "fez_locker":
+        return and_(
+            or_(_route_text_clause("fez"), _route_text_clause("abuja")),
+            *_operation_fulfillment_clauses(("locker",)),
+        )
     if key == "lagos_mainland":
         return _route_text_clause("mainland")
     if key == "lagos_island":
@@ -700,10 +702,13 @@ def _count_fulfillment_filters(db: Session, clauses: list) -> dict[str, int]:
 
 
 def _count_service_level_filters(db: Session, clauses: list) -> dict[str, int]:
-    counts = _empty_service_level_counts()
-    counts["all"] = _count_operations(db, clauses)
-    counts["same_day"] = _count_operations(db, [*clauses, OrderOperation.service_level_code == "same_day"])
-    return counts
+    keys = [key for key, _ in SERVICE_LEVEL_FILTER_DEFINITIONS if key != "all"]
+    stmt = select(
+        func.count(OrderOperation.id).label("all"),
+        *(func.coalesce(func.sum(case((_service_level_filter_clause_for_key(key), 1), else_=0)), 0).label(key) for key in keys),
+    ).select_from(OrderOperation).where(*clauses)
+    row = db.execute(stmt).mappings().one()
+    return {key: int(row[key] or 0) for key in ["all", *keys]}
 
 
 def _count_route_filters(db: Session, clauses: list, *, keys: tuple[str, ...] | None = None) -> dict[str, int]:
@@ -863,10 +868,13 @@ def list_finance_orders_queue(
 
     normalized_owner_filter = _normalize_owner_filter(owner_filter)
     owner_clauses = _operation_owner_filter_clauses(auth, normalized_owner_filter)
-    operations = list(db.scalars(select(OrderOperation).where(
+    base_clauses = [
         *_operation_base_clauses(search=search, date_from=date_from, date_to=date_to, provider_filter=provider_filter),
         *owner_clauses,
-    ).order_by(OrderOperation.latest_operational_event_at.desc(), OrderOperation.created_at.desc())))
+    ]
+    operations = list(db.scalars(select(OrderOperation).where(*base_clauses)
+        .order_by(OrderOperation.latest_operational_event_at.desc(), OrderOperation.created_at.desc())))
+    route_keys_by_id = _route_filter_keys_by_id(db, base_clauses) if operations else {}
     contexts = list_contexts_for_operations(db, operations)
     normalized_fulfillment = _normalize_fulfillment_filter(fulfillment)
     normalized_service_level = _normalize_service_level_filter(service_level)
@@ -909,7 +917,7 @@ def list_finance_orders_queue(
             service_level_counts[service_level_key] = service_level_counts.get(service_level_key, 0) + 1
         if not _matches_service_level_filter(operation.service_level_code, normalized_service_level):
             continue
-        route_keys = _route_filter_keys(operation)
+        route_keys = route_keys_by_id[operation.id]
         route_counts["all"] += 1
         for route_key in route_keys:
             route_counts[route_key] = route_counts.get(route_key, 0) + 1
@@ -2975,10 +2983,8 @@ def _normalize_service_level_filter(value: str | None) -> tuple[str, ...]:
 
 
 def _service_level_filter_key(service_level_code: str | None) -> str | None:
-    normalized = str(service_level_code or "").strip().lower()
-    if normalized == "same_day":
-        return normalized
-    return None
+    normalized = canonical_service_level_code(service_level_code)
+    return normalized if normalized in {key for key, _ in SERVICE_LEVEL_FILTER_DEFINITIONS if key != "all"} else None
 
 
 def _matches_service_level_filter(service_level_code: str | None, requested: tuple[str, ...]) -> bool:
@@ -3001,40 +3007,14 @@ def _matches_route_filter(route_keys: set[str], requested: tuple[str, ...]) -> b
     return "all" in requested or any(key in route_keys for key in requested)
 
 
-def _route_filter_keys(operation: OrderOperation) -> set[str]:
-    keys: set[str] = set()
-    haystack = " ".join(
-        str(value or "").strip().lower()
-        for value in (
-            operation.route_code,
-            operation.coverage_code,
-            operation.delivery_area_code,
-            operation.pickup_location_code,
-            operation.pickup_location_label,
-            operation.state_code,
-        )
+def _route_filter_keys_by_id(db: Session, clauses: list) -> dict[UUID, set[str]]:
+    keys = [key for key, _ in ROUTE_FILTER_DEFINITIONS if key != "all"]
+    stmt = (
+        select(OrderOperation.id, *(_route_filter_clause_for_key(key).label(key) for key in keys))
+        .outerjoin(FulfillmentRoute, OrderOperation.route_code == FulfillmentRoute.route_code)
+        .where(*clauses)
     )
-    is_pickup = (
-        operation.service_level_code in {"pickup", "locker"}
-        or "pickup" in haystack
-        or "locker" in haystack
-    )
-    if is_pickup and "lekki" in haystack:
-        keys.add("lekki_pickup")
-    if is_pickup and "surulere" in haystack:
-        keys.add("surulere_pickup")
-    if "locker" in haystack and "lekki" in haystack:
-        keys.add("lekki_locker")
-    if "locker" in haystack and ("fez" in haystack or "abuja" in haystack):
-        keys.add("fez_locker")
-    if "mainland" in haystack:
-        keys.add("lagos_mainland")
-    if "island" in haystack:
-        keys.add("lagos_island")
-    normalized_state = str(operation.state_code or "").strip().lower()
-    if "interstate" in haystack or (normalized_state and normalized_state not in {"la", "lagos", "ng-la"}):
-        keys.add("interstate")
-    return keys
+    return {row["id"]: {key for key in keys if row[key]} for row in db.execute(stmt).mappings()}
 
 
 def _filter_operations_by_placed_date(
