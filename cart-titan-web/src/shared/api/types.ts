@@ -135,6 +135,7 @@ export type OrderQueueItem = {
   is_actionable: boolean;
   bucket: string;
   blocked_reason?: string | null;
+  print_batch_count?: number;
   is_overdue?: boolean;
   overdue_label?: string | null;
 };
