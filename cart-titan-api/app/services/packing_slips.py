@@ -10,7 +10,7 @@ from reportlab.graphics import renderPDF
 from reportlab.graphics.barcode.qr import QrCodeWidget
 from reportlab.graphics.shapes import Drawing
 from reportlab.lib.colors import HexColor
-from reportlab.lib.pagesizes import letter
+from reportlab.lib.pagesizes import A4, letter
 from reportlab.lib.units import inch, mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase.pdfmetrics import stringWidth
@@ -131,8 +131,8 @@ def generate_packing_slips_pdf(
             _draw_order_thermal_4x6(
                 pdf, context.operation, context.lines, continuous=True, page_height=height,
             )
-        elif packing_slip_format == "thermal_4x6":
-            _draw_order_thermal_4x6(pdf, context.operation, context.lines)
+        elif packing_slip_format in {"thermal_4x6", "a4"}:
+            _draw_order_thermal_4x6(pdf, context.operation, context.lines, a4=packing_slip_format == "a4")
         else:
             _draw_order(pdf, context.operation, context.lines)
 
@@ -149,6 +149,8 @@ def _page_size_for_format(
 ) -> tuple[float, float]:
     if packing_slip_format in {"thermal_4x6", "thermal_roll"}:
         return THERMAL_4X6_PAGE_SIZE
+    if packing_slip_format == "a4":
+        return A4
     return LETTER_PAGE_SIZE
 
 
@@ -348,6 +350,7 @@ def _draw_order_thermal_4x6(
     *,
     continuous: bool = False,
     page_height: float = 432,
+    a4: bool = False,
 ) -> float:
     """The approved four-inch layout, on fixed labels or a continuous roll."""
     from reportlab.pdfbase import pdfmetrics
@@ -424,11 +427,18 @@ def _draw_order_thermal_4x6(
         text("Skincare experts", right, top + 20.25, 6, color=muted, align="right")
 
     def header():
+        if a4:
+            # Reuse the approved 4x6 design at a readable scale on each A4 page.
+            # showPage resets the canvas transform, so apply it for continuations too.
+            margin = 11 * mm
+            scale = min((A4[0] - 2 * margin) / 288, (A4[1] - 2 * margin) / 432)
+            pdf.translate((A4[0] - 288 * scale) / 2, (A4[1] - 432 * scale) / 2)
+            pdf.scale(scale, scale)
         _draw_thermal_brand_mark(pdf, page_height=page_height)
         text("BuyBetter", 42.328, 30, 15, "Jost-Medium", tracking=-.225)
         text("PACKING SLIP", right, 24, 9.495, bold, align="right", tracking=1.125)
         text(f"#{external_ref}", right, 33.75, 6, semibold, align="right", width=158)
-        pdf.linkURL(qr_payload, (114, page_height - 37, right, page_height - 27), relative=0)
+        pdf.linkURL(qr_payload, (114, page_height - 37, right, page_height - 27), relative=1)
         rule(43.5)
         if page_number > 1:
             # Continuations reserve space for every item rather than repeating
@@ -437,7 +447,7 @@ def _draw_order_thermal_4x6(
             text(area, left, 74, 7.5, width=190)
             text(f"Continued · {page_number}", left, 88, 6, color=muted)
             _draw_qr(pdf, qr_payload, 224, page_height - 99, 49)
-            pdf.linkURL(qr_payload, (224, page_height - 99, 273, page_height - 50), relative=0)
+            pdf.linkURL(qr_payload, (224, page_height - 99, 273, page_height - 50), relative=1)
             footer()
             return 0
         # Bound the banner; unusually long labels are also printed in full
@@ -466,7 +476,7 @@ def _draw_order_thermal_4x6(
     qr_top = 102 + extra
     # A real protected URL replaces the decorative example QR in the reference.
     _draw_qr(pdf, qr_payload, 214.312, page_height - qr_top - 59.438, 59.438)
-    pdf.linkURL(qr_payload, (214.312, page_height - qr_top - 59.438, right, page_height - qr_top), relative=0)
+    pdf.linkURL(qr_payload, (214.312, page_height - qr_top - 59.438, right, page_height - qr_top), relative=1)
     text("Date", 214.312, 172.5 + extra, 6, color=muted)
     text(order_date, 233.074, 172.5 + extra, 6, semibold, width=40.676)
     text("Items", 214.312, 181.5 + extra, 6, color=muted)
@@ -1630,11 +1640,11 @@ def _service_label(
         state_code,
     )
 
+    if normalized_service_level == "same_day":
+        return f"Same-Day · {zone_label} Delivery" if zone_label else "Same-Day Delivery"
+
     if zone_label:
         return f"{zone_label} Delivery"
-
-    if normalized_service_level == "same_day":
-        return "Same-Day Delivery"
     if normalized_service_level == "extended":
         return "Extended Delivery"
     if normalized_service_level == "standard":

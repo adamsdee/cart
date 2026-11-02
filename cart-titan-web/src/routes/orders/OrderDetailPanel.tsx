@@ -340,7 +340,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     },
   });
   const printMutation = useMutation({
-    mutationFn: async ({ detail, packingSlipFormat = "letter" }: { detail: OrderDetail; packingSlipFormat?: PackingSlipFormat }) => {
+    mutationFn: async ({ detail, packingSlipFormat = "a4" }: { detail: OrderDetail; packingSlipFormat?: PackingSlipFormat }) => {
       const blockedReason = getPrintBlockReason(detail);
       if (blockedReason) throw new Error(`${detail.external_order_ref} cannot be printed: ${blockedReason}`);
       await openPackingSlipPdf([detail.id], "Single slip printed", packingSlipFormat);

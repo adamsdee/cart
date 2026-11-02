@@ -572,7 +572,7 @@ describe("route-owned Cart Titan frontend", () => {
       expect(packingSlipCall).toBeTruthy();
       expect(JSON.parse(String((packingSlipCall?.[1] as RequestInit).body))).toMatchObject({
         order_operation_ids: [orderId],
-        packing_slip_format: "letter",
+        packing_slip_format: "a4",
       });
     });
   });
