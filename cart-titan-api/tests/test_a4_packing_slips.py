@@ -5,10 +5,11 @@ import pytest
 from pypdf import PdfReader
 from reportlab.lib.pagesizes import A4, letter
 
-from app.models import OrderOperationLine
+from app.main import app
+from app.models import FulfillmentEvent, OrderOperationLine, PrintBatch
 from app.schemas.operations import PackingSlipPdfRequest
 from app.services.packing_slips import generate_packing_slips_pdf
-from test_api_workflow import _build_session
+from test_api_workflow import _build_session, _client_with_seed, _login
 from test_thermal_packing_slip_design import reference_order
 
 
@@ -88,3 +89,33 @@ def test_existing_letter_and_fixed_thermal_page_sizes_are_preserved():
         for paper, dimensions in [("letter", letter), ("thermal_4x6", (288, 432))]:
             page = PdfReader(BytesIO(generate_packing_slips_pdf(db, [order.id], packing_slip_format=paper))).pages[0]
             assert (float(page.mediabox.width), float(page.mediabox.height)) == dimensions
+
+
+def test_a4_print_and_reprint_keep_the_existing_actor_history_and_workflow():
+    with _build_session() as db:
+        order = reference_order(db)
+        client = _client_with_seed(db)
+        _login(client, "processor@buybetter.ng")
+        original_total = order.order_total_amount
+        try:
+            for count in [1, 2]:
+                response = client.post("/orders/packing-slips/pdf", json={
+                    "order_operation_ids": [str(order.id)], "packing_slip_format": "a4",
+                    "record_print_batch": True, "note": "A4 workflow acceptance",
+                })
+                assert response.status_code == 200
+                assert response.headers["x-cart-titan-packing-slip-format"] == "a4"
+                page = PdfReader(BytesIO(response.content)).pages[0]
+                assert float(page.mediabox.width) == pytest.approx(A4[0], abs=.01)
+                db.refresh(order)
+                assert order.current_status == "ready_to_pack"
+                assert order.order_total_amount == original_total
+                assert db.query(PrintBatch).count() == count
+            assert {batch.printed_by for batch in db.query(PrintBatch)} == {"processor@buybetter.ng"}
+            assert {batch.batch_type for batch in db.query(PrintBatch)} == {"single_order_slip", "reprint_run"}
+            events = db.query(FulfillmentEvent).filter(FulfillmentEvent.order_operation_id == order.id,
+                FulfillmentEvent.event_type.in_(["slip_printed", "slip_reprinted"])).all()
+            assert {event.event_type for event in events} == {"slip_printed", "slip_reprinted"}
+            assert all(event.actor_ref == "processor@buybetter.ng" for event in events)
+        finally:
+            app.dependency_overrides.clear()

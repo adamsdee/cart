@@ -36,10 +36,10 @@ export const getPrintBlockReason = (order?: PrintableOrder | null) => {
   if (status === "needs_resolution") return "Resolve the open order case before printing.";
   if (status === "delivery_exception") return "Resolve the delivery exception before printing.";
   if (terminalStatuses.has(status)) return "Closed orders cannot be printed.";
+  if (order.is_actionable === false || (order.payment_state && order.payment_state !== "cleared")) {
+    return "This order cannot move forward because payment is still on hold.";
+  }
   if (status === "needs_printing") {
-    if (order.is_actionable === false || (order.payment_state && order.payment_state !== "cleared")) {
-      return "This order cannot move forward because payment is still on hold.";
-    }
     const serviceLevel = String(order.service_level_code || "").toLowerCase();
     const deliveryLike = fulfillmentGroup(order.fulfillment_method_code) === "delivery";
     if (deliveryLike && !["pickup", "locker"].includes(serviceLevel) && (!order.delivery_area_code || !order.state_code || !order.coverage_code)) {

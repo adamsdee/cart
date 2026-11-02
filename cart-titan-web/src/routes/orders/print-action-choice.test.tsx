@@ -149,3 +149,12 @@ it("keeps all print formats behind the existing permission after printing", asyn
   await screen.findAllByText("Ada Buyer");
   expect(screen.queryByRole("button", { name: /^(Reprint|Print) / })).not.toBeInTheDocument();
 });
+
+it.each([
+  { payment_state: "pending", is_actionable: true },
+  { payment_state: "cleared", is_actionable: false },
+])("keeps recorded reprints blocked by the existing payment/actionability rule: %j", async hold => {
+  mount("single", { ...hold, current_status: "ready_to_pack", print_batch_ids: ["print-1"] });
+  await screen.findAllByText("Ada Buyer");
+  expect(screen.queryAllByRole("button", { name: /^Reprint/ })).toHaveLength(0);
+});
