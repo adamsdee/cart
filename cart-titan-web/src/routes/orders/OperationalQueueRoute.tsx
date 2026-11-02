@@ -316,7 +316,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   useEffect(() => { setSelected(new Set()); }, [kind, bucket, search, fulfillment, serviceLevel, routeFilter, providerFilter, ownerFilter, dateFrom, dateTo, offset, limit]);
 
   const printMutation = useMutation({
-    mutationFn: async ({ ids, packingSlipFormat = "letter" }: { ids: string[]; packingSlipFormat?: PackingSlipFormat }) => {
+    mutationFn: async ({ ids, packingSlipFormat = "a4" }: { ids: string[]; packingSlipFormat?: PackingSlipFormat }) => {
       const blocked = ids
         .map((id) => visibleRows.find((row) => row.id === id))
         .map((order) => ({ order, reason: getPrintBlockReason(order) }))

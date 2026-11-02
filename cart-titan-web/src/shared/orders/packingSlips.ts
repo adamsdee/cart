@@ -1,6 +1,6 @@
 import { apiBlob } from "../api/client";
 
-export type PackingSlipFormat = "letter" | "thermal_4x6" | "thermal_roll";
+export type PackingSlipFormat = "letter" | "a4" | "thermal_4x6" | "thermal_roll";
 
 type PrintableOrder = {
   id: string;
@@ -62,7 +62,7 @@ export const getPrintReadiness = (order?: PrintableOrder | null) => {
   return { state: "neutral", label: "Print not needed", reason: "" };
 };
 
-export const openPackingSlipPdf = async (orderIds: string[], note: string, packingSlipFormat: PackingSlipFormat = "letter") => {
+export const openPackingSlipPdf = async (orderIds: string[], note: string, packingSlipFormat: PackingSlipFormat = "a4") => {
   const uniqueIds = [...new Set(orderIds.filter(Boolean))];
   if (!uniqueIds.length) throw new Error("Choose at least one order to print.");
   const blob = await apiBlob("/orders/packing-slips/pdf", {
