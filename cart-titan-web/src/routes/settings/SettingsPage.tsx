@@ -80,7 +80,7 @@ const datetimeInputValue = (value: unknown) => {
   if (!value) return "";
   const date = new Date(String(value));
   if (Number.isNaN(date.getTime())) return "";
-  return date.toISOString().slice(0, 16);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 };
 
 const apiDatetimeValue = (value: FormDataEntryValue | null) => {
@@ -104,6 +104,7 @@ export const SettingsPage = () => {
   const visibleSections = (Object.keys(sections) as SettingsSection[]).filter(canAccessSection);
   const effectiveSection = canAccessSection(section) ? section : visibleSections[0];
   const effectiveConfig = effectiveSection ? sections[effectiveSection] : config;
+  const countsQuery = useQuery({ queryKey: ["settings", "counts"], enabled: visibleSections.length > 0, queryFn: () => api<Partial<Record<SettingsSection, number>>>("/settings/counts") });
   const listQuery = useQuery({ queryKey: ["settings", section, "list"], enabled: section !== "users" && canAccessSection(section), queryFn: () => api<ListResponse>(config.list), placeholderData: emptySettingsList });
   const metaQuery = useQuery({ queryKey: ["settings", section, "meta"], enabled: section !== "users" && canAccessSection(section), queryFn: () => api<Record<string, unknown>>(config.meta) });
   const detailQuery = useQuery({ queryKey: ["settings", section, activeId], enabled: Boolean(activeId), queryFn: () => api<Record<string, unknown>>(config.detail(activeId || "")) });
@@ -116,7 +117,7 @@ export const SettingsPage = () => {
       throw new Error("Unsupported settings action");
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["settings", section] });
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
     },
   });
   const uploadMutation = useMutation({
@@ -126,39 +127,39 @@ export const SettingsPage = () => {
         body: formData,
       }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["settings", section] });
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
     },
   });
   const removeContractMutation = useMutation({
     mutationFn: ({ providerCode, contractId }: { providerCode: string; contractId: string }) =>
       api(`/settings/providers/${providerCode}/contracts/${contractId}`, { method: "DELETE" }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["settings", "providers"] });
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
     },
   });
   const coverageMutation = useMutation({
     mutationFn: (payload: unknown) => patchJson("/settings/coverage", payload),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["settings", "coverage"] });
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
     },
   });
   const bootstrapStatesMutation = useMutation({
     mutationFn: () => postJson("/settings/coverage/reference-states/bootstrap"),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["settings", "coverage"] });
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
     },
   });
   const importGeographyMutation = useMutation({
     mutationFn: (payload: unknown) => postJson("/settings/coverage/reference-geography/import", payload),
     onSuccess: async () => {
       setGeographyPayload("");
-      await queryClient.invalidateQueries({ queryKey: ["settings", "coverage"] });
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
     },
   });
   const freeDeliveryMutation = useMutation({
     mutationFn: (payload: unknown) => patchJson("/settings/free-delivery-policy", payload),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["settings", "freeDelivery"] });
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
     },
   });
   const sectionRows = useMemo(() => {
@@ -170,12 +171,12 @@ export const SettingsPage = () => {
     const filteredRows = needle ? sectionRows.filter((row) => JSON.stringify(row).toLowerCase().includes(needle)) : sectionRows;
     return filteredRows.map((row, index) => ({ id: rowId(row) || String(index), ...row }));
   }, [sectionRows, search]);
-  const sectionCounts = useMemo(
-    () =>
-      Object.fromEntries(
-        (Object.keys(sections) as SettingsSection[]).map((key) => [key, key === section ? (["pricingRules", "interstatePrices"].includes(key) ? sectionRows.length : listTotal(listQuery.data)) : 0]),
-      ) as Record<SettingsSection, number>,
-    [listQuery.data, section, sectionRows],
+  const sectionCounts = Object.fromEntries(
+    (Object.keys(sections) as SettingsSection[]).map((key) => [key,
+      countsQuery.data?.[key] ?? (key === section && section !== "users" && !listQuery.isPlaceholderData && listQuery.isSuccess
+        ? (["pricingRules", "interstatePrices"].includes(key) ? sectionRows.length : listTotal(listQuery.data))
+        : countsQuery.isError ? "—" : "…"),
+    ]),
   );
 
   useEffect(() => {
@@ -212,6 +213,7 @@ export const SettingsPage = () => {
           ))}
         </aside>
         <>
+          {countsQuery.isError ? <ErrorState message="Settings counts could not be loaded." onRetry={() => void countsQuery.refetch()} /> : null}
           {listQuery.isLoading ? <LoadingState label={`Loading ${config.label}`} /> : null}
           {listQuery.isError ? <ErrorState message={listQuery.error.message} onRetry={() => void listQuery.refetch()} /> : null}
           {listQuery.data && section === "coverage" ? (
@@ -718,15 +720,20 @@ const FreeDeliveryPolicyDrawer = ({
     <form className="settings-form settings-drawer-form" key={String(formSeed.id || "__new__")} onSubmit={(event) => {
       event.preventDefault();
       const form = new FormData(event.currentTarget);
+      const savedDate = (field: "effective_from" | "effective_to") =>
+        String(form.get(field) || "") === datetimeInputValue(formSeed[field])
+          ? formSeed[field] || null
+          : apiDatetimeValue(form.get(field));
       onSave({
+        ...(formSeed.id && formSeed.id !== "__new__" ? { policy_id: String(formSeed.id) } : {}),
         policy_name: String(form.get("policy_name") || "Free delivery threshold"),
         store_code: String(form.get("store_code") || defaultStore),
         channel_code: String(form.get("channel_code") || defaultChannel),
         is_enabled: form.get("is_enabled") === "true",
         threshold_amount: String(form.get("threshold_amount") || defaultThreshold),
         currency_code: String(form.get("currency_code") || defaultCurrency),
-        effective_from: apiDatetimeValue(form.get("effective_from")),
-        effective_to: apiDatetimeValue(form.get("effective_to")),
+        effective_from: savedDate("effective_from"),
+        effective_to: savedDate("effective_to"),
         notes: String(form.get("notes") || "") || null,
       });
     }}>

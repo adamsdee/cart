@@ -68,7 +68,7 @@ export function StaffUsers({ actor }: { actor: AuthUser }) {
   const meta = useQuery({ queryKey: ["staff-roles"], queryFn: () => api<{role_options: Role[]}>("/settings/users/meta") });
   const history = useQuery({ queryKey: ["staff-history", selectedId], enabled: selectedId !== null, queryFn: () => api<{items: Event[]}>(`/settings/users/${selectedId}/access-history`) });
   const selected = users.data?.items.find(u => u.id === selectedId);
-  const refresh = async () => { await queryClient.invalidateQueries({ queryKey: ["staff-users"] }); await queryClient.invalidateQueries({ queryKey: ["staff-history"] }); };
+  const refresh = async () => { await queryClient.invalidateQueries({ queryKey: ["staff-users"] }); await queryClient.invalidateQueries({ queryKey: ["staff-history"] }); await queryClient.invalidateQueries({ queryKey: ["settings", "counts"] }); };
   const edit = useMutation({ mutationFn: (body: Record<string, unknown>) => patchJson(`/settings/users/${selectedId}/access`, body), onSuccess: refresh });
   const create = useMutation({ mutationFn: () => postJson("/settings/users/zoho", form), onSuccess: async () => { setCreated(form.email); setAdding(false); setForm({first_name:"",last_name:"",email:"",role_codes:[]}); await refresh(); } });
   return <div className="settings-directory ct-users-shell">
