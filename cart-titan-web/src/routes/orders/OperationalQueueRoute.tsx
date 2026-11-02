@@ -11,6 +11,7 @@ import { ErrorState, LoadingState } from "../../shared/ui/StateViews";
 import { hasPermission } from "../../app/access";
 import { useAuth } from "../../shared/auth/AuthContext";
 import { getPrintBlockReason, getPrintReadiness, openPackingSlipPdf, type PackingSlipFormat } from "../../shared/orders/packingSlips";
+import { orderIdFromScan } from "../../shared/orders/orderScan";
 import { CloseableDetails, closeContainingDetails } from "../../shared/ui/CloseableDetails";
 
 import { BulkWorkflow } from "../../shared/orders/BulkWorkflowControls";
@@ -511,7 +512,15 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                   <input
                     type="search"
                     value={searchDraft}
-                    onChange={(event) => { setSelected(new Set()); setSearchDraft(event.target.value); }}
+                    onChange={(event) => { setSelected(new Set()); setSearchDraft(orderIdFromScan(event.target.value) || event.target.value); }}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter") return;
+                      const orderId = orderIdFromScan(event.currentTarget.value);
+                      if (!orderId) return;
+                      event.preventDefault();
+                      navigate(`${routePath(kind)}/${orderId}`);
+                    }}
+                    title="Scan a packing-slip QR or enter a Cart ID, then press Enter to open the order."
                     placeholder={
                       kind === "logistics"
                         ? "Search delivery, customer, waybill, or route"
