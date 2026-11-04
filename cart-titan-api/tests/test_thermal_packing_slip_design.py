@@ -125,7 +125,7 @@ def test_reference_layout_anchors_match_the_supplied_four_by_six_artwork():
         "Ship to": (14.168, 108, "SemiBold"),
         "Staging Delivery Customer 4": (14.168, 122.25, "Bold"),
         "08090000004": (14.168, 135, "SemiBold"),
-        "Date": (214.312, 172.5, "Regular"),
+        "Date": (214.312, 181.5, "Regular"),
         "Cosrx Fulfillment Test Essence": (31.16, 236.25, "SemiBold"),
         "Subtotal": (126.434, 340.5, "Regular"),
         "Thank you for shopping with BuyBetter!": (14.168, 408, "SemiBold"),
