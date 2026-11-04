@@ -18,7 +18,7 @@ from reportlab.pdfgen import canvas
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
-from app.models.operations import OrderOperation
+from app.models.operations import OrderOperation, Provider
 from app.repositories.operations import get_order_operation_context
 from app.services.reference_geography import NIGERIA_REFERENCE_STATES
 from app.services.service_levels import canonical_service_level_code
@@ -116,11 +116,14 @@ def generate_packing_slips_pdf(
     pdf.setSubject("Packing slips")
 
     for index, context in enumerate(contexts):
+        checkout_choice = next((row for row in context.assignments if row.assigned_by == "woo_checkout"), None)
+        provider = db.get(Provider, checkout_choice.provider_code) if checkout_choice else None
+        delivery_label = f"Delivery · {provider.provider_name}" if provider else "Delivery"
         if packing_slip_format == "thermal_roll":
             # Measure with the same layout before creating the final page.
             measuring_pdf = canvas.Canvas(BytesIO(), pagesize=THERMAL_4X6_PAGE_SIZE)
             height = _draw_order_thermal_4x6(
-                measuring_pdf, context.operation, context.lines, continuous=True,
+                measuring_pdf, context.operation, context.lines, continuous=True, delivery_label=delivery_label,
             )
             if height > 3000 * mm:
                 raise HTTPException(
@@ -129,12 +132,12 @@ def generate_packing_slips_pdf(
                 )
             pdf.setPageSize((THERMAL_4X6_PAGE_SIZE[0], height))
             _draw_order_thermal_4x6(
-                pdf, context.operation, context.lines, continuous=True, page_height=height,
+                pdf, context.operation, context.lines, continuous=True, page_height=height, delivery_label=delivery_label,
             )
         elif packing_slip_format in {"thermal_4x6", "a4"}:
-            _draw_order_thermal_4x6(pdf, context.operation, context.lines, a4=packing_slip_format == "a4")
+            _draw_order_thermal_4x6(pdf, context.operation, context.lines, a4=packing_slip_format == "a4", delivery_label=delivery_label)
         else:
-            _draw_order(pdf, context.operation, context.lines)
+            _draw_order(pdf, context.operation, context.lines, delivery_label=delivery_label)
 
         if index < len(contexts) - 1:
             pdf.showPage()
@@ -158,6 +161,8 @@ def _draw_order(
     pdf: canvas.Canvas,
     operation: OrderOperation,
     lines,
+    *,
+    delivery_label: str = "Delivery",
 ) -> None:
     item_count = sum(
         int(line.quantity_ordered or 0)
@@ -274,6 +279,7 @@ def _draw_order(
         top=totals_top,
         operation=operation,
         lines=lines,
+        delivery_label=delivery_label,
     )
 
 
@@ -351,6 +357,7 @@ def _draw_order_thermal_4x6(
     continuous: bool = False,
     page_height: float = 432,
     a4: bool = False,
+    delivery_label: str = "Delivery",
 ) -> float:
     """The approved four-inch layout, on fixed labels or a continuous roll."""
     from reportlab.pdfbase import pdfmetrics
@@ -437,8 +444,6 @@ def _draw_order_thermal_4x6(
         _draw_thermal_brand_mark(pdf, page_height=page_height)
         text("BuyBetter", 42.328, 30, 15, "Jost-Medium", tracking=-.225)
         text("PACKING SLIP", right, 24, 9.495, bold, align="right", tracking=1.125)
-        text(f"#{external_ref}", right, 33.75, 6, semibold, align="right", width=158)
-        pdf.linkURL(qr_payload, (114, page_height - 37, right, page_height - 27), relative=1)
         rule(43.5)
         if page_number > 1:
             # Continuations reserve space for every item rather than repeating
@@ -448,6 +453,8 @@ def _draw_order_thermal_4x6(
             text(f"Continued · {page_number}", left, 88, 6, color=muted)
             _draw_qr(pdf, qr_payload, 224, page_height - 99, 49)
             pdf.linkURL(qr_payload, (224, page_height - 99, 273, page_height - 50), relative=1)
+            text(f"#{external_ref}", 273, 107, 6.5, semibold, align="right", width=49)
+            pdf.linkURL(qr_payload, (224, page_height - 110, 273, page_height - 100), relative=1)
             footer()
             return 0
         # Bound the banner; unusually long labels are also printed in full
@@ -477,10 +484,12 @@ def _draw_order_thermal_4x6(
     # A real protected URL replaces the decorative example QR in the reference.
     _draw_qr(pdf, qr_payload, 214.312, page_height - qr_top - 59.438, 59.438)
     pdf.linkURL(qr_payload, (214.312, page_height - qr_top - 59.438, right, page_height - qr_top), relative=1)
-    text("Date", 214.312, 172.5 + extra, 6, color=muted)
-    text(order_date, 233.074, 172.5 + extra, 6, semibold, width=40.676)
-    text("Items", 214.312, 181.5 + extra, 6, color=muted)
-    text(item_count, 233.074, 181.5 + extra, 6, semibold)
+    text(f"#{external_ref}", right, 168 + extra, 7.5, semibold, align="right", width=64)
+    pdf.linkURL(qr_payload, (right - 64, page_height - 171 - extra, right, page_height - 162 - extra), relative=1)
+    text("Date", 214.312, 181.5 + extra, 6, color=muted)
+    text(order_date, 233.074, 181.5 + extra, 6, semibold, width=40.676)
+    text("Items", 214.312, 190.5 + extra, 6, color=muted)
+    text(item_count, 233.074, 190.5 + extra, 6, semibold)
     text("Ship to", left, 108 + extra, 6.495, semibold, muted)
 
     # The source customer identifier is not necessarily an email address.
@@ -583,8 +592,10 @@ def _draw_order_thermal_4x6(
     totals_top = max(340.5, y + 14.5) if continuous else 340.5
     text("Subtotal", 126.434, totals_top)
     text(_format_currency(subtotal, operation.currency_code), right, totals_top, align="right", width=105)
-    text("Delivery", 126.434, totals_top + 12)
-    text(_format_currency(delivery, operation.currency_code), right, totals_top + 12, align="right", width=105)
+    delivery_amount = _format_currency(delivery, operation.currency_code)
+    amount_width = min(105, stringWidth(delivery_amount, regular, 7.5))
+    text(delivery_label, 126.434, totals_top + 12, width=right - amount_width - 8 - 126.434)
+    text(delivery_amount, right, totals_top + 12, align="right", width=105)
     pdf.setStrokeColor(black)
     pdf.setLineWidth(.75)
     pdf.roundRect(127.125, page_height - totals_top - 46.125, 146.25, 25.5, 2.8, stroke=1, fill=0)
@@ -795,7 +806,7 @@ def _draw_address_section(
 
     qr_size = 27 * mm
     qr_x = right_x
-    qr_y = top - 52 * mm
+    qr_y = top - 49 * mm
 
     _draw_qr(
         pdf,
@@ -804,6 +815,9 @@ def _draw_address_section(
         qr_y,
         qr_size,
     )
+
+    _draw_fit_text(pdf, f"#{external_order_ref}", x=qr_x, y=qr_y - 3 * mm,
+        max_width=right_w, font_name="Helvetica-Bold", font_size=9.2, min_font_size=7)
 
     _draw_text_lines(
         pdf,
@@ -1043,6 +1057,7 @@ def _draw_bottom_section(
     top: float,
     operation: OrderOperation,
     lines,
+    delivery_label: str = "Delivery",
 ) -> None:
     subtotal = float(
         sum(
@@ -1144,11 +1159,9 @@ def _draw_bottom_section(
         ),
     )
 
-    pdf.drawString(
-        label_x,
-        top - 10 * mm,
-        "Delivery:",
-    )
+    _draw_fit_text(pdf, f"{delivery_label}:", x=label_x, y=top - 10 * mm,
+        max_width=max(40, value_right - label_x - stringWidth(_format_currency(delivery, operation.currency_code), "Helvetica", 10) - 8),
+        font_name="Helvetica", font_size=10, min_font_size=7)
 
     pdf.drawRightString(
         value_right,
