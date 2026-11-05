@@ -104,6 +104,7 @@ final class WC_Order
         return '';
     }
 
+    public function get_address(string $type = 'billing'): array { return []; }
     public function get_billing_first_name(): string
     {
         return 'Ada';
