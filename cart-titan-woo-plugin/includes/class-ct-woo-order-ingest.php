@@ -178,6 +178,8 @@ final class CT_Woo_Order_Ingest
                     'email' => $order->get_billing_email(),
                     'phone' => $order->get_billing_phone(),
                 ],
+                'shipping_address' => $order->get_address('shipping'),
+                'billing_address' => $order->get_address('billing'),
                 'line_items' => array_values(array_map(
                     static function (WC_Order_Item_Product $item): array {
                         $product = $item->get_product();

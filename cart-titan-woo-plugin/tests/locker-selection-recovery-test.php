@@ -32,6 +32,7 @@ final class WC_Order {
     public function get_status(): string { return 'completed'; }
     public function get_shipping_state(): string { return 'FC'; }
     public function get_billing_state(): string { return ''; }
+    public function get_address(string $type = 'billing'): array { return []; }
     public function get_billing_first_name(): string { return 'Test'; }
     public function get_billing_last_name(): string { return 'Buyer'; }
     public function get_billing_email(): string { return 'fixture@example.invalid'; }
