@@ -118,10 +118,17 @@ const orderDetail: OrderDetail = {
   print_batch_ids: [] as string[],
 };
 
+// Native <dialog> focus behaviour is covered separately in Chromium.
+Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value() { this.setAttribute("open", ""); } });
+Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value() { this.removeAttribute("open"); } });
+
 const settlementList = {
   items: [
     {
       id: "batch-paystack-1",
+      merchant_account_id: "105808", account_label: "Website", bank_label: "Stanbic", bank_last4: "6043", currency: "NGN",
+      review_token: "current-review", membership_complete: true, posting_state: "unposted", provider_status: "success",
+      blocking_reasons: ["settlement_exception_open"],
       provider_code: "paystack",
       settlement_reference: "11700253",
       settlement_date: "2026-09-11",
@@ -135,7 +142,11 @@ const settlementList = {
     },
     {
       id: "batch-opay-1",
-      provider_code: "opay",
+      merchant_account_id: "1798421", account_label: "POS", bank_label: "Moniepoint", bank_last4: "1562", currency: "NGN",
+      review_token: "current-review-clean", membership_complete: true, posting_state: "unposted", provider_status: "success",
+      bank_evidence: { eligible: true, reference: "BANK/TEST/1", date: "2026-11-08", amount: "4158693.60", verified_by: "finance@test.invalid", verified_at: "2026-11-08T12:00:00Z" },
+      blocking_reasons: [],
+      provider_code: "paystack",
       settlement_reference: "11699871",
       settlement_date: "2026-09-12",
       gross_amount: "4221009.00",
@@ -144,9 +155,11 @@ const settlementList = {
       transaction_count: 72,
       matched_count: 72,
       open_exception_count: 0,
-      status: "ready_for_odoo",
+      status: "ready_to_post",
     },
   ],
+  summary: { action_needed: 1, ready_to_post: 1 },
+  reports: [{ status: "ready_to_post", currency: "NGN", payout_count: 1, net_amount: "4158693.60" }],
   total: 2,
   limit: 50,
   offset: 0,
@@ -154,6 +167,7 @@ const settlementList = {
 
 const settlementDetail = {
   ...settlementList.items[0],
+  first_issue: undefined as unknown,
   transactions: [
     {
       id: "transaction-1",
@@ -184,6 +198,8 @@ const settlementDetail = {
     },
   ],
 };
+
+settlementDetail.first_issue = settlementDetail.transactions[0];
 
 const cleanSettlementDetail = {
   ...settlementList.items[1],
@@ -234,6 +250,12 @@ const installFetchMock = (user: AuthUser | null = fullAccessUser, queue: QueueRe
       })) });
       if (path === "/auth/me") return user ? response(user) : response({ detail: "unauthorized" }, 401);
       if (path === "/overview") return response({ ready_to_pack: 0, picked: 0, ready: 0, in_progress: 0, needs_attention: 0, overdue_summary: { total: 0, items: [] } });
+      if (path === "/finance/settlements") return response(settlementList);
+      if (path === "/finance/settlements/paystack/11700253") return response(settlementDetail);
+      if (path === "/finance/settlements/paystack/11699871") return response(cleanSettlementDetail);
+      if (path === "/finance/settlement-transactions/transaction-1/candidates") return response({ items: [{ id: "payment-1", model: "payment_verification", reference: "504750", amount: "29332.00", currency: "NGN", merchant_account_id: "105808" }] });
+      if (path === "/finance/settlement-exceptions/exception-1/resolve" && init?.method === "POST") return response({ status: "resolved" });
+      if (path === "/finance/settlements/paystack/11699871/post-to-odoo" && init?.method === "POST") return response({ status: "posted", odoo_move_name: "MISC/2026/0001" });
       if (path === "/settlements") return response(settlementList);
       if (path === "/settlements/paystack/11700253") return response(settlementDetail);
       if (path === "/settlements/opay/11699871") return response(cleanSettlementDetail);
@@ -394,7 +416,7 @@ describe("route-owned Cart Titan frontend", () => {
     ["/logistics", "Logistics"],
     ["/productivity", "Productivity"],
     ["/finance-review", "Finance review"],
-    ["/settlement-review", "Settlement Review"],
+    ["/settlement-review", "Settlements"],
     ["/exports", "Operational packets"],
     ["/customer-comms", "Notification trace"],
     ["/settings", "Operational settings and routing control."],
@@ -445,67 +467,53 @@ describe("route-owned Cart Titan frontend", () => {
     await waitFor(() => expect(screen.queryByText("Quote and integration audits")).not.toBeInTheDocument());
   });
 
-  it("renders settlement review data and opens transaction exception detail", async () => {
+  it("links an actual verified payment while retaining the payout context", async () => {
     const { container } = renderRoute("/settlement-review");
-
-    expect(await screen.findByRole("heading", { name: "Settlement Review", level: 1 })).toBeInTheDocument();
-    expect(container.querySelector('[data-route="settlement-review"].route-stack')).toBeInTheDocument();
-    expect(container.querySelector(".settlement-panel.table-card")).toBeInTheDocument();
-    expect(container.querySelector(".settlement-table-wrap.dub-table-wrap")).toBeInTheDocument();
-    expect(container.querySelector(".settlement-table.dub-table")).toBeInTheDocument();
-    expect(await screen.findByText("11700253")).toBeInTheDocument();
-    expect(await screen.findByText("Not ready for Odoo")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Review settlement 11700253" }));
-
-    expect(await screen.findByRole("heading", { name: "Paystack settlement 11700253" })).toBeInTheDocument();
-    expect(await screen.findByText("504750_1786096804")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Resolve exceptions before Odoo" })).toBeDisabled();
-    expect(screen.getByText("Audit history")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Review exception for 504750_1786096804" }));
-
-    expect(await screen.findByRole("dialog", { name: "Review settlement exception" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Mark as external/ }));
-    fireEvent.change(screen.getByPlaceholderText("Explain your decision or add context..."), { target: { value: "Confirmed this is a walk-in settlement." } });
-    fireEvent.click(screen.getByRole("button", { name: "Save and resolve" }));
-
+    expect(await screen.findByRole("heading", { name: "Settlements", level: 1 })).toBeInTheDocument();
+    await waitFor(() => expect(container.querySelector(".settlements-workspace .s-table")).toBeInTheDocument());
+    fireEvent.click(await screen.findByRole("button", { name: "Review payout 11700253" }));
+    expect(await screen.findByRole("heading", { name: "Review payout", level: 1 })).toBeInTheDocument();
+    expect(screen.getByText("504750_1786096804")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Post to Odoo" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Find matching payment/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Link a verified payment" });
+    expect(within(dialog).getByText("Results stay within this merchant account.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Link payment" })).toBeDisabled();
+    fireEvent.click(await screen.findByRole("radio"));
+    fireEvent.click(screen.getByRole("button", { name: "Link payment" }));
     await waitFor(() => {
       const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
-      const resolveCall = calls.find(([input, init]) => String(input).endsWith("/settlements/exceptions/exception-1/resolve") && init?.method === "POST");
-      expect(resolveCall).toBeTruthy();
-      expect(JSON.parse(String(resolveCall?.[1]?.body))).toEqual({
-        action: "mark_external",
-        note: "Confirmed this is a walk-in settlement.",
-      });
+      const call = calls.find(([input, init]) => String(input).includes("/finance/settlement-exceptions/exception-1/resolve") && init?.method === "POST");
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({ action: "attach_missing_payment", payment_verification_id: "payment-1" });
     });
   });
 
   it("opens settlement reports from the review workspace", async () => {
     renderRoute("/settlement-review");
 
-    fireEvent.click(await screen.findByRole("button", { name: "View reports" }));
+    fireEvent.click(await screen.findByText("More", { selector: "summary" }));
+    fireEvent.click(screen.getByRole("button", { name: "View reports" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Settlement reports" });
     expect(dialog).toBeInTheDocument();
     expect(screen.getByText("Settlements in view")).toBeInTheDocument();
   });
 
-  it("posts a clean settlement to Odoo through Cart Titan", async () => {
+  it("requires explicit confirmation and current evidence before posting", async () => {
     renderRoute("/settlement-review");
-
-    fireEvent.click(await screen.findByRole("button", { name: "Review settlement 11699871" }));
-
-    expect(await screen.findByRole("heading", { name: "OPay settlement 11699871" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Re-check & Post to Odoo" }));
-
+    fireEvent.click(await screen.findByRole("button", { name: "Review payout 11699871" }));
+    expect(await screen.findByRole("heading", { name: "Review payout", level: 1 })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Post to Odoo/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Post this payout to Odoo?" });
+    const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
+    expect(calls.some(([,init]) => init?.method === "POST")).toBe(false);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirm & post" }));
     await waitFor(() => {
-      const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;
-      const postCall = calls.find(([input, init]) => String(input).endsWith("/settlements/opay/11699871/post-to-odoo") && init?.method === "POST");
-      expect(postCall).toBeTruthy();
-      expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({
-        closure_note: "Closed from Cart Titan Settlement Review.",
-      });
+      const call = calls.find(([input,init]) => String(input).includes("/finance/settlements/paystack/11699871/post-to-odoo") && init?.method === "POST");
+      expect(call).toBeTruthy();
+      expect(String(call?.[0])).toContain("merchant_account_id=1798421");
+      expect(JSON.parse(String(call?.[1]?.body))).toEqual({ review_token: "current-review-clean" });
     });
   });
 
@@ -958,8 +966,8 @@ describe("route-owned Cart Titan frontend", () => {
   it("shows settlement batches as a direct finance sidebar destination", async () => {
     const { container } = renderRoute("/finance-review?tab=settlements");
 
-    expect(await screen.findByRole("heading", { name: "Settlement batches", level: 1 })).toBeInTheDocument();
-    expect(container.querySelector('.route-stack[data-route="settlement-batches"]')).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Settlements", level: 1 })).toBeInTheDocument();
+    expect(container.querySelector('.settlements-workspace')).toBeInTheDocument();
     const sidebar = container.querySelector(".ct-sidebar");
     expect(sidebar).toBeInTheDocument();
     expect(within(sidebar as HTMLElement).getByRole("button", { name: /Settlement batches/i })).toHaveClass("is-active");
