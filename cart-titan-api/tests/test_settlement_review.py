@@ -1,10 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-import json
-import base64
-import hmac
-import hashlib
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
@@ -169,44 +165,34 @@ def test_finance_can_resolve_settlement_exception_through_ymir(monkeypatch) -> N
             return {
                 "status": "resolved",
                 "exception_id": "11111111-1111-1111-1111-111111111111",
-                "resolution_action": "attach_missing_payment",
+                "resolution_action": "mark_external",
             }
 
-    def fake_post(method: str, url: str, *, params=None, content: bytes, headers: dict[str, str], timeout: int) -> Response:
-        captured.update({"url": url, "json": json.loads(content), "headers": headers, "timeout": timeout})
-        encoded, signature = headers["X-Settlement-Actor"].split(".")
-        expected = base64.urlsafe_b64encode(hmac.new(b"ymir-secret",encoded.encode(),hashlib.sha256).digest()).decode().rstrip("=")
-        assert hmac.compare_digest(expected, signature)
-        claims = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
-        assert claims["email"] == "finance@buybetter.ng"
-        assert claims["body_sha256"] == hashlib.sha256(content).hexdigest()
-        assert claims["method"] == method == "POST"
-        return Response()
+    def fake_post(url: str, *, json: dict[str, object], headers: dict[str, str], timeout: int) -> Response:
+        captured.update({"url": url, "json": json, "headers": headers, "timeout": timeout})
         return Response()
 
     monkeypatch.setattr(
         "app.services.settlement_review.get_settings",
         lambda: RuntimeSettings(ymir_admin_base_url="https://ymir.test", ymir_api_token="ymir-secret", ymir_request_timeout_seconds=7),
     )
-    monkeypatch.setattr("app.services.settlement_review.httpx.request", fake_post)
+    monkeypatch.setattr("app.services.settlement_review.httpx.post", fake_post)
 
     with _client(session) as client:
         _login(client, "finance@buybetter.ng")
         response = client.post(
             "/settlements/exceptions/11111111-1111-1111-1111-111111111111/resolve",
-            json={"action": "attach_missing_payment", "payment_verification_id": "payment-1"},
+            json={"action": "mark_external", "note": "Confirmed this is a walk-in payment."},
         )
 
     assert response.status_code == 200
     assert response.json()["status"] == "resolved"
     assert captured == {
         "url": "https://ymir.test/internal/finance/settlement-exceptions/11111111-1111-1111-1111-111111111111/resolve",
-        "json": {"action": "attach_missing_payment", "payment_verification_id": "payment-1"},
-        "headers": captured["headers"],
+        "json": {"action": "mark_external", "note": "Confirmed this is a walk-in payment."},
+        "headers": {"Authorization": "Bearer ymir-secret"},
         "timeout": 7,
     }
-    assert captured["headers"]["Authorization"] == "Bearer ymir-secret"
-    assert "X-Settlement-Actor" in captured["headers"]
     app.dependency_overrides.clear()
 
 
@@ -231,39 +217,29 @@ def test_finance_can_post_clean_settlement_to_odoo_through_ymir(monkeypatch) -> 
                 "blocking_reasons": [],
             }
 
-    def fake_post(method: str, url: str, *, params=None, content: bytes, headers: dict[str, str], timeout: int) -> Response:
-        captured.update({"url": url, "json": json.loads(content), "headers": headers, "timeout": timeout})
-        encoded, signature = headers["X-Settlement-Actor"].split(".")
-        expected = base64.urlsafe_b64encode(hmac.new(b"ymir-secret",encoded.encode(),hashlib.sha256).digest()).decode().rstrip("=")
-        assert hmac.compare_digest(expected, signature)
-        claims = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
-        assert claims["email"] == "finance@buybetter.ng"
-        assert claims["body_sha256"] == hashlib.sha256(content).hexdigest()
-        assert claims["method"] == method == "POST"
-        return Response()
+    def fake_post(url: str, *, json: dict[str, object], headers: dict[str, str], timeout: int) -> Response:
+        captured.update({"url": url, "json": json, "headers": headers, "timeout": timeout})
         return Response()
 
     monkeypatch.setattr(
         "app.services.settlement_review.get_settings",
         lambda: RuntimeSettings(ymir_admin_base_url="https://ymir.test", ymir_api_token="ymir-secret", ymir_request_timeout_seconds=7),
     )
-    monkeypatch.setattr("app.services.settlement_review.httpx.request", fake_post)
+    monkeypatch.setattr("app.services.settlement_review.httpx.post", fake_post)
 
     with _client(session) as client:
         _login(client, "finance@buybetter.ng")
         response = client.post(
             "/settlements/paystack/11700253/post-to-odoo",
-            json={"review_token": "reviewed-current-evidence"},
+            json={"closure_note": "All exceptions resolved."},
         )
 
     assert response.status_code == 200
     assert response.json()["odoo_move_name"] == "MISC/2026/0001"
     assert captured == {
         "url": "https://ymir.test/internal/finance/settlements/paystack/11700253/post-to-odoo",
-        "json": {"review_token": "reviewed-current-evidence"},
-        "headers": captured["headers"],
+        "json": {"closure_note": "All exceptions resolved."},
+        "headers": {"Authorization": "Bearer ymir-secret"},
         "timeout": 7,
     }
-    assert captured["headers"]["Authorization"] == "Bearer ymir-secret"
-    assert "X-Settlement-Actor" in captured["headers"]
     app.dependency_overrides.clear()

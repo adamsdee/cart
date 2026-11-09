@@ -1,11 +1,6 @@
 from __future__ import annotations
 
 from typing import Any
-import hashlib
-import json as jsonlib
-import time
-
-from app.services.token_auth import AuthContext, _encode_signed_payload
 
 import httpx
 from fastapi import HTTPException, status
@@ -76,17 +71,16 @@ def list_settlement_batches(
     )
 
 
-def get_settlement_detail(*, provider_code: str, settlement_reference: str, merchant_account_id: str | None = None) -> dict[str, Any]:
-    from urllib.parse import quote
-    return _ymir_get(f"/internal/finance/settlements/{quote(provider_code, safe='')}/{quote(settlement_reference, safe='')}", params={"merchant_account_id": merchant_account_id} if merchant_account_id is not None else {})
+def get_settlement_detail(*, provider_code: str, settlement_reference: str) -> dict[str, Any]:
+    return _ymir_get(f"/internal/finance/settlements/{provider_code}/{settlement_reference}", params={})
 
 
-def _request_ymir(method: str, path: str, *, params: dict[str, Any] | None = None, json: dict[str, Any] | None = None, actor: AuthContext | None = None) -> dict[str, Any]:
+def _request_ymir(method: str, path: str, *, params: dict[str, Any] | None = None, json: dict[str, Any] | None = None) -> dict[str, Any]:
     settings = get_settings()
     if not settings.ymir_admin_base_url or not settings.ymir_api_token:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="ymir_finance_bridge_unconfigured")
 
-    response = _send_request(settings, method, path, params=params, json=json, actor=actor)
+    response = _send_request(settings, method, path, params=params, json=json)
     if response.status_code >= 400:
         raise HTTPException(status_code=response.status_code, detail=_response_detail(response))
     try:
@@ -105,33 +99,16 @@ def _send_request(
     *,
     params: dict[str, Any] | None,
     json: dict[str, Any] | None,
-    actor: AuthContext | None = None,
 ) -> httpx.Response:
     url = f"{settings.ymir_admin_base_url.rstrip('/')}{path}"
     headers = {"Authorization": f"Bearer {settings.ymir_api_token}"}
-    body = jsonlib.dumps(json, separators=(",", ":"), ensure_ascii=False).encode() if json is not None else b""
-    if actor is not None:
-        permissions = []
-        if "payment_verification.review" in actor.permissions:
-            permissions.append("settlement.review")
-        if {"refund.approve", "exception.manage"}.intersection(actor.permissions):
-            permissions.append("settlement.post")
-        query = str(httpx.QueryParams(params or {}))
-        target = path + ("?" + query if query else "")
-        headers["X-Settlement-Actor"] = _encode_signed_payload({
-            "user_id": actor.user_id, "email": actor.email, "permissions": permissions,
-            "exp": int(time.time()) + 60, "method": method.upper(), "path": target,
-            "body_sha256": hashlib.sha256(body).hexdigest(),
-        }, settings.ymir_api_token)
-    if json is not None:
-        headers["Content-Type"] = "application/json"
     try:
         return httpx.request(
             method,
             url,
             headers=headers,
             params=params,
-            content=body if json is not None else None,
+            json=json,
             timeout=settings.ymir_request_timeout_seconds,
         )
     except httpx.RequestError as exc:
