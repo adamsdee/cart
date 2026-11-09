@@ -82,7 +82,7 @@ from app.schemas.operations import (
     TimelineEntry,
     ZeroValueExceptionApprovalResponse,
 )
-from app.services.delivery_geography import delivery_coverage_code
+from app.services.delivery_geography import delivery_areas_for_source, delivery_coverage_code
 from app.services.service_levels import canonical_service_level_code, compatible_service_level_codes
 from app.services.token_auth import AuthContext
 from app.services.order_feedback import get_order_feedback_summary, request_order_feedback_notification
@@ -1459,22 +1459,9 @@ def list_delivery_assignment_options(db: Session, *, order_operation_id: UUID, m
 def list_delivery_mapping_options(db: Session, *, order_operation_id: UUID) -> DeliveryMappingOptionsResponse:
     context = _require_operation_context(db, order_operation_id)
     operation = context.operation
-    query = (
-        db.query(DeliveryArea)
-        .filter(DeliveryArea.store_code == delivery_store_code_for_source(operation.storefront_code))
-        .filter(DeliveryArea.is_active.is_(True))
-    )
-    if operation.state_code:
-        query = query.filter(DeliveryArea.state_code == operation.state_code)
-    areas = query.order_by(DeliveryArea.state_code.asc(), DeliveryArea.city_label.asc(), DeliveryArea.delivery_area_code.asc()).all()
-    if not areas and operation.state_code:
-        areas = (
-            db.query(DeliveryArea)
-            .filter(DeliveryArea.store_code == delivery_store_code_for_source(operation.storefront_code))
-            .filter(DeliveryArea.is_active.is_(True))
-            .order_by(DeliveryArea.state_code.asc(), DeliveryArea.city_label.asc(), DeliveryArea.delivery_area_code.asc())
-            .all()
-        )
+    areas = delivery_areas_for_source(db, operation.storefront_code)
+    state_areas = [area for area in areas if area.state_code == operation.state_code]
+    areas = sorted(state_areas or areas, key=lambda area: (area.state_code, area.city_label, area.delivery_area_code))
     return DeliveryMappingOptionsResponse(
         order_operation_id=operation.id,
         current_delivery_area_code=operation.delivery_area_code,
@@ -1514,13 +1501,8 @@ def update_order_delivery_mapping(
     if not normalized_area_code or not normalized_coverage_code:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="delivery area code and coverage code are required")
 
-    area = (
-        db.query(DeliveryArea)
-        .filter(DeliveryArea.store_code == delivery_store_code_for_source(operation.storefront_code))
-        .filter(DeliveryArea.delivery_area_code == normalized_area_code)
-        .filter(DeliveryArea.is_active.is_(True))
-        .first()
-    )
+    area = next((area for area in delivery_areas_for_source(db, operation.storefront_code)
+                 if area.delivery_area_code == normalized_area_code), None)
     if area is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="delivery area code is not active for this storefront")
 

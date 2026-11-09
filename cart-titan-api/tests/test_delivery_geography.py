@@ -54,6 +54,7 @@ def test_stale_interstate_ingest_metadata_cannot_reintroduce_lagos_error():
 def test_targeted_backfill_preserves_charges_service_assignment_and_history(status, repair_expected):
     with _build_session() as db:
         order = _seed_foundation(db)
+        db.query(DeliveryArea).delete()  # Live legacy Woo orders use the uby/trr area catalogue.
         route = db.get(FulfillmentRoute, order.route_code)
         route.provider_fulfillment_method_code = 'provider_delivery'
         db.add(DeliveryArea(store_code='uby', delivery_area_code='ikoyi', state_code='LA',

@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.operations import DeliveryArea, FulfillmentRoute, OrderOperation
-from app.services.delivery_geography import delivery_coverage_code
+from app.services.delivery_geography import delivery_areas_for_source, delivery_coverage_code
 from app.services.storefront_scope import delivery_store_code_for_source
 
 
@@ -108,6 +108,10 @@ def _resolve_mapping(db: Session, operation: OrderOperation) -> _ResolvedMapping
     mappings = {_mapping_from_area(area) for area in candidates}
     if len(mappings) != 1:
         return "ambiguous"
+    if operation.storefront_code == "woocommerce" and not any(
+        area.delivery_area_code == area_code for area in delivery_areas_for_source(db, operation.storefront_code)
+    ):
+        return None
     return next(iter(mappings))
 
 

@@ -1,6 +1,12 @@
 """Geographical delivery lanes, independent of same-day/standard price groups."""
 import re
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models.operations import DeliveryArea
+from app.services.storefront_scope import delivery_store_code_for_source
+
 
 # Existing Lagos delivery-area codes. These are operational Island/Lekki and
 # Mainland lanes, not the dual_option/extreme_only pricing groups.
@@ -46,3 +52,25 @@ def delivery_coverage_code(*, delivery_area_code: str | None, state_code: str | 
     if state:
         return 'interstate'
     return group if group in {'lagos_mainland', 'lagos_island', 'interstate'} else None
+
+
+def delivery_areas_for_source(db: Session, source: str) -> list[DeliveryArea]:
+    """Resolve geography for legacy Woo source identities without choosing prices."""
+    active = select(DeliveryArea).where(DeliveryArea.is_active.is_(True))
+    owned = list(db.scalars(active.where(DeliveryArea.store_code == delivery_store_code_for_source(source))))
+    if owned or source != 'woocommerce':
+        return owned
+    if db.scalar(select(DeliveryArea.id).where(DeliveryArea.store_code == source).limit(1)) is not None:
+        return []  # An explicitly retired legacy catalogue is not a missing owner.
+    # Older Woo orders retain the platform identity, not their rule-store code.
+    # Reuse the backfill's consensus rule; never guess between conflicting areas.
+    by_code: dict[str, list[DeliveryArea]] = {}
+    for area in db.scalars(active.order_by(DeliveryArea.store_code, DeliveryArea.delivery_area_code)):
+        by_code.setdefault(area.delivery_area_code, []).append(area)
+    result = []
+    for areas in by_code.values():
+        mappings = {(a.state_code, delivery_coverage_code(delivery_area_code=a.delivery_area_code,
+                    state_code=a.state_code, zone_group_code=a.zone_group_code)) for a in areas}
+        if len(mappings) == 1 and next(iter(mappings))[1] is not None:
+            result.append(areas[0])
+    return result
