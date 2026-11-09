@@ -629,6 +629,21 @@
 .settlements-workspace .s-drawer-row small {
   display: block;
 }
+.settlements-workspace .s-payment-reference {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settlements-workspace .s-payment-reference small {
+  display: block;
+}
+.settlements-workspace .s-bank-import-steps {
+  list-style: decimal;
+  padding-left: 20px;
+}
+.settlements-workspace .s-bank-import-steps li {
+  display: list-item;
+  margin: 6px 0;
+}
 .settlements-workspace .s-account {
   padding: 22px 0;
   border-bottom: 1px solid var(--s-line);
