@@ -496,6 +496,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
       {kind === "orders" && selectedRows.some(row => getPrintBlockReason(row)) && <details><summary>Printing blocked for some selected orders</summary><ul>{selectedRows.filter(row => getPrintBlockReason(row)).map(row => <li key={row.id}>{row.external_order_ref}: {getPrintBlockReason(row)}</li>)}</ul></details>}
       {kind !== "finance" && <BulkWorkflow rows={selectedRows} kind={kind} revision={query.dataUpdatedAt}
         disabled={isQueueRefreshing || printMutation.isPending} onBusy={setBulkBusy}
+        onClear={() => setSelected(new Set())}
         onResolved={ids => setSelected(previous => new Set([...previous].filter(id => !ids.includes(id))))} />}
       {queueError ? <p className="form-error">{queueError}</p> : null}
       {quickPickOpen ? (
