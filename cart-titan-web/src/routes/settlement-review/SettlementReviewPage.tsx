@@ -1,422 +1,1576 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, BarChart3, CheckCircle2, Clock3, FileText, Search, WalletCards, X } from "lucide-react";
+import { useNavigate, useLocation } from "react-router-dom";
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  Clock3,
+  ExternalLink,
+  Search,
+  X,
+} from "lucide-react";
 import { api, postJson } from "../../shared/api/client";
-import type { SettlementReviewBatch, SettlementReviewDetail, SettlementReviewException, SettlementReviewListResponse, SettlementReviewStatus, SettlementReviewTransaction } from "../../shared/api/types";
-import { dateTime, money, titleCase } from "../../shared/formatting/format";
-import { PageHeader } from "../../shared/ui/PageHeader";
-import { ErrorState, LoadingState } from "../../shared/ui/StateViews";
+import type {
+  SettlementReviewBatch,
+  SettlementReviewTransaction,
+} from "../../shared/api/types";
+import { useAuth } from "../../shared/auth/AuthContext";
+import { dateTime, titleCase } from "../../shared/formatting/format";
+import {
+  BlockedState,
+  EmptyState,
+  ErrorState,
+  LoadingState,
+} from "../../shared/ui/StateViews";
+import "./settlement-page.css";
 
-const statusTabs: Array<{ key: "all" | SettlementReviewStatus; label: string }> = [
-  { key: "all", label: "All settlements" },
-  { key: "ready_for_odoo", label: "Ready for Odoo" },
-  { key: "in_review", label: "In review" },
-  { key: "posted", label: "Posted" },
-  { key: "action_needed", label: "Action needed" },
-];
+type Payout = SettlementReviewBatch & {
+  id: string;
+  merchant_account_id: string;
+  account_label: string;
+  bank_label?: string;
+  bank_last4?: string;
+  provider_status?: string;
+  review_token: string;
+  membership_complete: boolean;
+  posting_state: string;
+  blocking_reasons: string[];
+  last_checked_at?: string;
+  posting_requested_by?: string;
+  last_posting_error?: string;
+  odoo_move_id?: number;
+  odoo_url?: string;
+  data_error?: string;
+  bank_evidence?: {
+    eligible: boolean;
+    reference: string;
+    date: string;
+    verified_by: string;
+    verified_at: string;
+    amount: string;
+  };
+};
+type Payment = SettlementReviewTransaction & { matched: boolean };
+type Detail = Payout & { transactions: Payment[]; first_issue?: Payment };
+type Page<T> = {
+  items: T[];
+  total: number;
+  limit: number;
+  offset: number;
+  summary?: Record<string, number>;
+  reports?: {
+    status: string;
+    currency: string;
+    payout_count: number;
+    net_amount: string;
+  }[];
+};
+type Candidate = {
+  id: string | number;
+  model: string;
+  reference: string;
+  references?: string[];
+  amount: string;
+  currency: string;
+  merchant_account_id: string;
+};
+type BankCandidate = {
+  id: number;
+  reference: string;
+  date: string;
+  amount: string;
+  bank: string;
+};
+type AccountCheck = {
+  provider_code: string;
+  merchant_account_id: string;
+  label: string;
+  bank_label?: string;
+  bank_last4?: string;
+  last_success_at?: string;
+  last_status: string;
+  error?: string;
+};
+type Drawer =
+  | "payments"
+  | "bank"
+  | "accounts"
+  | "confirm"
+  | "link"
+  | "reports"
+  | null;
 
-const resolutionActions = [
-  { key: "confirm_correct_match", label: "Confirm correct match", copy: "Link this transaction to an existing order/payment." },
-  { key: "attach_missing_payment", label: "Attach missing payment", copy: "Create and link a payment verification record." },
-  { key: "mark_refunded_reversed", label: "Mark as refunded / reversed", copy: "This payment was refunded or reversed." },
-  { key: "mark_external", label: "Mark as external", copy: "POS, manual, or other non-Woo transaction." },
-  { key: "escalate", label: "Escalate", copy: "Send to Finance/Ops for deeper review." },
-] as const;
-
-const providerLabel = (code: string | null | undefined) => {
-  const normalized = String(code || "").toLowerCase();
-  if (normalized === "opay") return "OPay";
-  if (normalized === "seerbit") return "SeerBit";
-  if (normalized === "paystack") return "Paystack";
-  return titleCase(normalized || "provider");
+const amounts = (value: unknown, currency = "NGN") => {
+  if (
+    value === null ||
+    value === undefined ||
+    value === "" ||
+    !Number.isFinite(Number(value))
+  )
+    return "Unavailable";
+  try {
+    return new Intl.NumberFormat("en-NG", {
+      style: "currency",
+      currency,
+      currencyDisplay: "narrowSymbol",
+      minimumFractionDigits: Number.isInteger(Number(value)) ? 0 : 2,
+      maximumFractionDigits: 2,
+    }).format(Number(value));
+  } catch {
+    return "Unavailable";
+  }
+};
+const day = (value: string | null | undefined) =>
+  value
+    ? new Date(value).toLocaleDateString("en-NG", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      })
+    : "Date unavailable";
+const endpoint = (
+  payout: Pick<
+    Payout,
+    "provider_code" | "settlement_reference" | "merchant_account_id"
+  >,
+  suffix = "",
+) =>
+  `/finance/settlements/${encodeURIComponent(payout.provider_code)}/${encodeURIComponent(payout.settlement_reference)}${suffix}?merchant_account_id=${encodeURIComponent(payout.merchant_account_id || "")}`;
+const provider = (value: string) =>
+  value === "paystack"
+    ? "Paystack"
+    : value === "opay"
+      ? "OPay"
+      : value === "seerbit"
+        ? "SeerBit"
+        : titleCase(value);
+const reasonCopy = (reason: string) => {
+  const key = reason.split(":")[0];
+  const copy: Record<string, string> = {
+    bank_receipt_unverified: "Verify the bank receipt for this payout.",
+    bank_receipt_does_not_match:
+      "The bank receipt no longer agrees with this payout.",
+    merchant_identity_unknown:
+      "The source merchant account needs verification.",
+    settlement_account_mapping_unverified:
+      "The bank and accounting setup needs checking by your integration administrator.",
+    settlement_membership_incomplete:
+      "The full payment list has not been collected yet.",
+    settlement_has_no_transactions:
+      "The provider payment list is not available yet.",
+    provider_payout_status_unknown:
+      "The provider has not supplied a verified payout status.",
+    provider_payout_not_successful:
+      "The provider has not confirmed a completed payout.",
+    provider_payout_contract_unverified:
+      "This provider's payout evidence is not ready for posting yet.",
+    settlement_exception_open: "One or more payment checks need attention.",
+    transaction_not_accepted: "Find and link the verified payment.",
+    accepted_match_has_no_payment: "A verified payment record must be linked.",
+    payment_already_allocated:
+      "A linked payment is already allocated to another payout.",
+    linked_payment_evidence_changed:
+      "A linked payment changed and needs review.",
+    payment_merchant_unverified:
+      "A linked payment's merchant account needs verification.",
+    native_payment_evidence_unverified:
+      "The linked POS payment needs verification.",
+    settlement_exception_still_blocks:
+      "A reversal or escalation still needs Finance review.",
+    settlement_invariant_failed: "The payout amounts do not balance.",
+  };
+  if (copy[key]) return copy[key];
+  if (key.startsWith("membership_"))
+    return "The full payment totals must agree with the payout.";
+  if (key.startsWith("transaction_reversed"))
+    return "A payment was reversed or needs further verification.";
+  return "This payout has a check that requires Finance review.";
 };
 
-const statusLabel = (status: string | null | undefined) => {
-  if (status === "ready_for_odoo") return "Ready for Odoo";
-  if (status === "action_needed") return "Not ready for Odoo";
-  if (status === "posted") return "Posted to Odoo";
-  if (status === "in_review") return "In review";
-  return titleCase(status || "review");
-};
-
-const batchStatusClass = (status: string | null | undefined) => {
-  if (status === "ready_for_odoo") return "is-green";
-  if (status === "posted") return "is-purple";
-  if (status === "action_needed") return "is-amber";
-  return "is-blue";
-};
-
-const ProviderMark = ({ code }: { code: string }) => (
-  <span className={`settlement-provider settlement-provider-${String(code || "provider").toLowerCase()}`}>
-    <i>{providerLabel(code).slice(0, 2)}</i>
-    {providerLabel(code)}
-  </span>
-);
-
-const useSettlementList = (provider: string, statusFilter: string, search: string) =>
-  useQuery({
-    queryKey: ["settlement-review", provider, statusFilter, search],
-    queryFn: () => {
-      const params = new URLSearchParams();
-      if (provider !== "all") params.set("provider", provider);
-      if (statusFilter !== "all") params.set("status", statusFilter);
-      if (search.trim()) params.set("search", search.trim());
-      const query = params.toString();
-      return api<SettlementReviewListResponse>(`/settlements${query ? `?${query}` : ""}`);
-    },
-  });
-
-const useSettlementDetail = (selected: SettlementReviewBatch | null) =>
-  useQuery({
-    queryKey: ["settlement-review-detail", selected?.provider_code, selected?.settlement_reference],
-    queryFn: () => api<SettlementReviewDetail>(`/settlements/${selected?.provider_code}/${selected?.settlement_reference}`),
-    enabled: Boolean(selected),
-  });
-
-const kpiValue = (items: SettlementReviewBatch[], predicate: (item: SettlementReviewBatch) => boolean) => items.filter(predicate).length;
-
-const exceptionCopy = (exception: SettlementReviewException, transaction: SettlementReviewTransaction) => {
-  const context = exception.raw_context || {};
-  const commerce = typeof context.commerce_context === "object" && context.commerce_context ? (context.commerce_context as Record<string, unknown>) : {};
-  const wooOrder = commerce.woo_order_id ? `Woo order ${commerce.woo_order_id}` : "Woo order";
-  const wooStatus = commerce.woo_status ? String(commerce.woo_status) : null;
-  if (wooStatus === "cancelled") return `${wooOrder} is cancelled, but provider settlement includes payment ${transaction.transaction_reference}. Confirm refund, reversal, or correct payment record.`;
-  return exception.required_action || exception.summary;
-};
-
-const auditEvents = (detail: SettlementReviewDetail) => {
-  const exceptionEvents = detail.transactions.flatMap((transaction) =>
-    (transaction.exceptions || []).flatMap((exception) => {
-      const events = [];
-      if (exception.created_at) {
-        events.push({
-          at: exception.created_at,
-          title: "Exception opened",
-          copy: `${transaction.transaction_reference}: ${exception.summary}`,
-        });
-      }
-      if (exception.resolved_at) {
-        events.push({
-          at: exception.resolved_at,
-          title: "Exception resolved",
-          copy: `${exception.resolution_action ? titleCase(exception.resolution_action) : "Resolved"} by ${exception.resolved_by || "Finance"}`,
-        });
-      }
-      return events;
-    }),
-  );
-  return [
-    ...exceptionEvents,
-    ...(detail.closed_at ? [{ at: detail.closed_at, title: "Settlement closed", copy: `Closed by ${detail.closed_by || "Finance"}` }] : []),
-    ...(detail.posted_at ? [{ at: detail.posted_at, title: "Posted to Odoo", copy: detail.odoo_move_name || "Odoo move created" }] : []),
-  ].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
-};
-
-export const SettlementReviewPage = () => {
-  const queryClient = useQueryClient();
-  const [provider, setProvider] = useState("all");
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState<SettlementReviewBatch | null>(null);
-  const [transactionFilter, setTransactionFilter] = useState<"all" | "matched" | "exception">("all");
-  const [reviewTransaction, setReviewTransaction] = useState<SettlementReviewTransaction | null>(null);
-  const [selectedResolutionAction, setSelectedResolutionAction] = useState<(typeof resolutionActions)[number]["key"] | "">("");
-  const [resolutionNote, setResolutionNote] = useState("");
-  const [reportsOpen, setReportsOpen] = useState(false);
-  const listQuery = useSettlementList(provider, statusFilter, search);
-  const detailQuery = useSettlementDetail(selected);
-  const resolveMutation = useMutation({
-    mutationFn: ({ exceptionId, action, note }: { exceptionId: string; action: string; note: string }) =>
-      postJson(`/settlements/exceptions/${exceptionId}/resolve`, { action, note }),
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["settlement-review"] }),
-        queryClient.invalidateQueries({ queryKey: ["settlement-review-detail"] }),
-      ]);
-      setReviewTransaction(null);
-    },
-  });
-  const postToOdooMutation = useMutation({
-    mutationFn: ({ providerCode, settlementReference }: { providerCode: string; settlementReference: string }) =>
-      postJson(`/settlements/${providerCode}/${settlementReference}/post-to-odoo`, { closure_note: "Closed from Cart Titan Settlement Review." }),
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["settlement-review"] }),
-        queryClient.invalidateQueries({ queryKey: ["settlement-review-detail"] }),
-      ]);
-    },
-  });
-
-  useEffect(() => {
-    setSelectedResolutionAction("");
-    setResolutionNote("");
-    resolveMutation.reset();
-  }, [reviewTransaction?.id]);
-
-  const items = listQuery.data?.items || [];
-  const providers = useMemo(() => Array.from(new Set(items.map((item) => item.provider_code))).filter(Boolean), [items]);
-  const totalSettled = items.reduce((sum, item) => sum + Number(item.net_amount || 0), 0);
-  const detail = detailQuery.data;
-  const transactions = detail?.transactions || [];
-  const filteredTransactions = transactions.filter((transaction) => transactionFilter === "all" || transaction.status === transactionFilter);
-  const exceptionCount = transactions.filter((transaction) => transaction.status === "exception").length;
-  const firstException = reviewTransaction?.exceptions?.[0];
-
-  if (listQuery.isLoading) return <div className="route-stack settlement-review-workspace"><LoadingState /></div>;
-  if (listQuery.isError) return <div className="route-stack settlement-review-workspace"><ErrorState message="Cart Titan could not load settlement data from Ymir." /></div>;
-
+function Badge({ status }: { status: string }) {
+  const posted = status === "posted",
+    ready = status === "ready_to_post" || status === "ready_for_odoo";
+  const waiting =
+    status === "waiting_provider" || status === "confirmation_pending";
+  const Icon = ready || posted ? Check : waiting ? Clock3 : AlertCircle;
   return (
-    <div className="route-stack settlement-review-workspace" data-route="settlement-review">
-      <PageHeader
-        kicker="Finance"
-        title="Settlement Review"
-        copy="Review provider settlements, resolve exceptions, and post clean payouts to Odoo."
-        actions={<button className="dub-button dub-button-outline" type="button" onClick={() => setReportsOpen(true)}><BarChart3 size={15} /> View reports</button>}
+    <span className={`s-badge ${ready || posted ? "s-good" : "s-warn"}`}>
+      <Icon size={14} aria-hidden="true" />
+      {posted
+        ? "Posted to Odoo"
+        : ready
+          ? "Ready to post"
+          : status === "confirmation_pending"
+            ? "Confirmation pending"
+            : status === "waiting_provider"
+              ? "Waiting for provider"
+              : "Needs attention"}
+    </span>
+  );
+}
+
+function Sheet({
+  title,
+  children,
+  close,
+  confirm = false,
+  busy = false,
+}: {
+  title: string;
+  children: ReactNode;
+  close: () => void;
+  confirm?: boolean;
+  busy?: boolean;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const heading = useId();
+  useEffect(() => {
+    const previous =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const dialog = ref.current;
+    dialog?.showModal();
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      dialog?.close();
+      document.body.style.overflow = overflow;
+      previous?.focus();
+    };
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className={`s-dialog ${confirm ? "s-confirm" : "s-sheet"}`}
+      aria-labelledby={heading}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!busy) close();
+      }}
+    >
+      <header className="s-dialog-head">
+        <h2 id={heading}>{title}</h2>
+        <button
+          className="s-icon"
+          type="button"
+          aria-label="Close"
+          disabled={busy}
+          onClick={close}
+        >
+          <X size={21} />
+        </button>
+      </header>
+      {children}
+    </dialog>
+  );
+}
+
+export const SettlementReviewPage = () => <SettlementWorkspace />;
+
+export function SettlementWorkspace() {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  // AppShell owns the navigation query. Page state stays in the fragment so
+  // its existing exact query matcher and sidebar remain unchanged.
+  const params = new URLSearchParams(location.hash.slice(1));
+  const cache = useQueryClient();
+  const [drawer, setDrawer] = useState<Drawer>(null);
+  const [payment, setPayment] = useState<Payment | null>(null);
+  const [paymentSearch, setPaymentSearch] = useState("");
+  const [paymentOffset, setPaymentOffset] = useState(0);
+  const [candidateSearch, setCandidateSearch] = useState("");
+  const [selectedCandidate, setSelectedCandidate] = useState<Candidate | null>(
+    null,
+  );
+  const [bankSearch, setBankSearch] = useState("");
+  const [selectedBank, setSelectedBank] = useState<number | null>(null);
+  const [notice, setNotice] = useState("");
+  const status = params.get("settlement_status") || "to_review";
+  const search = params.get("settlement_search") || "";
+  const offset = Math.max(0, Number(params.get("settlement_offset")) || 0);
+  const limit = 20;
+  const selected =
+    params.get("payout") && params.get("provider")
+      ? {
+          provider_code: params.get("provider")!,
+          settlement_reference: params.get("payout")!,
+          merchant_account_id: params.get("merchant") || "",
+        }
+      : null;
+  const canRead = !!user?.permissions.includes("settlement_status.read");
+  const canReview = !!user?.permissions.includes("payment_verification.review");
+  const canPost = !!user?.permissions.some((value) =>
+    ["refund.approve", "exception.manage"].includes(value),
+  );
+  const change = (values: Record<string, string | null>, replace = true) => {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(values))
+      value === null ? next.delete(key) : next.set(key, value);
+    navigate(
+      {
+        pathname: location.pathname,
+        search: location.search,
+        hash: next.toString() ? `#${next}` : "",
+      },
+      { replace },
+    );
+  };
+  const list = useQuery({
+    queryKey: ["settlement-page", status, search, offset],
+    enabled: canRead,
+    queryFn: () =>
+      api<Page<Payout>>(
+        `/finance/settlements?status=${encodeURIComponent(status)}&search=${encodeURIComponent(search)}&limit=${limit}&offset=${offset}`,
+      ),
+  });
+  const detail = useQuery({
+    queryKey: [
+      "settlement-payout",
+      selected?.provider_code,
+      selected?.merchant_account_id,
+      selected?.settlement_reference,
+    ],
+    enabled: canRead && !!selected,
+    queryFn: () => api<Detail>(endpoint(selected!)),
+  });
+  const payments = useQuery({
+    queryKey: ["settlement-payments", selected, paymentSearch, paymentOffset],
+    enabled: drawer === "payments" && !!selected,
+    queryFn: () =>
+      api<Page<Payment>>(
+        endpoint(selected!, "/payments") +
+          `&search=${encodeURIComponent(paymentSearch)}&limit=20&offset=${paymentOffset}`,
+      ),
+  });
+  const candidates = useQuery({
+    queryKey: ["settlement-candidates", payment?.id, candidateSearch],
+    enabled: drawer === "link" && !!payment,
+    queryFn: () =>
+      api<{ items: Candidate[] }>(
+        `/finance/settlement-transactions/${payment!.id}/candidates?search=${encodeURIComponent(candidateSearch)}`,
+      ),
+  });
+  const banks = useQuery({
+    queryKey: ["settlement-bank-candidates", selected, bankSearch],
+    enabled: drawer === "bank" && !!selected && !detail.data?.bank_evidence,
+    queryFn: () =>
+      api<{ items: BankCandidate[] }>(
+        endpoint(selected!, "/bank-candidates") +
+          `&search=${encodeURIComponent(bankSearch)}`,
+      ),
+  });
+  const accounts = useQuery({
+    queryKey: ["settlement-accounts"],
+    enabled: drawer === "accounts",
+    queryFn: () =>
+      api<{ items: AccountCheck[] }>("/finance/settlement-accounts"),
+  });
+  const refresh = async () => {
+    await Promise.all([
+      cache.invalidateQueries({ queryKey: ["settlement-payout"] }),
+      cache.invalidateQueries({ queryKey: ["settlement-page"] }),
+      cache.invalidateQueries({ queryKey: ["settlement-payments"] }),
+    ]);
+  };
+  const mutation = useMutation({
+    mutationFn: ({ path, body }: { path: string; body: object }) =>
+      postJson<{ status: string }>(path, body),
+    onSuccess: async (result) => {
+      setDrawer(null);
+      setSelectedCandidate(null);
+      setSelectedBank(null);
+      setNotice(
+        result.status === "confirmation_pending"
+          ? "Your request was sent. Odoo confirmation is still pending."
+          : result.status === "posted"
+            ? "The payout is posted to Odoo."
+            : "The evidence was saved and the checks were updated.",
+      );
+      await refresh();
+    },
+    onError: async () => {
+      await refresh();
+    },
+  });
+  const close = () => {
+    if (!mutation.isPending) {
+      setDrawer(null);
+      mutation.reset();
+    }
+  };
+  const openPayment = (item: Payment) => {
+    setPayment(item);
+    setCandidateSearch(
+      item.alternate_references?.[0] || item.transaction_reference,
+    );
+    setSelectedCandidate(null);
+    mutation.reset();
+    setDrawer("link");
+  };
+  const openPayout = (item: Payout) => {
+    setNotice("");
+    setPaymentOffset(0);
+    setPaymentSearch("");
+    change(
+      {
+        payout: item.settlement_reference,
+        provider: item.provider_code,
+        merchant: item.merchant_account_id,
+      },
+      false,
+    );
+  };
+  const back = () => {
+    setDrawer(null);
+    change({ payout: null, provider: null, merchant: null });
+  };
+  if (!canRead)
+    return (
+      <BlockedState
+        title="Finance access required"
+        copy="Settlement records are available to authorized Finance staff."
       />
-
-      <section className="settlement-kpis" aria-label="Settlement summary">
-        <div className="settlement-kpi"><FileText size={20} /><div><strong>{listQuery.data?.total || items.length}</strong><span>Total settlements</span></div></div>
-        <div className="settlement-kpi is-green"><CheckCircle2 size={20} /><div><strong>{kpiValue(items, (item) => item.status === "ready_for_odoo")}</strong><span>Ready for Odoo</span></div></div>
-        <div className="settlement-kpi is-amber"><Clock3 size={20} /><div><strong>{kpiValue(items, (item) => item.status === "in_review")}</strong><span>In review</span></div></div>
-        <div className="settlement-kpi is-red"><AlertTriangle size={20} /><div><strong>{kpiValue(items, (item) => item.open_exception_count > 0)}</strong><span>Action needed</span></div></div>
-        <div className="settlement-kpi"><WalletCards size={20} /><div><strong>{money(totalSettled)}</strong><span>Total settled in view</span></div></div>
-      </section>
-
-      <section className="dub-card table-card settlement-panel">
-        <div className="settlement-panel-toolbar">
-          <div className="settlement-tabs" role="tablist" aria-label="Settlement status">
-            {statusTabs.map((tab) => (
-              <button key={tab.key} className={statusFilter === tab.key ? "active" : ""} type="button" onClick={() => setStatusFilter(tab.key)}>
-                {tab.label}
+    );
+  const p = detail.data;
+  const summary = list.data?.summary || {};
+  const reviewCount =
+    (summary.action_needed || 0) +
+    (summary.ready_to_post || 0) +
+    (summary.confirmation_pending || 0);
+  const ready = p?.status === "ready_to_post" || p?.status === "ready_for_odoo";
+  const pending = p?.status === "confirmation_pending";
+  const posted = p?.status === "posted";
+  const retryOriginal =
+    pending &&
+    ["odoo_draft_requires_review", "odoo_posting_not_confirmed"].includes(
+      p?.last_posting_error || "",
+    );
+  const reasons = [...new Set((p?.blocking_reasons || []).map(reasonCopy))];
+  const primary = () => {
+    mutation.reset();
+    if (pending)
+      mutation.mutate({ path: endpoint(p!, "/posting-status"), body: {} });
+    else if (ready) setDrawer("confirm");
+    else if (p?.first_issue) openPayment(p.first_issue);
+    else if (
+      p?.blocking_reasons.includes("bank_receipt_unverified") &&
+      !p.blocking_reasons.includes("settlement_account_mapping_unverified")
+    )
+      setDrawer("bank");
+    else setDrawer("accounts");
+  };
+  return (
+    <section className="settlements-workspace">
+      <div className="s-live" aria-live="polite" role="status">
+        {notice}
+      </div>
+      {!selected ? (
+        <>
+          <header className="s-page-head">
+            <div>
+              <h1>Settlements</h1>
+              <p>Review provider payouts and record them in Odoo.</p>
+            </div>
+            <div className="s-header-actions">
+              <button
+                type="button"
+                className="s-link"
+                onClick={() => setDrawer("accounts")}
+              >
+                View account checks <ArrowRight size={15} />
               </button>
-            ))}
-          </div>
-          <div className="settlement-filters">
-            <select value={provider} onChange={(event) => setProvider(event.target.value)} aria-label="Provider filter">
-              <option value="all">Provider: All</option>
-              {providers.map((code) => <option key={code} value={code}>{providerLabel(code)}</option>)}
-            </select>
-            <label className="settlement-search">
-              <Search size={14} />
-              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search settlements..." />
-            </label>
-          </div>
-        </div>
-
-        <div className="dub-table-wrap settlement-table-wrap">
-          <table className="dub-table settlement-table">
-            <thead>
-              <tr>
-                <th>Settlement ID</th>
-                <th>Provider</th>
-                <th>Payout date</th>
-                <th>Gross amount</th>
-                <th>Fees</th>
-                <th>Expected bank</th>
-                <th>Matched</th>
-                <th>Exceptions</th>
-                <th>Status</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => (
-                <tr key={`${item.provider_code}-${item.settlement_reference}`}>
-                  <td><strong>{item.settlement_reference}</strong></td>
-                  <td><ProviderMark code={item.provider_code} /></td>
-                  <td>{item.settlement_date ? dateTime(item.settlement_date) : "-"}</td>
-                  <td>{money(item.gross_amount)}</td>
-                  <td>{money(item.fee_amount)}</td>
-                  <td><strong>{money(item.net_amount)}</strong></td>
-                  <td className="settlement-good">{item.matched_count}</td>
-                  <td className={item.open_exception_count ? "settlement-bad" : "settlement-good"}>{item.open_exception_count}</td>
-                  <td><span className={`settlement-status ${batchStatusClass(item.status)}`}>{statusLabel(item.status)}</span></td>
-                  <td>
-                    <button
-                      className="dub-button dub-button-outline settlement-row-action"
-                      type="button"
-                      aria-label={`Review settlement ${item.settlement_reference}`}
-                      onClick={() => {
-                        setSelected(item);
-                        setTransactionFilter("all");
-                      }}
-                    >
-                      Review
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!items.length ? <div className="settlement-empty"><strong>No settlements in this view</strong><span>Change the filters or search another payout reference.</span></div> : null}
-        </div>
-      </section>
-
-      {selected ? (
-        <aside className="settlement-detail" aria-label="Settlement details">
-          <button className="settlement-detail-close" type="button" onClick={() => { setSelected(null); setReviewTransaction(null); }} aria-label="Close settlement detail"><X size={18} /></button>
-          {detailQuery.isLoading ? <LoadingState /> : detailQuery.isError || !detail ? (
-            <ErrorState message="Cart Titan could not load this payout detail from Ymir." />
-          ) : (
-            <>
-              <div className="settlement-detail-head">
-                <ProviderMark code={detail.provider_code} />
-                <h2>{providerLabel(detail.provider_code)} settlement {detail.settlement_reference}</h2>
-                <span className={`settlement-status ${batchStatusClass(detail.status)}`}>{statusLabel(detail.status)}</span>
-                <p>Payout date: {detail.settlement_date ? dateTime(detail.settlement_date) : "-"} · Reference: {detail.settlement_reference}</p>
-              </div>
-              <div className="settlement-detail-grid">
-                <div><strong>{money(detail.gross_amount)}</strong><span>Gross amount</span></div>
-                <div><strong>{money(detail.fee_amount)}</strong><span>Fees</span></div>
-                <div><strong>{money(detail.net_amount)}</strong><span>Expected bank</span></div>
-                <div><strong>{detail.matched_count}</strong><span>Matched</span></div>
-                <div><strong className={detail.open_exception_count ? "settlement-bad" : ""}>{detail.open_exception_count}</strong><span>Need review</span></div>
-              </div>
-              <div className="settlement-detail-actions">
+              <details className="s-more">
+                <summary>More</summary>
                 <button
-                  className="dub-button dub-button-primary"
                   type="button"
-                  disabled={detail.open_exception_count > 0 || postToOdooMutation.isPending}
-                  onClick={() => postToOdooMutation.mutate({ providerCode: detail.provider_code, settlementReference: detail.settlement_reference })}
+                  onClick={(event) => {
+                    const menu = event.currentTarget.closest("details");
+                    if (menu) menu.open = false;
+                    setDrawer("reports");
+                  }}
                 >
-                  {postToOdooMutation.isPending ? "Posting..." : detail.open_exception_count > 0 ? "Resolve exceptions before Odoo" : "Re-check & Post to Odoo"}
+                  View reports
                 </button>
-              </div>
-              {postToOdooMutation.isError ? <p className="form-error">Ymir did not post this settlement. Re-check exceptions and posting configuration.</p> : null}
-              <div className="settlement-tabs settlement-transaction-tabs" role="tablist" aria-label="Settlement transactions">
-                <button className={transactionFilter === "all" ? "active" : ""} type="button" onClick={() => setTransactionFilter("all")}>All transactions ({transactions.length})</button>
-                <button className={transactionFilter === "matched" ? "active" : ""} type="button" onClick={() => setTransactionFilter("matched")}>Matched ({transactions.filter((transaction) => transaction.status === "matched").length})</button>
-                <button className={transactionFilter === "exception" ? "active" : ""} type="button" onClick={() => setTransactionFilter("exception")}>Exceptions ({exceptionCount})</button>
-              </div>
-              <div className="settlement-transactions">
-                {filteredTransactions.map((transaction) => (
-                  <article key={transaction.id} className={`settlement-transaction ${transaction.status === "exception" ? "has-exception" : ""}`}>
-                    <div>
-                      <span>{transaction.settled_at ? dateTime(transaction.settled_at) : "Settlement transaction"}</span>
-                      <strong>{transaction.transaction_reference}</strong>
-                      <small>{transaction.alternate_references?.join(", ") || "No alternate reference"}</small>
-                    </div>
-                    <div><span>Amount</span><strong>{money(transaction.gross_amount)}</strong><small>Fee {money(transaction.fee_amount)}</small></div>
-                    <div><span>Match</span><strong>{titleCase(transaction.status)}</strong><small>{transaction.match?.match_reason || transaction.exceptions?.[0]?.summary || "No issue"}</small></div>
-                    <button
-                      className="dub-button dub-button-outline"
-                      type="button"
-                      aria-label={`${transaction.status === "exception" ? "Review exception for" : "View transaction"} ${transaction.transaction_reference}`}
-                      onClick={() => setReviewTransaction(transaction)}
-                    >
-                      {transaction.status === "exception" ? "Review" : "View"}
-                    </button>
-                  </article>
-                ))}
-              </div>
-              <section className="settlement-audit-card">
-                <h3>Audit history</h3>
-                {auditEvents(detail).length ? (
-                  <div className="settlement-audit-list">
-                    {auditEvents(detail).map((event) => (
-                      <article key={`${event.at}-${event.title}-${event.copy}`}>
-                        <time>{dateTime(event.at)}</time>
-                        <div><strong>{event.title}</strong><span>{event.copy}</span></div>
-                      </article>
-                    ))}
-                  </div>
-                ) : (
-                  <p>No settlement audit events yet.</p>
-                )}
-              </section>
-            </>
-          )}
-        </aside>
-      ) : null}
-
-      {reportsOpen ? (
-        <div className="settlement-modal-backdrop" role="presentation">
-          <section className="settlement-review-drawer" role="dialog" aria-modal="true" aria-label="Settlement reports">
-            <button className="settlement-detail-close" type="button" onClick={() => setReportsOpen(false)} aria-label="Close settlement reports"><X size={18} /></button>
-            <span className="dub-feature-pill dub-pill-orange">Reports</span>
-            <h2>Settlement reports</h2>
-            <p className="settlement-report-copy">This report summarizes the settlements currently loaded from Ymir. Change filters on the main page to change the reporting view.</p>
-            <div className="settlement-report-grid">
-              <div><strong>{items.length}</strong><span>Settlements in view</span></div>
-              <div><strong>{items.reduce((sum, item) => sum + item.transaction_count, 0)}</strong><span>Transactions</span></div>
-              <div><strong>{items.reduce((sum, item) => sum + item.open_exception_count, 0)}</strong><span>Open exceptions</span></div>
-              <div><strong>{money(totalSettled)}</strong><span>Expected bank</span></div>
+              </details>
             </div>
-            <table className="settlement-report-table">
-              <thead><tr><th>Provider</th><th>Settlements</th><th>Ready</th><th>Action needed</th><th>Expected bank</th></tr></thead>
-              <tbody>
-                {Array.from(new Set(items.map((item) => item.provider_code))).map((code) => {
-                  const providerItems = items.filter((item) => item.provider_code === code);
-                  return (
-                    <tr key={code}>
-                      <td><ProviderMark code={code} /></td>
-                      <td>{providerItems.length}</td>
-                      <td>{providerItems.filter((item) => item.status === "ready_for_odoo").length}</td>
-                      <td>{providerItems.reduce((sum, item) => sum + item.open_exception_count, 0)}</td>
-                      <td>{money(providerItems.reduce((sum, item) => sum + Number(item.net_amount || 0), 0))}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </section>
-        </div>
-      ) : null}
-
-      {reviewTransaction ? (
-        <div className="settlement-modal-backdrop" role="presentation">
-          <section className="settlement-review-drawer" role="dialog" aria-modal="true" aria-label="Review settlement exception">
-            <button className="settlement-detail-close" type="button" onClick={() => setReviewTransaction(null)} aria-label="Close exception review"><X size={18} /></button>
-            <span className="dub-feature-pill dub-pill-orange">Review exception</span>
-            <h2>{reviewTransaction.transaction_reference}</h2>
-            <div className="settlement-exception-summary">
-              <div><span>Reference</span><strong>{reviewTransaction.transaction_reference}</strong></div>
-              <div><span>Amount</span><strong>{money(reviewTransaction.gross_amount)}</strong></div>
-              <div><span>Provider</span><ProviderMark code={reviewTransaction.provider_code || selected?.provider_code || "provider"} /></div>
-            </div>
-            {firstException ? <p className="settlement-warning">{exceptionCopy(firstException, reviewTransaction)}</p> : <p className="settlement-ok">This transaction has no open exception.</p>}
-            <h3>Choose an action</h3>
-            <div className="settlement-resolution-grid">
-              {resolutionActions.map((action) => (
+          </header>
+          <nav className="s-section-tabs" aria-label="Finance workspace">
+            <button type="button" onClick={() => navigate("/finance-review")}>
+              Order finance
+            </button>
+            <span aria-current="page">Settlements</span>
+          </nav>
+          <div className="s-tools">
+            <div className="s-filter-group" aria-label="Payout status">
+              {[
+                ["to_review", "To review", reviewCount],
+                [
+                  "waiting_provider",
+                  "Waiting for provider",
+                  summary.waiting_provider || 0,
+                ],
+                ["posted", "Posted", summary.posted || 0],
+              ].map(([key, label, count]) => (
                 <button
-                  key={action.key}
-                  className={selectedResolutionAction === action.key ? "active" : ""}
                   type="button"
-                  disabled={!firstException || resolveMutation.isPending}
-                  onClick={() => setSelectedResolutionAction(action.key)}
+                  key={key}
+                  aria-pressed={status === key}
+                  onClick={() =>
+                    change({
+                      settlement_status: String(key),
+                      settlement_offset: null,
+                    })
+                  }
                 >
-                  <strong>{action.label}</strong>
-                  <span>{action.copy}</span>
+                  {label}
+                  <span>{list.data ? count : "—"}</span>
                 </button>
               ))}
             </div>
-            <label className="settlement-note">
-              Add a note
-              <textarea
-                value={resolutionNote}
-                onChange={(event) => setResolutionNote(event.target.value)}
-                placeholder="Explain your decision or add context..."
-                disabled={!firstException || resolveMutation.isPending}
+            <label className="s-search">
+              <Search size={17} aria-hidden="true" />
+              <input
+                aria-label="Search payouts"
+                placeholder="Search payout, reference or bank"
+                value={search}
+                onChange={(event) =>
+                  change({
+                    settlement_search: event.target.value || null,
+                    settlement_offset: null,
+                  })
+                }
               />
             </label>
-            {resolveMutation.isError ? <p className="form-error">Could not save this settlement decision. Try again or escalate.</p> : null}
-            <div className="settlement-detail-actions">
-              <button className="dub-button dub-button-outline" type="button" onClick={() => setReviewTransaction(null)}>Cancel</button>
-              <button
-                className="dub-button dub-button-primary"
-                type="button"
-                disabled={!firstException || !selectedResolutionAction || resolutionNote.trim().length < 3 || resolveMutation.isPending}
-                onClick={() => {
-                  if (!firstException || !selectedResolutionAction) return;
-                  resolveMutation.mutate({ exceptionId: firstException.id, action: selectedResolutionAction, note: resolutionNote.trim() });
-                }}
-              >
-                {resolveMutation.isPending ? "Saving..." : "Save and resolve"}
-              </button>
-            </div>
-          </section>
-        </div>
-      ) : null}
-    </div>
+          </div>
+          {list.isLoading && <LoadingState label="Loading payouts" />}
+          {list.isError && (
+            <ErrorState
+              message="Payouts could not be loaded. Existing records have not been changed."
+              onRetry={() => void list.refetch()}
+            />
+          )}
+          {list.data && (
+            <>
+              <div className="s-list-caption">
+                <strong>
+                  {list.data.total}{" "}
+                  {list.data.total === 1 ? "payout" : "payouts"}
+                  {status === "to_review" ? " to review" : ""}
+                </strong>
+                <span>
+                  {status === "to_review"
+                    ? "Needs attention first"
+                    : "Latest payouts"}
+                </span>
+              </div>
+              {list.data.items.length ? (
+                <div className="s-table-wrap">
+                  <table className="s-table">
+                    <thead>
+                      <tr>
+                        <th>Payout</th>
+                        <th>Receiving bank</th>
+                        <th>Net payout</th>
+                        <th>Next step</th>
+                        <th>
+                          <span className="s-sr-only">Action</span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {list.data.items.map((item) => (
+                        <tr key={item.id}>
+                          <td>
+                            <button
+                              type="button"
+                              className="s-payout-button"
+                              onClick={() => openPayout(item)}
+                            >
+                              {provider(item.provider_code)} ·{" "}
+                              {item.account_label ||
+                                "Account needs verification"}
+                            </button>
+                            <small>
+                              {item.settlement_reference} ·{" "}
+                              {day(item.settlement_date)}
+                            </small>
+                          </td>
+                          <td>
+                            {item.bank_label || "Bank not verified"}
+                            <small>
+                              {item.bank_last4
+                                ? `•••• ${item.bank_last4}`
+                                : "Check receiving account"}
+                            </small>
+                          </td>
+                          <td className="s-amount">
+                            {amounts(item.net_amount, item.currency || "NGN")}
+                          </td>
+                          <td>
+                            <Badge status={item.status} />
+                            <small>
+                              {item.data_error
+                                ? "This record needs review"
+                                : item.status === "ready_to_post"
+                                  ? `${item.matched_count} payments matched`
+                                  : item.status === "confirmation_pending"
+                                    ? "Check the original posting"
+                                    : item.open_exception_count
+                                      ? `${item.open_exception_count} checks need attention`
+                                      : !item.bank_evidence
+                                        ? "Bank receipt needs checking"
+                                        : "Open the payout to review"}
+                            </small>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="s-link"
+                              aria-label={`Review payout ${item.settlement_reference}`}
+                              onClick={() => openPayout(item)}
+                            >
+                              {item.status === "ready_to_post"
+                                ? "Review payout"
+                                : item.status === "posted"
+                                  ? "View payout"
+                                  : "Review checks"}
+                              <ArrowRight size={15} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <EmptyState
+                  title={
+                    search ? "No matching payouts" : "No payouts in this view"
+                  }
+                  copy={
+                    search
+                      ? "Try a different payout, reference or bank."
+                      : "Payouts will appear after the configured accounts have been checked. View account checks for collection status."
+                  }
+                />
+              )}
+              <div className="s-pager">
+                <span>
+                  {list.data.total
+                    ? `Showing ${offset + 1}–${Math.min(offset + limit, list.data.total)} of ${list.data.total}`
+                    : ""}
+                </span>
+                <div>
+                  <button
+                    type="button"
+                    disabled={offset === 0}
+                    onClick={() =>
+                      change({
+                        settlement_offset: String(Math.max(0, offset - limit)),
+                      })
+                    }
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    disabled={offset + limit >= list.data.total}
+                    onClick={() =>
+                      change({ settlement_offset: String(offset + limit) })
+                    }
+                  >
+                    Next
+                  </button>
+                </div>
+                <span>Posting requires Finance confirmation.</span>
+              </div>
+            </>
+          )}
+        </>
+      ) : (
+        <>
+          <button className="s-back" type="button" onClick={back}>
+            <ArrowLeft size={16} />
+            All settlements
+          </button>
+          {detail.isLoading && <LoadingState label="Loading payout evidence" />}
+          {detail.isError && (
+            <ErrorState
+              message="This payout could not be loaded. You can return to the queue and review another payout."
+              onRetry={() => void detail.refetch()}
+            />
+          )}
+          {p && (
+            <>
+              <header className="s-review-head">
+                <div>
+                  <h1>Review payout</h1>
+                  <p>
+                    {provider(p.provider_code)} · {p.account_label}{" "}
+                    <span>/</span> {p.settlement_reference} <span>/</span>{" "}
+                    {day(p.settlement_date)}
+                  </p>
+                </div>
+                <div className="s-net">
+                  <small>Net payout</small>
+                  <strong>{amounts(p.net_amount, p.currency || "NGN")}</strong>
+                </div>
+              </header>
+              <div className="s-progress" aria-label="Payout progress">
+                <span>
+                  <CheckCircle2
+                    size={16}
+                    className={
+                      p.provider_status === "success" ? "s-green" : "s-neutral"
+                    }
+                  />
+                  {p.provider_status === "success"
+                    ? "Provider paid"
+                    : "Provider payout unconfirmed"}
+                </span>
+                <i />
+                <span>
+                  {ready || posted || pending ? (
+                    <CheckCircle2 size={16} className="s-green" />
+                  ) : (
+                    <AlertCircle size={16} className="s-amber" />
+                  )}
+                  {posted || pending
+                    ? "Finance confirmed"
+                    : ready
+                      ? "Checks complete"
+                      : "Checks need attention"}
+                </span>
+                <i />
+                <span
+                  className={
+                    posted ? "s-green" : pending ? "s-amber" : "s-neutral"
+                  }
+                >
+                  {posted
+                    ? "Posted to Odoo"
+                    : pending
+                      ? "Odoo confirmation pending"
+                      : ready
+                        ? "Awaiting Finance confirmation"
+                        : "Awaiting review"}
+                </span>
+              </div>
+              {posted && p.open_exception_count > 0 && (
+                <p className="s-error" role="alert">
+                  Provider evidence changed after posting. Finance must review
+                  the original Odoo entry; no replacement entry has been
+                  created.
+                </p>
+              )}
+              <div className="s-review-grid">
+                <div className="s-review-content">
+                  {p.first_issue && !ready && !posted && !pending ? (
+                    <>
+                      <section className="s-issue">
+                        <AlertCircle size={23} />
+                        <div>
+                          <h2>
+                            {p.first_issue.exceptions?.find(
+                              (item) => item.status === "open",
+                            )?.summary || "This payment needs a verified match"}
+                          </h2>
+                          <p>
+                            The provider includes this payment in the payout.
+                            Review its verified payment record before posting.
+                          </p>
+                        </div>
+                      </section>
+                      <section>
+                        <h2>Payment to check</h2>
+                        <div className="s-payment-context">
+                          <div>
+                            <strong>
+                              {p.first_issue.transaction_reference}
+                            </strong>
+                            <p>
+                              {provider(p.provider_code)} · {p.account_label}
+                            </p>
+                          </div>
+                          <strong className="s-big-amount">
+                            {amounts(
+                              p.first_issue.gross_amount,
+                              p.currency || "NGN",
+                            )}
+                          </strong>
+                        </div>
+                        <button
+                          type="button"
+                          className="s-link"
+                          onClick={() => setDrawer("payments")}
+                        >
+                          View all payments <ArrowRight size={15} />
+                        </button>
+                      </section>
+                    </>
+                  ) : null}
+                  <section>
+                    <h2>Receiving bank</h2>
+                    <div className="s-bank">
+                      <div>
+                        <h3>
+                          {p.bank_label || "Bank not verified"}{" "}
+                          {p.bank_last4 && <span>•••• {p.bank_last4}</span>}
+                        </h3>
+                        <p>{p.account_label}</p>
+                      </div>
+                      <button
+                        type="button"
+                        className="s-link"
+                        onClick={() => {
+                          mutation.reset();
+                          setDrawer("bank");
+                        }}
+                      >
+                        {p.bank_evidence
+                          ? "View bank evidence"
+                          : "Check bank receipt"}
+                        <ExternalLink size={14} />
+                      </button>
+                    </div>
+                    <p
+                      className={
+                        p.bank_evidence?.eligible
+                          ? "s-green s-inline"
+                          : "s-amber s-inline"
+                      }
+                    >
+                      {p.bank_evidence?.eligible ? (
+                        <Check size={16} />
+                      ) : (
+                        <AlertCircle size={16} />
+                      )}
+                      {p.bank_evidence?.eligible
+                        ? "Bank receipt matched to this payout"
+                        : "Bank receipt has not been verified"}
+                    </p>
+                  </section>
+                  <section>
+                    <div className="s-heading-line">
+                      <h2>Payout breakdown</h2>
+                      <small>{p.currency}</small>
+                    </div>
+                    <dl className="s-breakdown">
+                      <div>
+                        <dt>Customer payments</dt>
+                        <dd>{amounts(p.gross_amount, p.currency || "NGN")}</dd>
+                      </div>
+                      <div>
+                        <dt>Provider fees</dt>
+                        <dd>− {amounts(p.fee_amount, p.currency || "NGN")}</dd>
+                      </div>
+                      {Number(p.adjustment_amount || 0) !== 0 && (
+                        <div>
+                          <dt>Provider adjustments</dt>
+                          <dd>
+                            {amounts(p.adjustment_amount, p.currency || "NGN")}
+                          </dd>
+                        </div>
+                      )}
+                      <div className="s-total">
+                        <dt>Net payout</dt>
+                        <dd>{amounts(p.net_amount, p.currency || "NGN")}</dd>
+                      </div>
+                    </dl>
+                  </section>
+                  <section className="s-payment-summary">
+                    <div className="s-heading-line">
+                      <strong className="s-inline">
+                        <CheckCircle2
+                          size={17}
+                          className={
+                            p.matched_count === p.transaction_count &&
+                            p.membership_complete
+                              ? "s-green"
+                              : "s-neutral"
+                          }
+                        />
+                        {p.matched_count} of {p.transaction_count} payments
+                        matched
+                      </strong>
+                      <button
+                        type="button"
+                        className="s-link"
+                        onClick={() => setDrawer("payments")}
+                      >
+                        View payments <ArrowRight size={15} />
+                      </button>
+                    </div>
+                    <p>
+                      {p.membership_complete
+                        ? "The provider payment list has been collected."
+                        : "The full payment list still needs to be collected."}
+                    </p>
+                  </section>
+                </div>
+                <aside
+                  className={`s-action-panel ${pending ? "s-action-warn" : posted ? "s-action-good" : ""}`}
+                >
+                  <Badge status={p.status} />
+                  <h2>
+                    {posted
+                      ? "This payout is recorded"
+                      : pending
+                        ? "We are checking with Odoo"
+                        : ready
+                          ? "Confirm this payout"
+                          : p.first_issue
+                            ? "Find the matching payment"
+                            : p.blocking_reasons.includes(
+                                  "bank_receipt_unverified",
+                                )
+                              ? "Verify the bank receipt"
+                              : "Review the required checks"}
+                  </h2>
+                  <p>
+                    {posted
+                      ? "The receipt and provider fees are recorded in one accounting entry."
+                      : pending
+                        ? "Your posting request was sent, but confirmation did not arrive. The entry may already exist."
+                        : ready
+                          ? "The checks are complete. Review the payout, then confirm the accounting entry."
+                          : p.first_issue
+                            ? "Search for the verified payment and link it to this payout."
+                            : reasons[0] ||
+                              "Review this payout's evidence before posting."}
+                  </p>
+                  {posted ? (
+                    <>
+                      {p.odoo_move_name && <strong>{p.odoo_move_name}</strong>}
+                      {p.odoo_url && (
+                        <a
+                          className="s-primary"
+                          href={p.odoo_url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          View Odoo entry <ExternalLink size={16} />
+                        </a>
+                      )}
+                      <small>
+                        Confirmed by{" "}
+                        {p.closed_by || p.posting_requested_by || "Finance"}
+                        <br />
+                        {dateTime(p.posted_at)}
+                      </small>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className={pending ? "s-secondary" : "s-primary"}
+                        disabled={
+                          detail.isError ||
+                          detail.isFetching ||
+                          mutation.isPending ||
+                          (ready ? !canPost : !canReview)
+                        }
+                        onClick={primary}
+                      >
+                        {mutation.isPending
+                          ? "Checking…"
+                          : pending
+                            ? "Check posting status"
+                            : ready
+                              ? "Post to Odoo"
+                              : p.first_issue
+                                ? "Find matching payment"
+                                : p.blocking_reasons.includes(
+                                      "bank_receipt_unverified",
+                                    ) &&
+                                    !p.blocking_reasons.includes(
+                                      "settlement_account_mapping_unverified",
+                                    )
+                                  ? "Check bank receipt"
+                                  : "View account checks"}
+                        {!pending && <ArrowRight size={16} />}
+                      </button>
+                      <small>
+                        {pending
+                          ? "We will check for the original entry before another attempt is considered."
+                          : ready
+                            ? "You will review a final confirmation before anything is posted."
+                            : "Posting is blocked until the required checks are resolved. Other payouts can continue."}
+                      </small>
+                      {(ready ? !canPost : !canReview) && (
+                        <p>
+                          Your role can view this payout. An authorized Finance
+                          colleague must complete this action.
+                        </p>
+                      )}
+                    </>
+                  )}
+                  {retryOriginal && (
+                    <button
+                      type="button"
+                      className="s-link"
+                      disabled={!canPost || mutation.isPending}
+                      onClick={() => {
+                        mutation.reset();
+                        setDrawer("confirm");
+                      }}
+                    >
+                      Retry original posting
+                    </button>
+                  )}
+                  {mutation.isError && (
+                    <p role="alert">
+                      The action could not be confirmed. Review the latest
+                      payout status before trying again.
+                    </p>
+                  )}
+                </aside>
+              </div>
+              <details className="s-activity">
+                <summary>Source details &amp; activity</summary>
+                <dl>
+                  <dt>Merchant account</dt>
+                  <dd>{p.merchant_account_id || "Unverified"}</dd>
+                  <dt>Last evidence check</dt>
+                  <dd>{dateTime(p.last_checked_at)}</dd>
+                  <dt>Finance confirmation</dt>
+                  <dd>{p.posting_requested_by || "Not confirmed"}</dd>
+                  <dt>Odoo entry</dt>
+                  <dd>{p.odoo_move_name || "Not confirmed"}</dd>
+                </dl>
+                {reasons.length > 0 && !posted && (
+                  <>
+                    <h3>Checks before posting</h3>
+                    <ul>
+                      {reasons.map((reason) => (
+                        <li key={reason}>{reason}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </details>
+            </>
+          )}
+        </>
+      )}
+      {drawer && (
+        <Sheet
+          title={
+            drawer === "reports"
+              ? "Settlement reports"
+              : drawer === "confirm"
+                ? retryOriginal
+                  ? "Retry the original posting?"
+                  : "Post this payout to Odoo?"
+                : drawer === "link"
+                  ? "Link a verified payment"
+                  : drawer === "payments"
+                    ? "Payout payments"
+                    : drawer === "accounts"
+                      ? "Account checks"
+                      : "Bank receipt evidence"
+          }
+          confirm={drawer === "confirm"}
+          busy={mutation.isPending}
+          close={close}
+        >
+          {drawer === "confirm" && p && (
+            <>
+              <p className="s-subtitle">
+                {provider(p.provider_code)} · {p.account_label} /{" "}
+                {p.settlement_reference}
+              </p>
+              <div className="s-confirm-total">
+                <small>Receiving bank</small>
+                <strong>
+                  {p.bank_label}　•••• {p.bank_last4}
+                </strong>
+                <b>{amounts(p.net_amount, p.currency || "NGN")}</b>
+                <small>
+                  {amounts(p.gross_amount, p.currency || "NGN")} payments −{" "}
+                  {amounts(p.fee_amount, p.currency || "NGN")} provider fees
+                  {Number(p.adjustment_amount || 0) !== 0 &&
+                    ` + ${amounts(p.adjustment_amount, p.currency || "NGN")} adjustments`}
+                </small>
+              </div>
+              <p>
+                {retryOriginal
+                  ? "Odoo will resume the original posting using the same reference. If the entry already exists, it will return that entry."
+                  : "This records the payout and fees in Odoo. It does not transfer money."}
+              </p>
+              <div className="s-dialog-actions">
+                <button
+                  type="button"
+                  className="s-secondary"
+                  disabled={mutation.isPending}
+                  onClick={close}
+                >
+                  Go back
+                </button>
+                <button
+                  type="button"
+                  className="s-primary"
+                  disabled={
+                    detail.isError ||
+                    detail.isFetching ||
+                    (!ready && !retryOriginal) ||
+                    !canPost ||
+                    mutation.isPending
+                  }
+                  onClick={() =>
+                    mutation.mutate({
+                      path: endpoint(p, "/post-to-odoo"),
+                      body: {
+                        review_token: p.review_token,
+                        ...(retryOriginal ? { retry_original: true } : {}),
+                      },
+                    })
+                  }
+                >
+                  {mutation.isPending ? "Confirming…" : "Confirm & post"}
+                </button>
+              </div>
+            </>
+          )}
+          {drawer === "payments" && (
+            <>
+              <label className="s-search">
+                <Search size={17} />
+                <input
+                  autoFocus
+                  aria-label="Search payout payments"
+                  placeholder="Search payment reference"
+                  value={paymentSearch}
+                  onChange={(event) => {
+                    setPaymentSearch(event.target.value);
+                    setPaymentOffset(0);
+                  }}
+                />
+              </label>
+              {payments.isLoading && <LoadingState label="Loading payments" />}
+              {payments.isError && (
+                <ErrorState
+                  message="Payments could not be loaded."
+                  onRetry={() => void payments.refetch()}
+                />
+              )}
+              {payments.data && (
+                <>
+                  <div className="s-drawer-rows">
+                    {payments.data.items.map((item) => (
+                      <div className="s-drawer-row" key={item.id}>
+                        <div>
+                          <strong>{item.transaction_reference}</strong>
+                          <small>
+                            {item.matched
+                              ? "Matched"
+                              : "Needs a verified match"}
+                          </small>
+                        </div>
+                        <strong>
+                          {amounts(item.gross_amount, item.currency || "NGN")}
+                        </strong>
+                        {!item.matched && (
+                          <button
+                            className="s-link"
+                            type="button"
+                            disabled={!canReview}
+                            onClick={() => openPayment(item)}
+                          >
+                            Review match <ArrowRight size={14} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {!payments.data.items.length && (
+                      <p>No payments match this search.</p>
+                    )}
+                  </div>
+                  <div className="s-pager">
+                    <span>{payments.data.total} payments</span>
+                    <div>
+                      <button
+                        type="button"
+                        disabled={!paymentOffset}
+                        onClick={() =>
+                          setPaymentOffset(Math.max(0, paymentOffset - 20))
+                        }
+                      >
+                        Previous
+                      </button>
+                      <button
+                        type="button"
+                        disabled={paymentOffset + 20 >= payments.data.total}
+                        onClick={() => setPaymentOffset(paymentOffset + 20)}
+                      >
+                        Next
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </>
+          )}
+          {drawer === "link" && payment && (
+            <>
+              <p className="s-subtitle">
+                Payout {p?.settlement_reference} · {p?.account_label}
+              </p>
+              <div className="s-confirm-total">
+                <small>
+                  Payment reported by {p && provider(p.provider_code)}
+                </small>
+                <strong>{payment.transaction_reference}</strong>
+                <b>
+                  {amounts(payment.gross_amount, payment.currency || "NGN")}
+                </b>
+              </div>
+              <label className="s-label">
+                Search verified payments
+                <span className="s-search">
+                  <Search size={17} />
+                  <input
+                    autoFocus
+                    value={candidateSearch}
+                    onChange={(event) => {
+                      setCandidateSearch(event.target.value);
+                      setSelectedCandidate(null);
+                    }}
+                    placeholder="Receipt or payment reference"
+                  />
+                </span>
+              </label>
+              <small>Results stay within this merchant account.</small>
+              {candidates.isLoading && (
+                <LoadingState label="Searching verified payments" />
+              )}
+              {candidates.isError && (
+                <ErrorState
+                  message="Verified payment search is unavailable. The issue remains open."
+                  onRetry={() => void candidates.refetch()}
+                />
+              )}
+              {candidates.data && (
+                <div className="s-candidates">
+                  {candidates.data.items.map((item) => (
+                    <label
+                      key={`${item.model}:${item.id}`}
+                      className={
+                        selectedCandidate === item
+                          ? "s-candidate s-selected"
+                          : "s-candidate"
+                      }
+                    >
+                      <input
+                        type="radio"
+                        name="settlement-payment"
+                        checked={selectedCandidate === item}
+                        onChange={() => setSelectedCandidate(item)}
+                      />
+                      <span>
+                        <strong>{item.reference}</strong>
+                        <small>
+                          {item.model === "pos.payment"
+                            ? "Verified POS payment"
+                            : "Verified customer payment"}
+                        </small>
+                        <small>
+                          {item.currency} · {p?.account_label}
+                        </small>
+                      </span>
+                      <strong>{amounts(item.amount, item.currency)}</strong>
+                    </label>
+                  ))}
+                  {!candidates.data.items.length && (
+                    <p>
+                      No verified payment was found. Try another reference or
+                      leave this issue open for Finance review.
+                    </p>
+                  )}
+                </div>
+              )}
+              <p>
+                Linking connects an existing payment to this payout. It does not
+                create another customer payment.
+              </p>
+              <div className="s-dialog-actions">
+                <button
+                  className="s-secondary"
+                  type="button"
+                  disabled={mutation.isPending}
+                  onClick={() => setDrawer("payments")}
+                >
+                  Back to payments
+                </button>
+                <button
+                  className="s-primary"
+                  type="button"
+                  disabled={
+                    !selectedCandidate ||
+                    !canReview ||
+                    mutation.isPending ||
+                    !payment.exceptions?.some((item) => item.status === "open")
+                  }
+                  onClick={() => {
+                    const exception = payment.exceptions?.find(
+                      (item) => item.status === "open",
+                    );
+                    if (exception && selectedCandidate)
+                      mutation.mutate({
+                        path: `/finance/settlement-exceptions/${exception.id}/resolve`,
+                        body: {
+                          action: "attach_missing_payment",
+                          ...(selectedCandidate.model === "pos.payment"
+                            ? { odoo_payment_id: selectedCandidate.id }
+                            : {
+                                payment_verification_id: selectedCandidate.id,
+                              }),
+                        },
+                      });
+                  }}
+                >
+                  {mutation.isPending ? "Linking…" : "Link payment"}
+                </button>
+              </div>
+            </>
+          )}
+          {drawer === "bank" && p && (
+            <>
+              {p.bank_evidence ? (
+                <>
+                  <p className="s-inline s-green">
+                    <CheckCircle2 size={18} />
+                    Bank receipt verified
+                  </p>
+                  <div className="s-confirm-total">
+                    <strong>
+                      {p.bank_label}　•••• {p.bank_last4}
+                    </strong>
+                    <b>
+                      {amounts(p.bank_evidence.amount, p.currency || "NGN")}
+                    </b>
+                    <span>{p.bank_evidence.reference}</span>
+                    <small>{day(p.bank_evidence.date)}</small>
+                  </div>
+                  <p>
+                    Verified by {p.bank_evidence.verified_by}
+                    <br />
+                    {dateTime(p.bank_evidence.verified_at)}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p>
+                    Select the imported bank receipt you have checked against
+                    this payout. Provider-paid status alone does not verify
+                    receipt in your bank.
+                  </p>
+                  <label className="s-search">
+                    <Search size={17} />
+                    <input
+                      autoFocus
+                      aria-label="Search bank receipts"
+                      value={bankSearch}
+                      onChange={(event) => {
+                        setBankSearch(event.target.value);
+                        setSelectedBank(null);
+                      }}
+                      placeholder="Search bank receipt reference"
+                    />
+                  </label>
+                  {banks.isLoading && (
+                    <LoadingState label="Loading bank evidence" />
+                  )}
+                  {banks.isError && (
+                    <ErrorState
+                      message="Bank evidence could not be loaded. Check the account setup and try again."
+                      onRetry={() => void banks.refetch()}
+                    />
+                  )}
+                  {banks.data && (
+                    <div className="s-candidates">
+                      {banks.data.items.map((item) => (
+                        <label
+                          key={item.id}
+                          className={
+                            selectedBank === item.id
+                              ? "s-candidate s-selected"
+                              : "s-candidate"
+                          }
+                        >
+                          <input
+                            type="radio"
+                            name="bank-receipt"
+                            checked={selectedBank === item.id}
+                            onChange={() => setSelectedBank(item.id)}
+                          />
+                          <span>
+                            <strong>{item.reference}</strong>
+                            <small>
+                              {item.bank} · {day(item.date)}
+                            </small>
+                          </span>
+                          <strong>
+                            {amounts(item.amount, p.currency || "NGN")}
+                          </strong>
+                        </label>
+                      ))}
+                      {!banks.data.items.length && (
+                        <p>
+                          No matching imported bank receipt was found. Finance
+                          must establish the receiving-bank evidence before
+                          posting.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  <div className="s-dialog-actions">
+                    <button
+                      className="s-secondary"
+                      type="button"
+                      disabled={mutation.isPending}
+                      onClick={close}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      className="s-primary"
+                      type="button"
+                      disabled={
+                        !selectedBank || !canReview || mutation.isPending
+                      }
+                      onClick={() =>
+                        mutation.mutate({
+                          path: endpoint(p, "/verify-bank"),
+                          body: {
+                            statement_line_id: selectedBank,
+                            review_token: p.review_token,
+                          },
+                        })
+                      }
+                    >
+                      {mutation.isPending
+                        ? "Verifying…"
+                        : "Verify this receipt"}
+                    </button>
+                  </div>
+                </>
+              )}
+            </>
+          )}
+          {drawer === "reports" && (
+            <>
+              <p>
+                All payout statuses for the current search, grouped by currency.
+                These are provider-reported amounts; pending and unverified
+                payouts are not confirmed bank receipts.
+              </p>
+              <h3>Settlements in view</h3>
+              {list.isError && (
+                <p role="alert">
+                  The report could not be refreshed. Values may be stale.
+                </p>
+              )}
+              {list.data?.reports?.length ? (
+                <div className="s-drawer-rows">
+                  {list.data.reports.map((row) => (
+                    <div
+                      className="s-drawer-row"
+                      key={`${row.status}:${row.currency}`}
+                    >
+                      <div>
+                        <Badge status={row.status} />
+                        <small>
+                          {row.payout_count} payouts · {row.currency}
+                        </small>
+                      </div>
+                      <strong>{amounts(row.net_amount, row.currency)}</strong>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p>No report totals are available for this search.</p>
+              )}
+            </>
+          )}
+          {drawer === "accounts" && (
+            <>
+              <p>
+                Check each merchant account separately. Unavailable checks can
+                hide newer payouts; existing records remain available.
+              </p>
+              {accounts.isLoading && (
+                <LoadingState label="Loading account checks" />
+              )}
+              {accounts.isError && (
+                <ErrorState
+                  message="Account checks could not be loaded."
+                  onRetry={() => void accounts.refetch()}
+                />
+              )}
+              {accounts.data && (
+                <div className="s-drawer-rows">
+                  {accounts.data.items.map((item) => (
+                    <article
+                      className="s-account"
+                      key={`${item.provider_code}:${item.merchant_account_id}`}
+                    >
+                      <h3>
+                        {provider(item.provider_code)} · {item.label}
+                      </h3>
+                      <p>
+                        {item.bank_label || "Bank not configured"}
+                        {item.bank_last4 && ` · •••• ${item.bank_last4}`}
+                      </p>
+                      <p
+                        className={
+                          item.error || !item.last_success_at
+                            ? "s-amber"
+                            : "s-green"
+                        }
+                      >
+                        {item.error
+                          ? "Account check needs attention"
+                          : item.last_success_at
+                            ? "Last collection completed"
+                            : "Not checked yet"}
+                      </p>
+                      <small>
+                        Last successful check: {dateTime(item.last_success_at)}
+                      </small>
+                      {item.error && (
+                        <p>
+                          The integration administrator must review this
+                          connection or its evidence. Other accounts can
+                          continue.
+                        </p>
+                      )}
+                    </article>
+                  ))}
+                  {!accounts.data.items.length && (
+                    <p>
+                      No settlement accounts are configured. Your integration
+                      administrator must complete the account setup; no payout
+                      receipt is being assumed.
+                    </p>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+          {mutation.isError && (
+            <p className="s-error" role="alert">
+              The action was not confirmed. The latest checks have been
+              refreshed; review them before continuing.
+            </p>
+          )}
+        </Sheet>
+      )}
+    </section>
   );
-};
+}
