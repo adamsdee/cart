@@ -16,7 +16,7 @@ export type WorkflowAction = typeof workflowActions[number]["key"];
 export type Eligibility = {
   id: string; external_order_ref: string; version: string;
   actions: Partial<Record<WorkflowAction, string | null>>;
-  providers: { code: string; name: string; mode: string }[];
+  providers: { code: string; name: string; mode: string; matches_order?: boolean }[];
   assignment_id: string | null; provider_code: string | null;
 };
 export type WorkflowInput = {

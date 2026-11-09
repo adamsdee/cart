@@ -61,7 +61,7 @@ def test_backfill_order_delivery_mappings_repairs_printing_blocker_from_delivery
     assert applied.updated == 1
     assert applied.dry_run is False
     assert operation.state_code == "LA"
-    assert operation.coverage_code == "interstate"
+    assert operation.coverage_code == "lagos_island"
 
     second = backfill_order_delivery_mappings(session, apply=True)
     assert second.updated == 0

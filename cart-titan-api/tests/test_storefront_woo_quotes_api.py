@@ -336,7 +336,7 @@ def test_storefront_woo_quotes_includes_delivery_mapping_metadata_for_woo_order_
         same_day = next(option for option in response.json()["options"] if option["option_code"] == "delivery.same_day.agungi")
         assert same_day["metadata"]["area_code"] == "agungi"
         assert same_day["metadata"]["state_code"] == "LA"
-        assert same_day["metadata"]["coverage_code"] == "interstate"
+        assert same_day["metadata"]["coverage_code"] == "lagos_island"
         assert same_day["metadata"]["zone_group_code"] == "dual_option"
 
 
