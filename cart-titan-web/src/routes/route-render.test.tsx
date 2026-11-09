@@ -489,6 +489,22 @@ describe("route-owned Cart Titan frontend", () => {
     });
   });
 
+  it("explains the bank import handoff and keeps an empty receipt check unverified", async () => {
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/bank-candidates")) return response({ items: [] });
+      return originalFetch(input, init);
+    }));
+    renderRoute("/settlement-review");
+    fireEvent.click(await screen.findByRole("button", { name: "Review payout 11700253" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Check bank receipt" }));
+    expect(await screen.findByText("No matching bank transaction found in Odoo.")).toBeInTheDocument();
+    expect(screen.getByText(/does not connect to your bank/)).toBeInTheDocument();
+    expect(screen.getByText(/Accounting → the receiving bank journal → Import file/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Verify this receipt" })).toBeDisabled();
+    expect(screen.queryByText("Bank receipt verified")).not.toBeInTheDocument();
+  });
+
   it("opens settlement reports from the review workspace", async () => {
     renderRoute("/settlement-review");
 

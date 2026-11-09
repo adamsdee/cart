@@ -26,6 +26,7 @@ import {
   LoadingState,
 } from "../../shared/ui/StateViews";
 import "./settlement-page.css";
+import { PaymentReference } from "./PaymentReference";
 
 type Payout = SettlementReviewBatch & {
   id: string;
@@ -790,9 +791,10 @@ export function SettlementWorkspace() {
                         <h2>Payment to check</h2>
                         <div className="s-payment-context">
                           <div>
-                            <strong>
-                              {p.first_issue.transaction_reference}
-                            </strong>
+                            <PaymentReference
+                              payment={p.first_issue}
+                              providerCode={p.provider_code}
+                            />
                             <p>
                               {provider(p.provider_code)} · {p.account_label}
                             </p>
@@ -1144,7 +1146,7 @@ export function SettlementWorkspace() {
                 <input
                   autoFocus
                   aria-label="Search payout payments"
-                  placeholder="Search payment reference"
+                  placeholder="Search transaction reference or ID"
                   value={paymentSearch}
                   onChange={(event) => {
                     setPaymentSearch(event.target.value);
@@ -1165,7 +1167,10 @@ export function SettlementWorkspace() {
                     {payments.data.items.map((item) => (
                       <div className="s-drawer-row" key={item.id}>
                         <div>
-                          <strong>{item.transaction_reference}</strong>
+                          <PaymentReference
+                            payment={item}
+                            providerCode={p?.provider_code || ""}
+                          />
                           <small>
                             {item.matched
                               ? "Matched"
@@ -1225,7 +1230,10 @@ export function SettlementWorkspace() {
                 <small>
                   Payment reported by {p && provider(p.provider_code)}
                 </small>
-                <strong>{payment.transaction_reference}</strong>
+                <PaymentReference
+                  payment={payment}
+                  providerCode={p?.provider_code || ""}
+                />
                 <b>
                   {amounts(payment.gross_amount, payment.currency || "NGN")}
                 </b>
@@ -1366,9 +1374,9 @@ export function SettlementWorkspace() {
               ) : (
                 <>
                   <p>
-                    Select the imported bank receipt you have checked against
-                    this payout. Provider-paid status alone does not verify
-                    receipt in your bank.
+                    Match the net payout to a bank transaction already imported
+                    into Odoo. This checks Odoo records; it does not connect to
+                    your bank.
                   </p>
                   <label className="s-search">
                     <Search size={17} />
@@ -1421,11 +1429,15 @@ export function SettlementWorkspace() {
                         </label>
                       ))}
                       {!banks.data.items.length && (
-                        <p>
-                          No matching imported bank receipt was found. Finance
-                          must establish the receiving-bank evidence before
-                          posting.
-                        </p>
+                        <div>
+                          <strong>No matching bank transaction found in Odoo.</strong>
+                          <p>Check the search reference, receiving bank and net amount first. If the deposit has not been imported yet:</p>
+                          <ol className="s-bank-import-steps">
+                            <li>Download the statement for {p.bank_label || "the receiving bank"}{p.bank_last4 ? ` ending ${p.bank_last4}` : ""}.</li>
+                            <li>In Odoo, open Accounting → the receiving bank journal → Import file, then import its actual transactions.</li>
+                            <li>Return here and reopen this check to select the matching deposit.</li>
+                          </ol>
+                        </div>
                       )}
                     </div>
                   )}
