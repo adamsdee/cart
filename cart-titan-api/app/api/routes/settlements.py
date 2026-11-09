@@ -1,29 +1,49 @@
-"""Compatibility routes share the same Finance authority and evidence owner."""
+from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, HTTPException
+from typing import Literal
 
-from app.api.dependencies import require_any_permission, require_permission
-from app.api.routes.finance import _path, _params
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+
+from app.api.dependencies import require_permission
 from app.services.settlement_review import (
-    _request_ymir,
-    list_settlement_batches,
-    get_settlement_detail,
     SettlementReviewBridgeUnavailable,
+    get_settlement_detail,
+    list_settlement_batches,
+    post_settlement_to_odoo,
+    resolve_settlement_exception,
 )
 from app.services.token_auth import AuthContext
 
 router = APIRouter(prefix="/settlements", tags=["settlements"])
 
+SettlementResolutionAction = Literal[
+    "confirm_correct_match",
+    "attach_missing_payment",
+    "mark_refunded_reversed",
+    "mark_external",
+    "escalate",
+]
+
+
+class SettlementExceptionResolutionRequest(BaseModel):
+    action: SettlementResolutionAction
+    note: str = Field(min_length=3)
+
+
+class SettlementPostToOdooRequest(BaseModel):
+    closure_note: str | None = None
+
 
 @router.get("")
 def settlement_batches(
-    provider: str | None = None,
+    provider: str | None = Query(default=None),
     status_filter: str | None = Query(default=None, alias="status"),
-    search: str | None = None,
-    limit: int = Query(default=100, ge=1, le=100),
+    search: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=250),
     offset: int = Query(default=0, ge=0),
-    auth: AuthContext = Depends(require_permission("settlement_status.read")),
-):
+    _: AuthContext = Depends(require_permission("settlement_status.read")),
+) -> dict[str, object]:
     try:
         return list_settlement_batches(
             provider=provider,
@@ -32,57 +52,46 @@ def settlement_batches(
             limit=limit,
             offset=offset,
         )
-    except SettlementReviewBridgeUnavailable:
-        raise HTTPException(503, "settlement_review_unavailable") from None
-
-
-@router.get("/{provider_code}/{settlement_reference}")
-def settlement_detail(
-    provider_code: str,
-    settlement_reference: str,
-    merchant_account_id: str | None = None,
-    auth: AuthContext = Depends(require_permission("settlement_status.read")),
-):
-    try:
-        return get_settlement_detail(
-            provider_code=provider_code,
-            settlement_reference=settlement_reference,
-            merchant_account_id=merchant_account_id,
-        )
-    except SettlementReviewBridgeUnavailable:
-        raise HTTPException(503, "settlement_review_unavailable") from None
+    except SettlementReviewBridgeUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
 
 @router.post("/exceptions/{exception_id}/resolve")
 def settlement_exception_resolve(
     exception_id: str,
-    payload: dict,
-    auth: AuthContext = Depends(require_permission("payment_verification.review")),
-):
-    from urllib.parse import quote
-
-    return _request_ymir(
-        "POST",
-        f"/internal/finance/settlement-exceptions/{quote(exception_id,safe='')}/resolve",
-        json=payload,
-        actor=auth,
-    )
+    payload: SettlementExceptionResolutionRequest,
+    _: AuthContext = Depends(require_permission("settlement_status.read")),
+) -> dict[str, object]:
+    try:
+        return resolve_settlement_exception(exception_id=exception_id, action=payload.action, note=payload.note)
+    except SettlementReviewBridgeUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
 
 @router.post("/{provider_code}/{settlement_reference}/post-to-odoo")
 def settlement_post_to_odoo(
     provider_code: str,
     settlement_reference: str,
-    payload: dict,
-    merchant_account_id: str | None = None,
-    auth: AuthContext = Depends(
-        require_any_permission("refund.approve", "exception.manage")
-    ),
-):
-    return _request_ymir(
-        "POST",
-        _path(provider_code, settlement_reference, "/post-to-odoo"),
-        params=_params(merchant_account_id),
-        json=payload,
-        actor=auth,
-    )
+    payload: SettlementPostToOdooRequest,
+    _: AuthContext = Depends(require_permission("settlement_status.read")),
+) -> dict[str, object]:
+    try:
+        return post_settlement_to_odoo(
+            provider_code=provider_code,
+            settlement_reference=settlement_reference,
+            closure_note=payload.closure_note,
+        )
+    except SettlementReviewBridgeUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+
+
+@router.get("/{provider_code}/{settlement_reference}")
+def settlement_detail(
+    provider_code: str,
+    settlement_reference: str,
+    _: AuthContext = Depends(require_permission("settlement_status.read")),
+) -> dict[str, object]:
+    try:
+        return get_settlement_detail(provider_code=provider_code, settlement_reference=settlement_reference)
+    except SettlementReviewBridgeUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
