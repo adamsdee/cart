@@ -660,6 +660,7 @@ class DeliveryAssignmentOptionResponse(BaseModel):
     supports_api: bool
     requires_manual_update: bool
     integration_enabled: bool
+    matches_order: bool = True
 
 
 class DeliveryAssignmentOptionsResponse(BaseModel):

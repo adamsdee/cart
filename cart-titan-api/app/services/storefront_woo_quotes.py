@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.models.operations import DeliveryArea, DeliveryAreaAlias, FreeDeliveryPolicy
 from app.config import get_settings
 from app.schemas.storefront import WooQuoteRequest
+from app.services.delivery_geography import delivery_coverage_code
 from app.services.delivery_quote_parity import QuoteRequest, resolve_delivery_quote_with_rules
 from app.services.reference_geography import NIGERIA_REFERENCE_STATES
 from app.services.interstate_rates import resolve_interstate_rate
@@ -663,11 +664,10 @@ def _resolve_area(snapshot, delivery_area_code: str | None, city_name: str | Non
 
 
 def _coverage_code_for_delivery_area(area: ResolvedArea) -> str | None:
-    if not area.delivery_area_code:
+    if area is None:
         return None
-    if area.zone_group_code in {"lagos_mainland", "lagos_island", "interstate", "international"}:
-        return area.zone_group_code
-    return "interstate"
+    return delivery_coverage_code(delivery_area_code=area.delivery_area_code,
+                                  state_code=area.state_code, zone_group_code=area.zone_group_code)
 
 
 def _resolve_zone_code(snapshot, state_code: str) -> str:

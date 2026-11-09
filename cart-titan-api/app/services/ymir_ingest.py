@@ -12,6 +12,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from app.services.delivery_geography import delivery_areas_for_source, delivery_coverage_code
 from app.services.order_financials import PHYSICAL_OUTCOMES, ensure_review_case, observe_source_refund
 
 from app.domain.workflow import TERMINAL_ORDER_STATUSES
@@ -20,7 +21,6 @@ from app.models.resolutions import PaymentTransactionSnapshot, ResolutionCase, R
 from app.repositories.operations import get_order_operation_by_source
 from app.services.zero_value_approval import approval_snapshot, has_approved_exception, normalize_charges
 from app.services.service_levels import canonical_service_level_code
-from app.services.storefront_scope import delivery_store_code_for_source
 from app.services.source_reconciliation import fetch_source_reconciliation_envelope
 
 logger = logging.getLogger(__name__)
@@ -105,7 +105,7 @@ def ingest_ymir_normalized_order(db: Session, envelope: dict, *, commit: bool = 
     area = _resolve_delivery_area(db, store_code=store_code, delivery_area_code=delivery_area_code)
     if state_code is None and area is not None:
         state_code = area.state_code
-    coverage_code = explicit_coverage_code or _infer_coverage_code(area)
+    coverage_code = _resolved_ingest_coverage(explicit_coverage_code, area, state_code)
 
     operation = OrderOperation(
         external_order_ref=external_order_id,
@@ -340,12 +340,16 @@ def _update_existing_operation_from_ymir(
         operation.delivery_area_code = delivery_area_code
         updated = True
     state_code = _text_or_none(payload.get("state_code"))
-    area = _resolve_delivery_area(db, store_code=operation.storefront_code, delivery_area_code=delivery_area_code)
-    resolved_state_code = state_code or (area.state_code if area is not None else None)
+    area = _resolve_delivery_area(db, store_code=_text_or_none(payload.get("store_code")) or operation.storefront_code,
+                                  delivery_area_code=delivery_area_code or operation.delivery_area_code)
+    resolved_state_code = state_code or (
+        area.state_code if delivery_area_code and area is not None else
+        operation.state_code or (area.state_code if area is not None else None)
+    )
     if resolved_state_code and operation.state_code != resolved_state_code:
         operation.state_code = resolved_state_code
         updated = True
-    coverage_code = _text_or_none(payload.get("coverage_code")) or _infer_coverage_code(area)
+    coverage_code = _resolved_ingest_coverage(_text_or_none(payload.get("coverage_code")), area, resolved_state_code)
     if coverage_code and operation.coverage_code != coverage_code:
         operation.coverage_code = coverage_code
         updated = True
@@ -1466,20 +1470,27 @@ def _uuid_or_none(value: object) -> UUID | None:
 def _resolve_delivery_area(db: Session, *, store_code: str, delivery_area_code: str | None) -> DeliveryArea | None:
     if not delivery_area_code:
         return None
-    return (
-        db.query(DeliveryArea)
-        .filter(DeliveryArea.store_code == delivery_store_code_for_source(store_code))
-        .filter(DeliveryArea.delivery_area_code == delivery_area_code)
-        .first()
-    )
+    return next((area for area in delivery_areas_for_source(db, store_code)
+                 if area.delivery_area_code == delivery_area_code), None)
+
+
+
+def _resolved_ingest_coverage(explicit: str | None, area: DeliveryArea | None, state_code: str | None = None) -> str | None:
+    inferred = _infer_coverage_code(area)
+    destination_state = state_code or (area.state_code if area is not None else None)
+    if area is not None and state_code:
+        inferred = delivery_coverage_code(delivery_area_code=area.delivery_area_code,
+                                          state_code=state_code, zone_group_code=area.zone_group_code)
+    if area is not None and str(destination_state).upper() in {"LA", "LAGOS", "NG-LA"} and explicit == "interstate":
+        return inferred
+    return explicit or inferred
 
 
 def _infer_coverage_code(area: DeliveryArea | None) -> str | None:
-    if area and area.zone_group_code in {"lagos_mainland", "lagos_island", "interstate", "international"}:
-        return area.zone_group_code
-    if area is not None:
-        return "interstate"
-    return None
+    if area is None:
+        return None
+    return delivery_coverage_code(delivery_area_code=area.delivery_area_code,
+                                  state_code=area.state_code, zone_group_code=area.zone_group_code)
 
 
 def _resolve_delivery_address_snapshot(payload: dict) -> dict[str, str | None]:

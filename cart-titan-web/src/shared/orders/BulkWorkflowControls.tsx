@@ -15,6 +15,7 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
   const [results, setResults] = useState<WorkflowResult[]>([]);
   const [running, setRunning] = useState(false);
   const [total, setTotal] = useState(0);
+  const [matchingOnly, setMatchingOnly] = useState(false);
   const lock = useRef(false);
   const ids = rows.map(row => row.id).sort().join(",");
   const query = useQuery({
@@ -23,7 +24,7 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
     enabled: rows.length > 0 && !disabled && !running,
     staleTime: 0,
   });
-  useEffect(() => { if (!lock.current) setAction(null); }, [ids]);
+  useEffect(() => { if (!lock.current) { setAction(null); setMatchingOnly(false); } }, [ids]);
   const items = query.data?.items || [];
   const permitted = workflowActions.filter(def => def.kind === kind && rows.some(row => row.current_status === def.status)
     && items.some(item => Object.hasOwn(item.actions, def.key)));
@@ -33,7 +34,8 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
   const active = workflowActions.find(def => def.key === action);
   const eligible = action ? eligibleFor(action) : [];
   const blocked = action ? rows.filter(row => !eligible.some(item => item.id === row.id)) : [];
-  const providers = eligible[0]?.providers.filter(provider => eligible.every(item => item.providers.some(p => p.code === provider.code))) || [];
+  const providers = eligible[0]?.providers.filter(provider => eligible.every(item => item.providers.some(p =>
+    p.code === provider.code && (!matchingOnly || p.matches_order !== false)))) || [];
   const busy = running || disabled || query.isFetching;
   const label = (key: WorkflowAction, text: string) => `${text} (${eligibleFor(key).length})`;
 
@@ -82,8 +84,11 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
         }));
         void run(jobs);
       }}>
-        {action === "assign" && <label>Provider compatible with all {eligible.length} orders<select name="provider" required defaultValue=""><option value="" disabled>Choose provider</option>{providers.map(provider => <option key={provider.code} value={provider.code}>{provider.name} ({provider.mode})</option>)}</select></label>}
-        {action === "assign" && !providers.length && <p className="form-error">No provider fits this whole selection. Narrow the selection by route or service, then try again.</p>}
+        {action === "assign" && <>
+          <label className="bulk-match-filter"><input type="checkbox" checked={matchingOnly} onChange={event => setMatchingOnly(event.target.checked)} />Matching providers only</label>
+          <label>Delivery provider<select key={String(matchingOnly)} name="provider" required defaultValue=""><option value="" disabled>Choose provider</option>{providers.map(provider => <option key={provider.code} value={provider.code}>{provider.name}</option>)}</select></label>
+        </>}
+        {action === "assign" && !providers.length && <p className="form-error">{matchingOnly ? "No provider matches the area and service of every selected order. Turn off Matching providers only to see other approved providers." : "No approved delivery provider is available for every selected order."}</p>}
         {action === "handover" && <label>Receiving provider / handover reference<input name="handover_reference" required maxLength={255} /></label>}
         {action !== "delivered" && <label>{action === "rework" ? "Reason for rework" : "Note (optional)"}<textarea name="note" required={action === "rework"} maxLength={2000} /></label>}
         {action === "pickup_complete" && eligible.map(item => <fieldset key={item.id}><legend>{item.external_order_ref}</legend><label>Collected by<input name={`recipient-${item.id}`} required maxLength={255} /></label><label><input type="checkbox" name={`accepted-${item.id}`} required />Recipient accepted this order</label></fieldset>)}

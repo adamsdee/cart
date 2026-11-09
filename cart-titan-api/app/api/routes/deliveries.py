@@ -129,12 +129,13 @@ def list_deliveries(
 @router.get("/{order_operation_id}/assignment-options", response_model=DeliveryAssignmentOptionsResponse)
 def delivery_assignment_options(
     order_operation_id: UUID,
+    matching_only: bool = Query(default=False),
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("queue.read")),
 ) -> DeliveryAssignmentOptionsResponse:
     if not can_access_logistics_workspace(auth):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
-    return list_delivery_assignment_options(db, order_operation_id=order_operation_id)
+    return list_delivery_assignment_options(db, order_operation_id=order_operation_id, matching_only=matching_only)
 
 
 @router.post("/{order_operation_id}/assign-provider", response_model=WorkflowMutationResponse)
