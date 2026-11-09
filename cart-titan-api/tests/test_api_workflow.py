@@ -1534,7 +1534,7 @@ def test_dispatch_handover_provider_update_and_delivery_cost_flow() -> None:
         assignment_options = dispatch.get(f"/deliveries/{operation.id}/assignment-options")
         assert assignment_options.status_code == 200
         assert assignment_options.json()["required_fulfillment_method_code"] == "provider_delivery"
-        assert [item["provider_code"] for item in assignment_options.json()["items"]] == ["fez"]
+        assert [item["provider_code"] for item in assignment_options.json()["items"]] == ["fez", "island_only"]
 
         assigned = dispatch.post(
             f"/deliveries/{operation.id}/assign-provider",

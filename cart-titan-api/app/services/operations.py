@@ -82,6 +82,7 @@ from app.schemas.operations import (
     TimelineEntry,
     ZeroValueExceptionApprovalResponse,
 )
+from app.services.delivery_geography import delivery_coverage_code
 from app.services.service_levels import canonical_service_level_code, compatible_service_level_codes
 from app.services.token_auth import AuthContext
 from app.services.order_feedback import get_order_feedback_summary, request_order_feedback_notification
@@ -1400,7 +1401,7 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
     )
 
 
-def list_delivery_assignment_options(db: Session, *, order_operation_id: UUID) -> DeliveryAssignmentOptionsResponse:
+def list_delivery_assignment_options(db: Session, *, order_operation_id: UUID, matching_only: bool = False) -> DeliveryAssignmentOptionsResponse:
     context = _require_operation_context(db, order_operation_id)
     route = db.get(FulfillmentRoute, context.operation.route_code)
     required_fulfillment_method_code = _resolve_required_fulfillment_method_code(route)
@@ -1422,6 +1423,7 @@ def list_delivery_assignment_options(db: Session, *, order_operation_id: UUID) -
             required_fulfillment_method_code=required_fulfillment_method_code,
             required_service_code=required_service_code,
             required_coverage_code=required_coverage_code,
+            matching_only=matching_only,
         )
         if not is_supported:
             continue
@@ -1437,6 +1439,11 @@ def list_delivery_assignment_options(db: Session, *, order_operation_id: UUID) -
                 supports_api=provider.supports_api,
                 requires_manual_update=provider.requires_manual_update,
                 integration_enabled=provider.integration_enabled,
+                matches_order=provider_supports_assignment(
+                    provider, required_fulfillment_method_code=required_fulfillment_method_code,
+                    required_service_code=required_service_code, required_coverage_code=required_coverage_code,
+                    matching_only=True,
+                )[0],
             )
         )
     return DeliveryAssignmentOptionsResponse(
@@ -3290,11 +3297,10 @@ def _has_printing_commercial_clearance(operation: OrderOperation) -> bool:
 
 
 def _infer_coverage_code_from_area(area: DeliveryArea | None) -> str | None:
-    if area and area.zone_group_code in {"lagos_mainland", "lagos_island", "interstate", "international"}:
-        return area.zone_group_code
-    if area is not None:
-        return "interstate"
-    return None
+    if area is None:
+        return None
+    return delivery_coverage_code(delivery_area_code=area.delivery_area_code,
+                                  state_code=area.state_code, zone_group_code=area.zone_group_code)
 
 
 def _coverage_label(value: str | None) -> str:

@@ -54,7 +54,10 @@ def eligibility(db: Session, auth: AuthContext, ids: list[UUID]) -> dict:
             supported, _ = ops.provider_supports_assignment(provider, required_fulfillment_method_code=method,
                 required_service_code=order.service_level_code, required_coverage_code=order.coverage_code)
             if supported:
-                compatible.append({'code': provider.provider_code, 'name': provider.provider_name, 'mode': provider.provider_mode})
+                matches_order, _ = ops.provider_supports_assignment(provider, required_fulfillment_method_code=method,
+                    required_service_code=order.service_level_code, required_coverage_code=order.coverage_code, matching_only=True)
+                compatible.append({'code': provider.provider_code, 'name': provider.provider_name, 'mode': provider.provider_mode,
+                    'matches_order': matches_order})
         hold = None
         try:
             ops._require_actionable(order)

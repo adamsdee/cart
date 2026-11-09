@@ -109,7 +109,7 @@ def test_ymir_ingest_resolves_state_and_coverage_from_delivery_area() -> None:
     app.dependency_overrides.clear()
 
 
-def test_ymir_ingest_treats_non_provider_area_group_as_interstate_coverage() -> None:
+def test_ymir_ingest_preserves_lagos_geography_despite_pricing_group_and_stale_source_metadata() -> None:
     engine = build_engine("sqlite+pysqlite:///:memory:")
     Base.metadata.create_all(engine)
     session = build_session_factory(engine)()
@@ -152,7 +152,19 @@ def test_ymir_ingest_treats_non_provider_area_group_as_interstate_coverage() -> 
     operation = session.query(OrderOperation).filter(OrderOperation.external_order_ref == "433741").one()
     assert operation.delivery_area_code == "agungi"
     assert operation.state_code == "LA"
-    assert operation.coverage_code == "interstate"
+    assert operation.coverage_code == "lagos_island"
+
+    # Later source events may retain the old checkout metadata and omit the
+    # area. Resolve against the saved area rather than reintroducing the error.
+    payload["payload"]["coverage_code"] = "interstate"
+    payload["payload"].pop("delivery_area_code")
+    operation.coverage_code = "interstate"
+    session.commit()
+    replay = client.post("/ingest/ymir/orders", json=payload)
+    assert replay.status_code == 202, replay.text
+    session.refresh(operation)
+    assert operation.delivery_area_code == "agungi"
+    assert operation.coverage_code == "lagos_island"
 
     app.dependency_overrides.clear()
 

@@ -79,8 +79,7 @@ def test_delivery_assignment_handover_completion_and_repeat(monkeypatch):
         _login(client, 'ops@buybetter.ng')
         item = _eligibility(client, order)
         assert item['actions']['handover'] == 'Assign a provider first'
-        assert [p['code'] for p in item['providers']] == ['fez']
-        assert _act(client, order, 'assign', provider_code='island_only').status_code == 409
+        assert [p['code'] for p in item['providers']] == ['fez', 'island_only']
         assert _act(client, order, 'assign', provider_code='fez').status_code == 200
         assert _act(client, order, 'assign', provider_code='fez').status_code == 409
         assert _act(client, order, 'delivered', note='Proof').status_code == 409

@@ -398,6 +398,7 @@ def provider_supports_assignment(
     required_fulfillment_method_code: str | None,
     required_service_code: str | None = None,
     required_coverage_code: str | None = None,
+    matching_only: bool = False,
 ) -> tuple[bool, str | None]:
     eligibility = compute_provider_eligibility(provider)
     if not provider.is_active:
@@ -408,9 +409,12 @@ def provider_supports_assignment(
         return False, "provider master record is incomplete"
     if required_fulfillment_method_code and required_fulfillment_method_code not in provider.fulfillment_method_codes:
         return False, "provider does not support the required fulfillment method"
-    if required_service_code and required_service_code not in _canonical_service_codes(provider.service_codes):
+    # Delivery lane/service settings narrow the picker only when requested.
+    # Pickup integrations retain their existing mandatory capability checks.
+    require_match = matching_only or required_fulfillment_method_code != "provider_delivery"
+    if require_match and required_service_code and required_service_code not in _canonical_service_codes(provider.service_codes):
         return False, "provider does not support the required service level"
-    if required_coverage_code and required_coverage_code not in _canonical_coverage_codes(provider.coverage_codes):
+    if require_match and required_coverage_code and required_coverage_code not in _canonical_coverage_codes(provider.coverage_codes):
         return False, "provider does not cover the required lane"
     if required_fulfillment_method_code == "provider_pickup":
         if not provider.pickup_integration_configured or not provider.integration_enabled:
