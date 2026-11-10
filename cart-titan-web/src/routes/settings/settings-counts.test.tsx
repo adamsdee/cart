@@ -32,11 +32,13 @@ it("does not present an unloaded or failed count as zero", async () => {
 
 it("refreshes tab totals after adding a policy without reopening Settings", async () => {
   let policyCount = 7;
-  vi.mocked(api).mockImplementation(async path => path === "/settings/counts" ? {...counts, freeDelivery:policyCount} : {items:[]});
+  vi.mocked(api).mockImplementation(async path => path === "/settings/counts" ? {...counts, freeDelivery:policyCount} : path === "/settings/free-delivery-policy/meta" ? {store_options:[{value:"uby",label:"UBY"}],channel_options:[{value:"woocommerce",label:"WooCommerce"}]} : {items:[]});
   vi.mocked(patchJson).mockImplementation(async () => { policyCount += 1; return {}; });
   mount();
   fireEvent.click(await screen.findByRole("button", {name:"Free delivery7"}));
-  fireEvent.click(screen.getByRole("button", {name:"Add"}));
+  await waitFor(()=>expect(screen.getByRole("button", {name:"Add campaign"})).not.toBeDisabled());
+  fireEvent.click(screen.getByRole("button", {name:"Add campaign"}));
+  fireEvent.change(screen.getByLabelText("Policy name"), {target:{value:"New campaign"}});
   fireEvent.click(screen.getByRole("button", {name:"Save free delivery policy"}));
   await waitFor(() => expect(screen.getByRole("button", {name:"Free delivery8"})).toBeInTheDocument());
 });

@@ -53,7 +53,7 @@ it("edits dates on the same policy across repeated saves", async () => {
     fireEvent.click(await screen.findByText("Existing campaign"));
     fireEvent.change(screen.getByLabelText("Ends"), { target: { value: end } });
     fireEvent.click(screen.getByRole("button", { name: "Save free delivery policy" }));
-    await waitFor(() => expect(records[0].effective_to).toBe(new Date(end).toISOString()));
+    await waitFor(() => expect(records[0].effective_to).toBe(new Date(`${end}:00+01:00`).toISOString()));
     expect(records).toHaveLength(1);
   }
 });
@@ -80,8 +80,8 @@ it("does not rewrite an unchanged campaign timeframe when switching Off", async 
   })));
 });
 
-it("shows saved dates in the operator's local timezone", async () => {
-  vi.stubEnv("TZ", "Africa/Lagos");
+it("shows saved dates in Lagos time even on a UTC computer", async () => {
+  vi.stubEnv("TZ", "UTC");
   mount();
   fireEvent.click(await screen.findByText("Existing campaign"));
   expect(screen.getByLabelText("Starts")).toHaveValue("2026-10-01T10:00");
