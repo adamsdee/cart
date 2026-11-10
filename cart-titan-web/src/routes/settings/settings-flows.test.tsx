@@ -379,3 +379,61 @@ it("retains a campaign and its original policy ID until an async save succeeds",
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
   );
 });
+
+it("makes the actual application mount inert during a modal and restores it on close", () => {
+  const app = document.createElement("div");
+  app.id = "app";
+  document.body.append(app);
+  const { unmount } = wrap(
+    <SettingsRecordEditor {...props} meta={providerMeta} />,
+  );
+  expect(app.inert).toBe(true);
+  expect(document.body.style.overflow).toBe("hidden");
+  unmount();
+  expect(app.inert).toBe(false);
+  expect(document.body.style.overflow).not.toBe("hidden");
+  app.remove();
+});
+
+it("sends explicit empty values when clearing optional integration details", () => {
+  const save = vi.fn();
+  wrap(
+    <SettingsRecordEditor
+      {...props}
+      section="integrations"
+      isNew={false}
+      detail={{
+        connection_name: "Example",
+        purpose_label: "Quotes",
+        notes: "Old note",
+        provider_code: "abc",
+        last_checked_at: "2026-11-10T07:00:00Z",
+      }}
+      meta={{
+        store_options: [{ value: "uby", label: "UBY" }],
+        purpose_options: [{ value: "checkout_quote", label: "Quotes" }],
+        update_method_options: [{ value: "plugin_api", label: "Plugin API" }],
+        status_options: [{ value: "draft", label: "Draft" }],
+      }}
+      onSave={save}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText("Change note (optional)"), {
+    target: { value: "" },
+  });
+  fireEvent.change(screen.getByLabelText("Delivery partner (optional)"), {
+    target: { value: "" },
+  });
+  fireEvent.change(
+    screen.getByLabelText("Recorded check time (ISO timestamp, optional)"),
+    { target: { value: "" } },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save record" }));
+  expect(save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      notes: "",
+      provider_code: "",
+      last_checked_at: "",
+    }),
+  );
+});

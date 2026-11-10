@@ -246,6 +246,11 @@ export function SettingsDrawer({
   closeRef.current = close;
   useEffect(() => {
     previous.current = document.activeElement as HTMLElement;
+    const app = document.getElementById("app");
+    const wasInert = app?.inert;
+    const bodyOverflow = document.body.style.overflow;
+    if (app) app.inert = true;
+    document.body.style.overflow = "hidden";
     ref.current?.focus();
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -283,6 +288,8 @@ export function SettingsDrawer({
     document.addEventListener("keydown", key);
     return () => {
       document.removeEventListener("keydown", key);
+      if (app) app.inert = wasInert ?? false;
+      document.body.style.overflow = bodyOverflow;
       previous.current?.focus();
     };
   }, []);

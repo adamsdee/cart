@@ -245,10 +245,10 @@ function RecordForm({
         status_code: value("status_code", "draft"),
         backend_secret_configured: draft.backend_secret_configured === true,
         integration_enabled: draft.integration_enabled === true,
-        provider_code: draft.provider_code || null,
-        notes: value("notes") || null,
+        provider_code: draft.provider_code ?? null,
+        notes: draft.notes ?? null,
         ...(draft.last_checked_at !== undefined
-          ? { last_checked_at: draft.last_checked_at || null }
+          ? { last_checked_at: draft.last_checked_at }
           : {}),
       });
     } else if (section === "sameDayPolicies") {
@@ -259,7 +259,7 @@ function RecordForm({
       onSave({
         cutoff_time_local: value("cutoff_time_local"),
         weekday_numbers: strings("weekday_numbers").map(Number),
-        source_note: value("source_note") || null,
+        source_note: draft.source_note ?? null,
       });
     } else {
       const n = Number(value("customer_charge_amount"));
@@ -269,7 +269,7 @@ function RecordForm({
       }
       const payload: RecordData = {
         customer_charge_amount: n.toFixed(2),
-        source_note: value("source_note") || null,
+        source_note: draft.source_note ?? null,
       };
       if (section === "deliveryRules") {
         payload.is_allowed = draft.is_allowed !== false;
