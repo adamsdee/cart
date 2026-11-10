@@ -19,7 +19,7 @@ beforeEach(() => {
   });
   vi.mocked(patchJson).mockResolvedValue(rate);
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 async function openRates() {
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><SettingsPage /></QueryClientProvider>);
@@ -40,6 +40,7 @@ it("separates interstate customer prices from pickup prices and saves only the a
 });
 
 it("keeps interstate records out of the pickup list and rejects fractional interstate charges", async () => {
+  vi.spyOn(window,"confirm").mockReturnValue(true);
   await openRates();
   fireEvent.click(screen.getByText(rate.area_label));
   fireEvent.change(await screen.findByLabelText("Customer charge (₦)"), { target: { value: "8000.50" } });
