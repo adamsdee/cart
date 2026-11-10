@@ -437,3 +437,28 @@ it("sends explicit empty values when clearing optional integration details", () 
     }),
   );
 });
+
+it("keeps inactive partner status explicit and preserves it when saving details", () => {
+  const save = vi.fn();
+  wrap(
+    <SettingsRecordEditor
+      {...props}
+      isNew={false}
+      detail={{
+        provider_name: "Inactive example",
+        provider_mode: "manual_update",
+        is_active: false,
+        approval_status: "approved",
+        missing_fields: [],
+      }}
+      meta={providerMeta}
+      onSave={save}
+    />,
+  );
+  expect(screen.getByText(/This partner is inactive/)).toBeInTheDocument();
+  expect(screen.getByLabelText(/Partner active/)).not.toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+  expect(save).toHaveBeenCalledWith(
+    expect.objectContaining({ is_active: false }),
+  );
+});

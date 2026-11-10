@@ -203,6 +203,9 @@ function RecordForm({
         service_codes: strings("service_codes"),
         coverage_codes: strings("coverage_codes"),
         fulfillment_method_codes: strings("fulfillment_method_codes"),
+        ...(draft.is_active !== undefined
+          ? { is_active: draft.is_active }
+          : {}),
         ...(draft.default_cost_policy !== undefined
           ? { default_cost_policy: draft.default_cost_policy }
           : {}),
@@ -355,9 +358,11 @@ function RecordForm({
             title={`${titleCase(status || "Record")} · ${section === "providers" ? (detail.is_assignable ? "Ready to assign" : "Not ready to assign") : "Recorded information"}`}
           >
             {section === "providers"
-              ? missing.length
-                ? `Complete ${missing.length} details: ${missing.map(titleCase).join(" · ")}.`
-                : "Approval and completed partner details are both required for assignment."
+              ? detail.is_active === false
+                ? "This partner is inactive. Active status, approval and completed details are all required for assignment."
+                : missing.length
+                  ? `Complete ${missing.length} details: ${missing.map(titleCase).join(" · ")}.`
+                  : "Approval and completed partner details are both required for assignment."
               : "Saving or approving it does not test the connection, change credentials, or control live provider activity."}
           </Notice>
         ) : null}
@@ -431,6 +436,37 @@ function RecordForm({
                       "default_cost_policy_options",
                       "provider_quote",
                     )}
+                    <label className="settings-check-option">
+                      <input
+                        type="checkbox"
+                        checked={draft.is_active !== false}
+                        onChange={(e) => set("is_active", e.target.checked)}
+                      />
+                      Partner active
+                      <small>
+                        Inactive partners cannot be assigned. Saving partner
+                        changes returns the record to Draft for approval.
+                      </small>
+                    </label>
+                    {!isNew && detail.integration ? (
+                      <p>
+                        Integration information: pickup{" "}
+                        {text(
+                          (
+                            (detail.integration as RecordData)
+                              .pickup as RecordData
+                          )?.mode || "none",
+                        )}{" "}
+                        · delivery{" "}
+                        {text(
+                          (
+                            (detail.integration as RecordData)
+                              .delivery as RecordData
+                          )?.mode || "none",
+                        )}
+                        . {text((detail.integration as RecordData).status_note)}
+                      </p>
+                    ) : null}
                     {notes("notes")}
                   </div>
                 </details>

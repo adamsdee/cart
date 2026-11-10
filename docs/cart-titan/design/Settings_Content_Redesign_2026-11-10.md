@@ -24,7 +24,7 @@ Forms retain entries on rejected requests, prevent duplicate pending saves and c
 ## Verification
 
 - Full local frontend suite: **223 passing checks** (37 files); TypeScript/production build passed.
-- Added thirteen behavioural checks for draft retention, pending/error handling, fallback guards, immutable rule fields, numeric weekdays, generated integration references, maker approval, read-only controls, geography validation and Lagos date precision, explicit optional-field clearing and modal mount isolation.
+- Added fourteen behavioural checks for draft retention, pending/error handling, fallback guards, immutable rule fields, numeric weekdays, generated integration references, maker approval, read-only controls, geography validation and Lagos date precision, explicit optional-field clearing, modal mount isolation and inactive-partner preservation.
 - Existing tests retain their payload/permission/identity assertions; selectors and valid creation inputs follow the intentionally changed interface.
 - Chromium walkthrough exercises ten directories and ten forms using actual application code and intercepted API fixtures, plus failed provider-save recovery, staff access and a 390px campaign drawer. No live business writes.
 - Source comparison separately confirms identical shell/global styles/API/release files, route-header markup, tab definitions and access map. Scoped styles and exact Paper JSX/style exports informed implementation.

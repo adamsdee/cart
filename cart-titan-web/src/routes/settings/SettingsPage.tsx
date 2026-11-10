@@ -339,7 +339,7 @@ const SettingsTableDirectory = ({
           <td>{joinedLabels(row.service_codes, "No service tags yet")}</td>
           <td>{joinedLabels(row.fulfillment_method_codes, "No fulfillment methods yet")}</td>
           <td><span className="status-chip">{titleCase(row.approval_status)}</span></td>
-          <td><strong>{row.is_assignable ? "Ready" : Number(row.missing_field_count || 0) ? `${Number(row.missing_field_count)} details missing` : "Approval needed"}</strong><span>{joinedLabels(row.missing_fields, "No required fields missing")}</span></td>
+          <td><strong>{row.is_assignable ? "Ready" : row.is_active === false ? "Inactive" : Number(row.missing_field_count || 0) ? `${Number(row.missing_field_count)} details missing` : "Approval needed"}</strong><span>{joinedLabels(row.missing_fields, "No required fields missing")}</span></td>
         </>
       );
     }
