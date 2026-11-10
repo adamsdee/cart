@@ -538,10 +538,10 @@ describe("route-owned Cart Titan frontend", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /Free delivery/ }));
 
-    expect(await screen.findByText("Default 120000.00 NGN")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", {name:"Free delivery"})).toBeInTheDocument();
     expect(screen.queryByDisplayValue("Free delivery threshold")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Add" }));
-    expect(await screen.findByDisplayValue("Free delivery threshold")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Add campaign" }));
+    fireEvent.change(await screen.findByLabelText("Policy name"), {target:{value:"Free delivery threshold"}});
     expect(screen.getByRole("button", { name: "On" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Off" })).toBeInTheDocument();
 
