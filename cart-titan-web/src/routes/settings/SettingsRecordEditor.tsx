@@ -436,7 +436,7 @@ function RecordForm({
                       "default_cost_policy_options",
                       "provider_quote",
                     )}
-                    <label className="settings-check-option">
+                    <label className="settings-role-option">
                       <input
                         type="checkbox"
                         checked={draft.is_active !== false}
@@ -646,7 +646,7 @@ function RecordForm({
                   "",
                   true,
                 )}
-                <label className="settings-check-option">
+                <label className="settings-role-option">
                   <input
                     type="checkbox"
                     checked={draft.backend_secret_configured === true}
@@ -659,7 +659,7 @@ function RecordForm({
                     A record only. Never paste passwords or API keys here.
                   </small>
                 </label>
-                <label className="settings-check-option">
+                <label className="settings-role-option">
                   <input
                     type="checkbox"
                     checked={draft.integration_enabled === true}

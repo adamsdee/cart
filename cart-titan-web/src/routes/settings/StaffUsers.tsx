@@ -166,7 +166,7 @@ export function StaffAccessEditor({
           {roles
             .filter((r) => r.value !== "provider_user")
             .map((r) => (
-              <label className="settings-check-option" key={r.value}>
+              <label className="settings-role-option" key={r.value}>
                 <input
                   type="checkbox"
                   checked={selected.includes(r.value)}
@@ -184,7 +184,7 @@ export function StaffAccessEditor({
             ))}
         </fieldset>
         {owner ? (
-          <label className="settings-check-option">
+          <label className="settings-role-option">
             <input
               type="checkbox"
               aria-label="Access manager"
@@ -196,7 +196,7 @@ export function StaffAccessEditor({
             <small>Owner-controlled permission, separate from job roles.</small>
           </label>
         ) : null}
-        <label className="settings-check-option">
+        <label className="settings-role-option">
           <input
             type="checkbox"
             aria-label="Zoho sign-in"
@@ -213,7 +213,7 @@ export function StaffAccessEditor({
             in Zoho Directory first.
           </Notice>
         ) : null}
-        <label className="settings-check-option">
+        <label className="settings-role-option">
           <input
             type="checkbox"
             aria-label="Account active"
@@ -564,7 +564,7 @@ export function StaffUsers({ actor }: { actor: AuthUser }) {
                 {meta.data?.role_options
                   .filter((r) => r.value !== "provider_user")
                   .map((r) => (
-                    <label className="settings-check-option" key={r.value}>
+                    <label className="settings-role-option" key={r.value}>
                       <input
                         type="checkbox"
                         checked={form.role_codes.includes(r.value)}
