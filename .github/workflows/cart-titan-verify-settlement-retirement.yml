@@ -1,0 +1,40 @@
+name: Verify settlement retirement
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        required: true
+        options: [staging, production]
+      release_sha:
+        type: string
+        required: true
+      cleanup_staging_qa:
+        description: Deactivate only the synthetic release QA identity in staging
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
+    environment: ${{ inputs.target }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify existing deployment and release access boundaries
+        env:
+          TARGET: ${{ inputs.target }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          CLEANUP: ${{ inputs.cleanup_staging_qa }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f ~/.ssh/ymir_internal
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          host=10.20.0.3
+          if [ "$TARGET" = staging ]; then host=10.20.0.2; fi
+          args=(--target "$TARGET" --release-sha "$RELEASE_SHA")
+          if [ "$CLEANUP" = true ]; then args+=(--cleanup-staging-qa); fi
+          ssh -i ~/.ssh/ymir_internal -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes \
+            "root@$host" python3 - "${args[@]}" < scripts/verify_settlement_retirement.py
