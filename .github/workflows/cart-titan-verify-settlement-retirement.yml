@@ -31,6 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           test -f ~/.ssh/ymir_internal
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
           host=10.20.0.3
           if [ "$TARGET" = staging ]; then host=10.20.0.2; fi
           args=(--target "$TARGET" --release-sha "$RELEASE_SHA")
