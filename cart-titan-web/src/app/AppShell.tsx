@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Outlet, useLocation, useMatch, useNavigate } from "react-router-dom";
 import {
   Activity,
   BarChart3,
@@ -18,7 +18,7 @@ import {
   Sidebar,
   Truck,
 } from "lucide-react";
-import { firstAccessibleRoute, routes } from "./access";
+import { canFinanceLane, firstAccessibleRoute, routes } from "./access";
 import { useAuth } from "../shared/auth/AuthContext";
 import { BlockedState, LoadingState } from "../shared/ui/StateViews";
 import { api, API_BASE_URL } from "../shared/api/client";
@@ -126,6 +126,8 @@ export const LoginPage = () => {
 export const AppShell = () => {
   const { user, loading, logout } = useAuth();
   const location = useLocation();
+  const legacySettlementLocation = useMatch("/settlement-review");
+  const financeSettlementLocation = useMatch("/finance-review");
   const navigate = useNavigate();
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [sidebarState, setSidebarState] = useState<SidebarState>(() => (window.localStorage.getItem("ct.sidebar") === "icon" ? "icon" : "expanded"));
@@ -169,7 +171,12 @@ export const AppShell = () => {
       return !url.search && url.pathname !== "/" && location.pathname.startsWith(`${url.pathname}/`);
     }) ||
     firstAccessibleRoute(user);
-  const canAccessCurrentRoute = currentRoute.canAccess(user);
+  // Retired URLs show only the Odoo handoff, without reopening data access or navigation.
+  const retiredSettlementHandoff = user.settlement_workspace_retired && (
+    legacySettlementLocation ||
+    (financeSettlementLocation && new URLSearchParams(location.search).get("tab") === "settlements")
+  );
+  const canAccessCurrentRoute = retiredSettlementHandoff ? canFinanceLane(user) : currentRoute.canAccess(user);
   const visibleRoutes = routes.filter((route) => route.nav && route.canAccess(user));
   const utilityRoutes = routes.filter((route) => !route.nav && route.canAccess(user) && ["settings", "diagnostics"].includes(route.key));
   const businessName = "BuyBetter";
