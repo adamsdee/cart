@@ -49,6 +49,7 @@ with SessionLocal() as db:
  identity=get_user_by_email(db,'admin@buybetter.ng')
  assert identity and identity.is_active
  token,_=issue_session(db,identity,s,auth_method='deployment_probe')
+failure=None
 try:
  with httpx.Client(base_url=BASE+'/api',timeout=30,headers={'Authorization':'Bearer '+token}) as client:
   build=client.get('/build-info');assert build.status_code==200 and build.json()['git_sha']==RELEASE
@@ -62,9 +63,16 @@ try:
    report['settlement_routes'][path]=response.status_code
   response=client.get('/orders',params={'limit':1});assert response.status_code==200
   report['ordinary_orders_status']=response.status_code
+except BaseException as exc:
+ failure=exc
+ raise
 finally:
- with SessionLocal() as db:revoke_session(db,token)
- report['verification_probe_revoked']=True
+ try:
+  with SessionLocal() as db:revoke_session(db,token)
+  report['verification_probe_revoked']=True
+ except Exception:
+  if failure is None:raise
+  failure.add_note('verification_probe_revocation_failed; expires within 15 minutes')
 print(json.dumps(report))
 '''
     source = ('TARGET=' + repr(target) + '\nRELEASE=' + repr(release_sha) + '\nBASE=' + repr(base)
@@ -72,7 +80,8 @@ print(json.dumps(report))
     result = subprocess.run(['docker', 'exec', '-i', 'cart-titan-api', 'python', '-'],
                             input=source, text=True, capture_output=True, timeout=180)
     if result.returncode:
-        raise RuntimeError('settlement_verification_failed_private_output_withheld')
+        raise RuntimeError('settlement_verification_failed_private_output_withheld'
+                           + ('; verification_probe_revocation_failed' if 'verification_probe_revocation_failed' in result.stderr else ''))
     return json.loads(result.stdout)
 
 
@@ -84,5 +93,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     try:
         print(json.dumps(verify(args.target, args.release_sha, args.cleanup_staging_qa)))
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from None
     except Exception:
         raise SystemExit('Settlement verification failed; private output withheld.') from None
