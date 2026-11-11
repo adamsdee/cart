@@ -1,9 +1,15 @@
+import { useAuth } from "../../shared/auth/AuthContext";
+import { SettlementMovedToOdoo } from "../settlement-review/SettlementMovedToOdoo";
 import { useSearchParams } from "react-router-dom";
 import { OperationalQueueRoute } from "../orders/OperationalQueueRoute";
 import { SettlementWorkspace } from "../settlement-review/SettlementReviewPage";
 
 export function FinanceReviewPage() {
   const [params, setParams] = useSearchParams();
+  const { user } = useAuth();
+  if (user?.settlement_workspace_retired) {
+    return params.get("tab") === "settlements" ? <SettlementMovedToOdoo /> : <OperationalQueueRoute kind="finance" />;
+  }
   if (params.get("tab") === "settlements") return <SettlementWorkspace />;
   return (
     <div className="finance-review-shell">

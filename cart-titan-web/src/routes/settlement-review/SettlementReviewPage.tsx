@@ -27,6 +27,7 @@ import {
 } from "../../shared/ui/StateViews";
 import "./settlement-page.css";
 import { PaymentReference } from "./PaymentReference";
+import { SettlementMovedToOdoo } from "./SettlementMovedToOdoo";
 
 type Payout = SettlementReviewBatch & {
   id: string;
@@ -273,6 +274,12 @@ function Sheet({
 export const SettlementReviewPage = () => <SettlementWorkspace />;
 
 export function SettlementWorkspace() {
+  const { user, loading } = useAuth();
+  if (loading) return <LoadingState label="Loading settlements" />;
+  return user?.settlement_workspace_retired ? <SettlementMovedToOdoo /> : <LegacySettlementWorkspace />;
+}
+
+function LegacySettlementWorkspace() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
