@@ -12,7 +12,9 @@ from app.services.settlement_review import (
 )
 from app.services.token_auth import AuthContext
 
-router = APIRouter(prefix="/settlements", tags=["settlements"])
+from app.services.settlement_workspace import require_settlement_workspace
+
+router = APIRouter(prefix="/settlements", tags=["settlements"], dependencies=[Depends(require_settlement_workspace)])
 
 
 @router.get("")

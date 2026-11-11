@@ -1,0 +1,59 @@
+name: Retire Cart settlement workspace
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        type: choice
+        required: true
+        options: [staging, production]
+      release_sha:
+        type: string
+        required: true
+      apply:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: ${{ inputs.target == 'production' && 'cart-titan-production-deploy' || 'cart-titan-staging-deploy' }}
+  cancel-in-progress: false
+jobs:
+  configure:
+    runs-on: [self-hosted, Linux, X64, cart-titan-deploy]
+    environment: ${{ inputs.target }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure existing SSH identity
+        env:
+          TARGET: ${{ inputs.target }}
+          STAGING_SSH_KEY: ${{ secrets.CART_TITAN_STAGING_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$TARGET" = staging ] && [ -n "$STAGING_SSH_KEY" ]; then
+            install -m 600 /dev/null "$RUNNER_TEMP/cart_settlement_staging_key"
+            printf '%s\n' "$STAGING_SSH_KEY" > "$RUNNER_TEMP/cart_settlement_staging_key"
+            echo "SSH_IDENTITY=$RUNNER_TEMP/cart_settlement_staging_key" >> "$GITHUB_ENV"
+          else
+            test -f ~/.ssh/ymir_internal
+            echo "SSH_IDENTITY=$HOME/.ssh/ymir_internal" >> "$GITHUB_ENV"
+          fi
+      - name: Check release and retire the settlement workspace
+        env:
+          TARGET: ${{ inputs.target }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          APPLY: ${{ inputs.apply }}
+          STAGING_HOST: ${{ secrets.CART_TITAN_STAGING_HOST || '10.20.0.2' }}
+          STAGING_USER: ${{ secrets.CART_TITAN_STAGING_USER || 'root' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          host=10.20.0.3
+          user=root
+          if [ "$TARGET" = staging ]; then host="$STAGING_HOST"; user="$STAGING_USER"; fi
+          args=(--target "$TARGET" --release-sha "$RELEASE_SHA")
+          if [ "$APPLY" = true ]; then args+=(--apply); fi
+          ssh -i "$SSH_IDENTITY" -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes \
+            "$user@$host" python3 - "${args[@]}" \
+            < deploy/hetzner/scripts/retire_settlement_workspace.py
