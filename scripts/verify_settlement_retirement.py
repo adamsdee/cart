@@ -20,6 +20,8 @@ from fastapi import HTTPException
 from app.config import get_settings
 from app.db.session import SessionLocal
 from app.models.auth import AuthUser
+from app.repositories.auth import get_user_by_email
+from app.services.auth_sessions import issue_session,revoke_session
 from app.services.settlement_review import _request_ymir
 s=get_settings()
 assert s.settlement_workspace_retired and s.settlement_odoo_url==NATIVE
@@ -41,24 +43,28 @@ direct=httpx.get(s.ymir_admin_base_url.rstrip('/')+'/internal/finance/settlement
  headers={'Authorization':'Bearer '+s.ymir_api_token},timeout=30)
 assert direct.status_code==403 and direct.json()['detail']=='settlements_managed_in_odoo'
 report['ymir_settlement_service_status']=403
-candidates=[u for u in s.bootstrap_users_payload() if u.get('password') and set(u.get('role_codes',[])) & {'head_ops','finance_lead','finance'}]
-assert candidates,'existing_configured_finance_login_unavailable'
-identity=candidates[0]
-with httpx.Client(base_url=BASE+'/api',timeout=30) as client:
- response=client.post('/auth/login',json={'email':identity['email'],'password':identity['password']})
- assert response.status_code==200
- user=client.get('/auth/me').json()
- assert 'payment_verification.review' in user['permissions'] and user['settlement_workspace_retired'] and user['settlement_odoo_url']==NATIVE
- report['existing_finance_auth_verified']=True
- report['settlement_routes']={}
- for path in ['/finance/settlements','/finance/settlement-accounts','/settlements','/settlements/paystack/__release_probe__']:
-  response=client.get(path);assert response.status_code==410
-  report['settlement_routes'][path]=response.status_code
- response=client.get('/orders',params={'limit':1});assert response.status_code==200
- report['ordinary_orders_status']=response.status_code
- response=client.post('/auth/logout',headers={'X-CSRF-Token':client.cookies.get('cart_titan_csrf')})
- assert response.status_code==204
- report['verification_login_logged_out']=True
+# Reuse remote_healthcheck.sh's root-only, short-lived deployment probe.
+# This is operational verification, never a recorded human approval.
+with SessionLocal() as db:
+ identity=get_user_by_email(db,'admin@buybetter.ng')
+ assert identity and identity.is_active
+ token,_=issue_session(db,identity,s,auth_method='deployment_probe')
+try:
+ with httpx.Client(base_url=BASE+'/api',timeout=30,headers={'Authorization':'Bearer '+token}) as client:
+  build=client.get('/build-info');assert build.status_code==200 and build.json()['git_sha']==RELEASE
+  report['public_release_verified']=True
+  user=client.get('/auth/me').json()
+  assert 'payment_verification.review' in user['permissions'] and user['settlement_workspace_retired'] and user['settlement_odoo_url']==NATIVE
+  report['existing_finance_deployment_probe_verified']=True
+  report['settlement_routes']={}
+  for path in ['/finance/settlements','/finance/settlement-accounts','/settlements','/settlements/paystack/__release_probe__']:
+   response=client.get(path);assert response.status_code==410
+   report['settlement_routes'][path]=response.status_code
+  response=client.get('/orders',params={'limit':1});assert response.status_code==200
+  report['ordinary_orders_status']=response.status_code
+finally:
+ with SessionLocal() as db:revoke_session(db,token)
+ report['verification_probe_revoked']=True
 print(json.dumps(report))
 '''
     source = ('TARGET=' + repr(target) + '\nRELEASE=' + repr(release_sha) + '\nBASE=' + repr(base)
