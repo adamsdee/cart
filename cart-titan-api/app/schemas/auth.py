@@ -15,3 +15,5 @@ class AuthUserResponse(BaseModel):
     provider_code: str | None = None
     role_codes: list[str]
     permissions: list[str]
+    settlement_workspace_retired: bool = False
+    settlement_odoo_url: str | None = None

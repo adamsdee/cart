@@ -38,6 +38,8 @@ class RuntimeSettings(BaseSettings):
     warehouse_export_token: str | None = None
     ymir_admin_base_url: str | None = None
     ymir_api_token: str | None = None
+    settlement_workspace_retired: bool = False
+    settlement_odoo_url: str = "https://adminbuybetter-odoo.odoo.com/odoo/provider-settlements"
     ymir_request_timeout_seconds: int = 10
     resolution_test_adapter_allowed: bool = False
     woo_fulfillment_sync_enabled: bool = False

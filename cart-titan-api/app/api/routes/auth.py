@@ -13,11 +13,12 @@ from app.services.passwords import verify_password
 from app.services.token_auth import AuthContext
 from app.services.auth_sessions import issue_session, revoke_session, session_user, zoho_required
 from app.services.auth_cookies import set_auth_cookies
+from app.services.settlement_workspace import settlement_workspace_metadata
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
-@router.post("/login", response_model=AuthUserResponse)
+@router.post("/login", response_model=AuthUserResponse, response_model_exclude_unset=True)
 def login(payload: LoginRequest, response: Response, db: Session = Depends(get_db)) -> AuthUserResponse:
     user = get_user_by_email(db, payload.email)
     if user is None or not user.is_active or not verify_password(payload.password, user.password_hash):
@@ -36,6 +37,7 @@ def login(payload: LoginRequest, response: Response, db: Session = Depends(get_d
         provider_code=user.provider_code,
         role_codes=sorted(role.code for role in user.roles),
         permissions=sorted(permission_keys_for_user(user)),
+        **settlement_workspace_metadata(),
     )
 
 
@@ -77,7 +79,7 @@ def logout(
     return response
 
 
-@router.get("/me", response_model=AuthUserResponse)
+@router.get("/me", response_model=AuthUserResponse, response_model_exclude_unset=True)
 def me(auth: AuthContext = Depends(get_auth_context)) -> AuthUserResponse:
     return AuthUserResponse(
         id=auth.user_id,
@@ -86,4 +88,5 @@ def me(auth: AuthContext = Depends(get_auth_context)) -> AuthUserResponse:
         provider_code=auth.provider_code,
         role_codes=list(auth.role_codes),
         permissions=sorted(auth.permissions),
+        **settlement_workspace_metadata(),
     )

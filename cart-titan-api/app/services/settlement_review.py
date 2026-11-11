@@ -11,6 +11,7 @@ import httpx
 from fastapi import HTTPException, status
 
 from app.config import RuntimeSettings, get_settings
+from app.services.settlement_workspace import require_settlement_workspace
 
 
 class SettlementReviewBridgeUnavailable(Exception):
@@ -82,6 +83,7 @@ def get_settlement_detail(*, provider_code: str, settlement_reference: str, merc
 
 
 def _request_ymir(method: str, path: str, *, params: dict[str, Any] | None = None, json: dict[str, Any] | None = None, actor: AuthContext | None = None) -> dict[str, Any]:
+    require_settlement_workspace()
     settings = get_settings()
     if not settings.ymir_admin_base_url or not settings.ymir_api_token:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="ymir_finance_bridge_unconfigured")
@@ -107,6 +109,7 @@ def _send_request(
     json: dict[str, Any] | None,
     actor: AuthContext | None = None,
 ) -> httpx.Response:
+    require_settlement_workspace()
     url = f"{settings.ymir_admin_base_url.rstrip('/')}{path}"
     headers = {"Authorization": f"Bearer {settings.ymir_api_token}"}
     body = jsonlib.dumps(json, separators=(",", ":"), ensure_ascii=False).encode() if json is not None else b""
@@ -149,6 +152,7 @@ def _response_detail(response: httpx.Response) -> Any:
 
 
 def _ymir_get(path: str, *, params: dict[str, Any]) -> dict[str, Any]:
+    require_settlement_workspace()
     settings = get_settings()
     if not settings.ymir_admin_base_url or not settings.ymir_api_token:
         raise SettlementReviewBridgeUnavailable("Ymir settlement bridge is not configured.")
@@ -178,6 +182,7 @@ def _ymir_get(path: str, *, params: dict[str, Any]) -> dict[str, Any]:
 
 
 def _ymir_post(path: str, *, payload: dict[str, Any]) -> dict[str, Any]:
+    require_settlement_workspace()
     settings = get_settings()
     if not settings.ymir_admin_base_url or not settings.ymir_api_token:
         raise SettlementReviewBridgeUnavailable("Ymir settlement bridge is not configured.")

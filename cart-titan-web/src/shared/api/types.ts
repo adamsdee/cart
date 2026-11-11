@@ -5,6 +5,8 @@ export type AuthUser = {
   provider_code?: string | null;
   role_codes: string[];
   permissions: string[];
+  settlement_workspace_retired?: boolean;
+  settlement_odoo_url?: string | null;
 };
 
 export type SettlementReviewStatus = "ready_for_odoo" | "in_review" | "action_needed" | "posted";

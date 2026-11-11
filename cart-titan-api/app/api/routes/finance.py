@@ -7,7 +7,9 @@ from app.api.dependencies import require_any_permission, require_permission
 from app.services.settlement_review import _request_ymir
 from app.services.token_auth import AuthContext
 
-router = APIRouter(prefix="/finance", tags=["finance"])
+from app.services.settlement_workspace import require_settlement_workspace
+
+router = APIRouter(prefix="/finance", tags=["finance"], dependencies=[Depends(require_settlement_workspace)])
 read = Depends(require_permission("settlement_status.read"))
 review = Depends(require_permission("payment_verification.review"))
 post = Depends(require_any_permission("refund.approve", "exception.manage"))

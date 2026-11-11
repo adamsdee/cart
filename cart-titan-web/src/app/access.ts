@@ -46,7 +46,7 @@ export const routes: RouteDefinition[] = [
   },
   { key: "productivity", label: "Productivity", path: "/productivity", nav: true, canAccess: (user) => hasPermission(user, "productivity.read") },
   { key: "financeReview", label: "Finance review", path: "/finance-review", nav: true, canAccess: (user) => canFinanceLane(user) },
-  { key: "settlementBatches", label: "Settlement batches", path: "/finance-review?tab=settlements", nav: true, canAccess: (user) => canFinanceLane(user) },
+  { key: "settlementBatches", label: "Settlement batches", path: "/finance-review?tab=settlements", nav: true, canAccess: (user) => canFinanceLane(user) && !user?.settlement_workspace_retired },
   { key: "exports", label: "Exports", path: "/exports", nav: true, canAccess: (user) => hasPermission(user, "queue.read") },
   {
     key: "customerComms",
