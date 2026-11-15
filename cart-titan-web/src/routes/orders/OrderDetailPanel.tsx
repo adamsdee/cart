@@ -39,6 +39,7 @@ import { Waybill } from "./Waybill";
 import { FezBookingStatus } from "./FezBookingStatus";
 import { FulfillmentCorrectionNote } from "./FulfillmentCorrectionNote";
 import { OrderDetailSection } from "./OrderDetailSection";
+import { LogisticsPartnerPill } from "./OrderQueuePills";
 import "./order-detail-compact.css";
 
 type Props = {
@@ -429,14 +430,6 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const fulfillmentKind = fulfillmentGroup(detail.fulfillment_method_code);
   const destination = fulfillmentDestinationLabel(detail);
   const sourceMismatchReasons = sourceTruth?.status === "available" ? sourceTruth.mismatch_reasons || [] : [];
-  const sourceHealth =
-    sourceTruthQuery.isLoading
-      ? { label: "Checking source", tone: "muted" }
-      : !sourceTruth || sourceTruth.status !== "available"
-        ? { label: "Source unavailable", tone: "warning" }
-        : sourceMismatchReasons.length
-          ? { label: "Source mismatch", tone: "warning" }
-          : { label: "Source synced", tone: "success" };
   const Wrapper = variant === "page" ? "section" : "aside";
   const compact = variant === "page";
   const paymentAmount = latestPayment?.amount_captured != null && latestPayment.amount_captured !== "" ? money(latestPayment.amount_captured) : "Amount not recorded";
@@ -914,6 +907,16 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
         onClick: () => postAction(`/orders/${detail.id}/mark-ready`, { qc_note: "QC passed" }),
       };
     }
+    if (detail.current_status === "ready" && isDeliveryOrder && can("provider.assign")
+      && !latestAssignment) {
+      return {
+        label: "Assign partner",
+        title: workflowBlock("assign") || "Select this order in Logistics to choose an approved partner.",
+        disabled: actionMutation.isPending || Boolean(workflowBlock("assign")),
+        icon: Truck,
+        onClick: () => navigate(`/logistics?bucket=ready&search=${encodeURIComponent(detail.external_order_ref)}`),
+      };
+    }
     if (detail.current_status === "ready" && isDeliveryOrder && can("handover.record")) {
       return {
         label: "Mark as handed over",
@@ -967,7 +970,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
       {variant === "page" ? <div className="ct-order-detail-topbar"><button className="ct-back-link" type="button" onClick={onClose}><ArrowLeft size={15} />Back to {routeKind === "logistics" ? "logistics" : routeKind === "finance" ? "finance review" : "orders"}</button><div className="ct-detail-crumb">Order / <b>{detail.external_order_ref}</b></div></div> : null}
       <div className="ct-id-band">
         <div className="ct-id-top">
-          <div className="ct-chip-strip"><span className="ct-chip ct-chip-muted">{detail.external_order_ref}</span><span className="ct-chip ct-chip-status">{statusLabel(detail.current_status)}</span><span className={`ct-chip ct-chip-${fulfillmentKind}`}>{fulfillmentLabel(detail)}</span><span className={`ct-chip ct-chip-source ct-chip-source-${sourceHealth.tone}`}>{sourceHealth.tone === "success" ? "✓ " : ""}{sourceHealth.label}</span></div>
+          <div className="ct-chip-strip"><span className="ct-chip ct-chip-muted">{detail.external_order_ref}</span><span className="ct-chip ct-chip-status">{statusLabel(detail.current_status)}</span><span className={`ct-chip ct-chip-${fulfillmentKind}`}>{fulfillmentLabel(detail)}</span>{isDeliveryOrder || detail.fulfillment_method_code === "provider_pickup" ? <LogisticsPartnerPill label={`Partner: ${latestAssignment?.provider_name || (latestAssignment?.provider_code ? titleCase(latestAssignment.provider_code) : "Not assigned")}`} code={latestAssignment?.provider_code} /> : null}</div>
           <div className="ct-id-actions">
             {primaryOrderAction ? <button className={`dub-button dub-button-primary compact-btn ct-id-primary-action ${primaryOrderAction.label === "Printing blocked" ? "ct-id-print-btn-blocked" : ""}`} disabled={primaryOrderAction.disabled} title={primaryOrderAction.title} onClick={primaryOrderAction.onClick}><primaryOrderAction.icon size={14} />{primaryOrderAction.label}</button> : null}
             {renderActionMenu()}
@@ -1012,7 +1015,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
           {section("sec-slip", "Packing slip", printCount ? `Printed ${printCount} time${printCount === 1 ? "" : "s"}` : printReadiness.label, printReadiness.state === "blocked", renderSlipWorkspace())}
           {renderPickupProofCard()}
           {section("sec-fulfillment", "Fulfillment", `${fulfillmentLabel(detail)} · ${destination || "Destination not captured"} · ${detail.assignments[0]?.provider_name || detail.assignments[0]?.provider_code || "Provider not assigned"}`, fulfillmentAttention, renderFulfillmentCard())}
-          {section("sec-audit", "Audit history", timelineQuery.isLoading ? "Loading audit history" : timelineQuery.isError ? "Audit history unavailable" : timeline.length ? `${timeline.length} events · Latest: ${timelineEventLabels[timeline[0].event_type] || titleCase(timeline[0].event_type)}` : "No audit events recorded", timelineQuery.isError, <section className="order-detail-card"><div className="order-detail-card-head">{secondaryHeading("Audit history", History, "blue")}</div>{renderAuditTimeline()}</section>)}
+          {section("sec-audit", "Audit history", timelineQuery.isLoading ? "Loading audit history" : timelineQuery.isError ? "Audit history unavailable" : timeline.length ? `${timeline.length} events · Latest: ${timelineEventLabels[timeline[0].event_type] || titleCase(timeline[0].event_type)}` : "No audit events recorded", timelineQuery.isError, <section className="order-detail-card"><div className="order-detail-card-head">{secondaryHeading("Audit history", History, "blue")}</div>{renderAuditTimeline()}{!sourceMismatchReasons.length && !detail.reconciliation_block_reasons.length ? renderSourceTruthSection() : null}</section>)}
         </aside>
       </div>
     </Wrapper>
