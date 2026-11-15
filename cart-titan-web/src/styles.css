@@ -2714,6 +2714,42 @@ textarea:focus {
   border-color: #bbf7d0;
 }
 
+/* Approved CT-031 queue pills. Keep existing labels, filters and action guards. */
+.ct-app .ct-queue-pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 174px;
+  min-height: 26px;
+  padding: 4px 8px;
+  border: 1px solid var(--queue-pill-border, #e5e5e5);
+  background: var(--queue-pill-background, #f5f5f5);
+  color: var(--queue-pill-text, #525252);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 16px;
+  letter-spacing: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ct-app .ct-queue-pill-green { --queue-pill-text: #166534; --queue-pill-background: #f0fdf4; --queue-pill-border: #bbf7d0; }
+.ct-app .ct-queue-pill-blue { --queue-pill-text: #1d4ed8; --queue-pill-background: #eff6ff; --queue-pill-border: #bfdbfe; }
+.ct-app .ct-queue-pill-amber { --queue-pill-text: #854d0e; --queue-pill-background: #fffbeb; --queue-pill-border: #fde68a; }
+.ct-app .ct-queue-pill-red { --queue-pill-text: #991b1b; --queue-pill-background: #fef2f2; --queue-pill-border: #fecaca; }
+.ct-app .ct-queue-pill-violet { --queue-pill-text: #6d28d9; --queue-pill-background: #f5f3ff; --queue-pill-border: #ddd6fe; }
+.ct-app .ct-queue-pill-indigo { --queue-pill-text: #4338ca; --queue-pill-background: #eef2ff; --queue-pill-border: #c7d2fe; }
+.ct-app .ct-queue-pill-cyan { --queue-pill-text: #0e7490; --queue-pill-background: #ecfeff; --queue-pill-border: #a5f3fc; }
+.ct-app .ct-queue-pill-orange { --queue-pill-text: #9a3412; --queue-pill-background: #fff7ed; --queue-pill-border: #fed7aa; }
+.ct-app .ct-queue-pill-teal { --queue-pill-text: #0f766e; --queue-pill-background: #f0fdfa; --queue-pill-border: #99f6e4; }
+.ct-app .ct-queue-pill-fuchsia { --queue-pill-text: #a21caf; --queue-pill-background: #fdf4ff; --queue-pill-border: #f5d0fe; }
+
+@media (min-width: 901px) {
+  .ct-app .dub-table .ct-queue-status-cell { width: 116px; }
+  .ct-app .dub-table .ct-queue-fulfillment-cell { width: 190px; }
+  .ct-app .dub-table .ct-queue-partner-cell { width: 140px; }
+}
+
 .ct-app .dub-display {
   max-width: none;
   color: var(--ct-text);

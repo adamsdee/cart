@@ -15,6 +15,7 @@ import { orderIdFromScan } from "../../shared/orders/orderScan";
 import { CloseableDetails, closeContainingDetails } from "../../shared/ui/CloseableDetails";
 
 import { BulkWorkflow } from "../../shared/orders/BulkWorkflowControls";
+import { FulfillmentPill, LogisticsPartnerPill, OrderStatusPill } from "./OrderQueuePills";
 
 type QueueKind = "orders" | "logistics" | "finance";
 
@@ -451,12 +452,21 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
         </div>
       ),
     },
-    { key: "status", header: "Status", render: (row: OrderQueueItem) => <span className="status-chip">{statusLabel(row.current_status)}</span> },
-    { key: "fulfillment", header: "Fulfillment", render: (row: OrderQueueItem) => row.fulfillment_option_label || row.fulfillment_label || titleCase(row.route_code) },
+    { key: "status", header: "Status", className: kind === "finance" ? undefined : "ct-queue-status-cell", render: (row: OrderQueueItem) => kind === "finance"
+      ? <span className="status-chip">{statusLabel(row.current_status)}</span>
+      : <OrderStatusPill status={row.current_status} label={statusLabel(row.current_status)} /> },
+    { key: "fulfillment", header: "Fulfillment", className: kind === "finance" ? undefined : "ct-queue-fulfillment-cell", render: (row: OrderQueueItem) => {
+      const label = row.fulfillment_option_label || row.fulfillment_label || titleCase(row.route_code);
+      return kind === "finance" ? label : <FulfillmentPill label={label} />;
+    } },
     ...(kind !== "finance" ? [{
       key: "logistics_partner",
       header: "Logistics partner",
-      render: (row: OrderQueueItem) => row.latest_provider_name || (row.latest_provider_code ? titleCase(row.latest_provider_code) : "Not assigned"),
+      className: "ct-queue-partner-cell",
+      render: (row: OrderQueueItem) => <LogisticsPartnerPill
+        label={row.latest_provider_name || (row.latest_provider_code ? titleCase(row.latest_provider_code) : "Not assigned")}
+        code={row.latest_provider_code}
+      />,
     }] : []),
     ...(kind === "finance"
       ? [{ key: "payment", header: "Payment", render: (row: OrderQueueItem) => `${titleCase(row.payment_state)}${row.verification_status ? ` / ${titleCase(row.verification_status)}` : ""}` }]
