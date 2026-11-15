@@ -26,6 +26,7 @@ services:
       CART_TITAN_BUILD_GIT_SHA: ${CART_TITAN_BUILD_GIT_SHA:-unknown}
       CART_TITAN_BUILD_TIMESTAMP_UTC: ${CART_TITAN_BUILD_TIMESTAMP_UTC:-unknown}
       CART_TITAN_API_CONTRACT_VERSION: ${CART_TITAN_API_CONTRACT_VERSION:-cart-titan-2026-08-04.1}
+      CART_TITAN_PROVIDER_AUTO_APPROVAL_ENABLED: "true"
     depends_on:
       - cart-titan-postgres
       - cart-titan-redis

@@ -46,6 +46,7 @@ class RuntimeSettings(BaseSettings):
     shopify_fulfillment_sync_enabled: bool = False
     storefront_shared_secret: str | None = "storefront-secret"
     interstate_provider_rate_card_enabled: bool = True
+    provider_auto_approval_enabled: bool = False
     cache_redis_url: str | None = None
     cache_redis_ttl_seconds: int = 900
     packing_slip_max_batch_size: int = 100
