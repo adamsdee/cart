@@ -10,6 +10,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.models.operations import Provider, ProviderContractDocument
+from app.config import get_settings
 from app.repositories.providers import (
     create_provider,
     create_provider_contract_document,
@@ -102,16 +103,15 @@ def ensure_seeded_provider_directory(db: Session) -> int:
     for spec in SEEDED_PROVIDER_SPECS:
         if get_provider(db, spec["provider_code"]) is not None:
             continue
-        create_provider(
-            db,
-            Provider(
-                approval_status="draft",
-                approval_required=True,
-                is_active=True,
-                integration_status_note="Provision backend integration separately where required.",
-                **deepcopy(spec),
-            ),
+        provider = Provider(
+            approval_status="draft",
+            approval_required=True,
+            is_active=True,
+            integration_status_note="Provision backend integration separately where required.",
+            **deepcopy(spec),
         )
+        _apply_approval_policy(provider)
+        create_provider(db, provider)
         created += 1
     return created
 
@@ -122,6 +122,7 @@ def list_provider_directory(db: Session) -> list[dict]:
 
 def get_provider_form_meta() -> dict:
     return {
+        "approval_required": not get_settings().provider_auto_approval_enabled,
         "provider_mode_options": list(PROVIDER_MODE_OPTIONS),
         "service_code_options": list(SERVICE_CODE_OPTIONS),
         "coverage_code_options": list(COVERAGE_CODE_OPTIONS),
@@ -190,6 +191,7 @@ def create_provider_draft(db: Session, *, auth: AuthContext, payload: dict) -> d
             notes=_clean_optional_text(payload.get("notes")),
         ),
     )
+    _apply_approval_policy(provider)
     db.commit()
     return _serialize_provider_detail(db, provider)
 
@@ -242,7 +244,7 @@ def update_provider_draft(db: Session, *, auth: AuthContext, provider_code: str,
     )
     provider.notes = _clean_optional_text(payload.get("notes"), fallback=provider.notes)
     provider.last_updated_by = auth.email
-    _reset_approval_to_draft(provider)
+    _apply_approval_policy(provider)
     db.commit()
     return _serialize_provider_detail(db, provider)
 
@@ -265,7 +267,7 @@ def attach_provider_contract_metadata(db: Session, *, auth: AuthContext, provide
         ),
     )
     provider.last_updated_by = auth.email
-    _reset_approval_to_draft(provider)
+    _apply_approval_policy(provider)
     db.commit()
     return _serialize_provider_detail(db, provider)
 
@@ -302,7 +304,7 @@ def upload_provider_contract(
         ),
     )
     provider.last_updated_by = auth.email
-    _reset_approval_to_draft(provider)
+    _apply_approval_policy(provider)
     db.commit()
     return _serialize_provider_detail(db, provider)
 
@@ -318,7 +320,7 @@ def remove_provider_contract_metadata(db: Session, *, auth: AuthContext, provide
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="contract document was not found")
     delete_provider_contract_document(db, document)
     provider.last_updated_by = auth.email
-    _reset_approval_to_draft(provider)
+    _apply_approval_policy(provider)
     db.commit()
     return _serialize_provider_detail(db, provider)
 
@@ -452,7 +454,7 @@ def _serialize_provider_detail(db: Session, provider: Provider) -> dict:
             "contact_email": provider.contact_email,
             "contact_phone": provider.contact_phone,
             "office_address": provider.office_address,
-            "approval_required": provider.approval_required,
+            "approval_required": not get_settings().provider_auto_approval_enabled,
             "submitted_for_approval_at": provider.submitted_for_approval_at,
             "submitted_for_approval_by": provider.submitted_for_approval_by,
             "approved_at": provider.approved_at,
@@ -494,12 +496,14 @@ def _integration_payload(provider: Provider) -> dict:
     }
 
 
-def _reset_approval_to_draft(provider: Provider) -> None:
-    provider.approval_status = "draft"
+def _apply_approval_policy(provider: Provider) -> None:
+    automatic = get_settings().provider_auto_approval_enabled
+    provider.approval_required = not automatic
+    provider.approval_status = "approved" if automatic else "draft"
     provider.submitted_for_approval_at = None
     provider.submitted_for_approval_by = None
-    provider.approved_at = None
-    provider.approved_by = None
+    provider.approved_at = datetime.now(UTC) if automatic else None
+    provider.approved_by = (provider.last_updated_by or "system:provider_auto_approval") if automatic else None
     provider.rejected_at = None
     provider.rejected_by = None
     provider.rejection_reason = None

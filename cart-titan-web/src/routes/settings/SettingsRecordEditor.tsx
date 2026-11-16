@@ -152,7 +152,8 @@ function RecordForm({
   );
   const status = text(detail.approval_status);
   const availability = (detail.availability || {}) as RecordData;
-  const approvalSection = section === "providers" || section === "integrations";
+  const automaticPartnerApproval = section === "providers" && (detail.approval_required === false || (isNew && meta.approval_required === false));
+  const approvalSection = (section === "providers" && !automaticPartnerApproval) || section === "integrations";
   const missing = Array.isArray(detail.missing_fields)
     ? (detail.missing_fields as string[])
     : [];
@@ -337,6 +338,7 @@ function RecordForm({
             >
               {saving
                 ? "Saving…"
+                : automaticPartnerApproval ? "Save partner"
                 : approvalSection
                   ? section === "integrations" && !isNew
                     ? "Save record"
@@ -417,7 +419,7 @@ function RecordForm({
                   values={strings("coverage_codes")}
                   onChange={(v) => set("coverage_codes", v)}
                 />
-                <Notice title="Save a draft, then finish setup">
+                <Notice title={automaticPartnerApproval ? "Complete details for assignment" : "Save a draft, then finish setup"}>
                   A contact name, office address, email or phone, services,
                   coverage and fulfilment methods are needed for assignment.
                   Contracts are optional.
@@ -701,6 +703,7 @@ function RecordForm({
             ) : null}
           </fieldset>
         </form>
+        {automaticPartnerApproval && !isNew ? <p>Partner approval is automatic when saved. Assignment still requires complete details and an active partner.</p> : null}
         {approvalSection && !isNew ? (
           <section className="settings-stack">
             <h3>Record review</h3>
