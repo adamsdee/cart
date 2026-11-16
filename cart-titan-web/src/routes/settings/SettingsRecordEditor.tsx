@@ -419,7 +419,7 @@ function RecordForm({
                   values={strings("coverage_codes")}
                   onChange={(v) => set("coverage_codes", v)}
                 />
-                <Notice title="Save a draft, then finish setup">
+                <Notice title={automaticPartnerApproval ? "Complete details for assignment" : "Save a draft, then finish setup"}>
                   A contact name, office address, email or phone, services,
                   coverage and fulfilment methods are needed for assignment.
                   Contracts are optional.
