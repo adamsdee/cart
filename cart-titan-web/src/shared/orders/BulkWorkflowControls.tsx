@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Truck } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { postJson } from "../api/client";
 import type { OrderQueueItem } from "../api/types";
@@ -12,9 +13,12 @@ const outcomeLabels: Record<WorkflowResult["outcome"], string> = {
   updated: "Updated", no_change: "Already completed", skipped: "Skipped", failed: "Failed", unknown: "Result not confirmed",
 };
 
-export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBusy, onClear }: {
-  rows: OrderQueueItem[]; kind: string; disabled: boolean; revision: number;
-  onResolved: (ids: string[]) => void; onBusy: (busy: boolean) => void; onClear?: () => void;
+type WorkflowOrder = Pick<OrderQueueItem, "id" | "external_order_ref" | "current_status" | "customer_name" | "delivery_area_label">;
+
+export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBusy, onClear, assignmentOnly = false }: {
+  rows: WorkflowOrder[]; kind: string; disabled: boolean; revision: number;
+  onResolved?: (ids: string[]) => void; onBusy: (busy: boolean) => void; onClear?: () => void;
+  assignmentOnly?: boolean;
 }) {
   const client = useQueryClient();
   const [action, setAction] = useState<WorkflowAction | null>(null);
@@ -49,7 +53,7 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
   const permitted = workflowActions.filter(def => def.kind === kind && rows.some(row => row.current_status === def.status)
     && items.some(item => Object.hasOwn(item.actions, def.key)));
   const eligibleFor = (key: WorkflowAction) => items.filter(item => item.actions[key] === null);
-  const active = action ? workflowActions.find(def => def.key === action && def.kind === kind)
+  const active = assignmentOnly ? permitted.find(def => def.key === "assign") : action ? workflowActions.find(def => def.key === action && def.kind === kind)
     : permitted.find(def => eligibleFor(def.key).length > 0) || permitted[0];
   const eligible = active ? eligibleFor(active.key) : [];
   const blocked = active ? rows.filter(row => !eligible.some(item => item.id === row.id)) : [];
@@ -60,10 +64,10 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
   useEffect(() => { if (!providerValid) setProviderCode(""); }, [providerValid]);
   const busy = running || disabled || query.isFetching;
   const ready = complete && query.isSuccess && !busy;
-  const reasonFor = (row: OrderQueueItem) => active && items.find(item => item.id === row.id)?.actions[active.key]
+  const reasonFor = (row: WorkflowOrder) => active && items.find(item => item.id === row.id)?.actions[active.key]
     || "This action is not available for this order.";
   const filteredBlocked = blocked.filter(row => `${row.external_order_ref} ${row.customer_name} ${reasonFor(row)}`.toLowerCase().includes(blockerSearch.trim().toLowerCase()));
-  const groups = new Map<string, OrderQueueItem[]>();
+  const groups = new Map<string, WorkflowOrder[]>();
   for (const row of filteredBlocked) { const reason = reasonFor(row); groups.set(reason, [...(groups.get(reason) || []), row]); }
 
   function openReview() {
@@ -81,7 +85,7 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
     setResults(retained); setReviewOpen(false); setBlockersOpen(false); setResultsOpen(true);
     try {
       const completed = await runWorkflowJobs(jobs, result => setResults(prev => [...prev, result]));
-      onResolved(completed.filter(succeeded).map(result => result.id));
+      onResolved?.(completed.filter(succeeded).map(result => result.id));
     } finally {
       await Promise.all(["orders", "deliveries", "order-detail", "workflow-eligibility"].map(key => client.invalidateQueries({ queryKey: [key] })));
       lock.current = false; setRunning(false); onBusy(false);
@@ -91,8 +95,11 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
   const successful = results.filter(succeeded);
   const unresolved = results.filter(result => !succeeded(result));
 
-  return <div className="bulk-workflow">
-    {rows.length > 0 && <section className="bulk-selection" aria-label="Selected orders">
+  return <div className={assignmentOnly ? "order-assignment-workflow" : "bulk-workflow"}>
+    {assignmentOnly && rows.length > 0 && <button className="dub-button dub-button-primary compact-btn ct-id-primary-action" type="button"
+      disabled={!ready || !eligible.length} title={query.isFetching ? "Checking current eligibility…" : query.isError ? "Could not check eligibility. Refresh before continuing." : items[0]?.actions.assign || undefined}
+      onClick={openReview}><Truck size={14} />Assign partner</button>}
+    {!assignmentOnly && rows.length > 0 && <section className="bulk-selection" aria-label="Selected orders">
       <div className="bulk-selection-count"><span className="bulk-selected-check" aria-hidden="true">✓</span><strong>{rows.length} selected</strong><span className="bulk-muted">This page</span>
         {onClear && <button className="bulk-link" type="button" disabled={busy} onClick={onClear}>Clear</button>}
       </div>
@@ -109,10 +116,11 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
         </>}
       </div>
     </section>}
-    {(running || results.length > 0) && <div className="bulk-result-strip" role="status"><span>{running ? "Working" : "Finished"}: {results.length}/{total} orders · {successful.length} completed · {unresolved.length} need attention</span>
+    {assignmentOnly && results.length > 0 && <button className="bulk-link" type="button" onClick={() => setResultsOpen(true)}>Assignment result</button>}
+    {!assignmentOnly && (running || results.length > 0) && <div className="bulk-result-strip" role="status"><span>{running ? "Working" : "Finished"}: {results.length}/{total} orders · {successful.length} completed · {unresolved.length} need attention</span>
       <button className="bulk-link" type="button" onClick={() => setResultsOpen(true)}>View results</button>
     </div>}
-    {reviewOpen && active && <WorkflowDialog title={active.key === "assign" ? "Assign delivery provider" : active.label} context={`Selected orders · ${eligible.length} included`} close={() => setReviewOpen(false)}>
+    {reviewOpen && active && <WorkflowDialog title={active.key === "assign" ? "Assign delivery provider" : active.label} context={assignmentOnly ? `Order ${eligible[0]?.external_order_ref || rows[0]?.external_order_ref}` : `Selected orders · ${eligible.length} included`} close={() => setReviewOpen(false)}>
       <form onSubmit={event => {
         event.preventDefault();
         if (!ready || !eligible.length || (active.key === "assign" && !providerValid) || !event.currentTarget.reportValidity()) return;
@@ -158,7 +166,7 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
         </div>
         <footer className="bulk-dialog-footer"><span className="bulk-muted">{eligible.length} included · {blocked.length} excluded</span><div>
           <button className="dub-button dub-button-outline" type="button" onClick={() => setReviewOpen(false)}>Cancel</button>
-          <button className="dub-button dub-button-primary" type="submit" disabled={!ready || !eligible.length || (active.key === "assign" && !providerValid)}>Apply to {eligible.length} eligible orders</button>
+          <button className="dub-button dub-button-primary" type="submit" disabled={!ready || !eligible.length || (active.key === "assign" && !providerValid)}>{assignmentOnly ? "Assign partner" : `Apply to ${eligible.length} eligible orders`}</button>
         </div></footer>
       </form>
     </WorkflowDialog>}
@@ -172,7 +180,7 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
         <p className="bulk-muted">Showing blockers for {active.label} only.</p>
       </div><footer className="bulk-dialog-footer"><button className="dub-button" type="button" onClick={() => setBlockersOpen(false)}>Back to {reviewOpen ? "review" : "selection"}</button></footer>
     </WorkflowDialog>}
-    {resultsOpen && (running || results.length > 0) && <WorkflowDialog title="Bulk action results" context={running ? "Applying the reviewed action" : "Every attempted order is accounted for"} busy={running} close={() => setResultsOpen(false)}>
+    {resultsOpen && (running || results.length > 0) && <WorkflowDialog title={assignmentOnly ? "Assignment result" : "Bulk action results"} context={running ? "Applying the reviewed action" : "Every attempted order is accounted for"} busy={running} close={() => setResultsOpen(false)}>
       <section className="bulk-dialog-body" aria-label="Bulk action results" aria-live="polite">
         <strong>{running ? "Working" : "Finished"}: {results.length}/{total} orders</strong>
         <p className="bulk-ready-count">{successful.length} completed · {unresolved.length} need attention</p>
@@ -181,8 +189,8 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
         {excludedCount > 0 && <p className="bulk-muted">{excludedCount} excluded orders were left unchanged.</p>}
         {successful.length > 0 && <details className="bulk-disclosure"><summary>View {successful.length} completed orders</summary><ul className="bulk-result-list">{successful.map(result => <li key={result.id}><strong>{result.reference}</strong><span>{outcomeLabels[result.outcome]}</span><p className="bulk-muted">{result.message}</p></li>)}</ul></details>}
       </section>
-      <footer className="bulk-dialog-footer"><span className="bulk-muted">{rows.length} orders remain selected</span><div>
-        {!running && <button type="button" className="dub-button dub-button-outline" onClick={() => setResultsOpen(false)}>Back to queue</button>}
+      <footer className="bulk-dialog-footer"><span className="bulk-muted">{assignmentOnly ? "Assignment status" : `${rows.length} orders remain selected`}</span><div>
+        {!running && <button type="button" className="dub-button dub-button-outline" onClick={() => setResultsOpen(false)}>{assignmentOnly ? "Back to order" : "Back to queue"}</button>}
         {retryable.length > 0 && <button type="button" className="dub-button" disabled={running || disabled} onClick={() => void run(retryable, true)}>Retry {retryable.length} unresolved orders</button>}
       </div></footer>
     </WorkflowDialog>}

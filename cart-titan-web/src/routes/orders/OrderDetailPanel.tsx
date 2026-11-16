@@ -40,6 +40,7 @@ import { FezBookingStatus } from "./FezBookingStatus";
 import { FulfillmentCorrectionNote } from "./FulfillmentCorrectionNote";
 import { OrderDetailSection } from "./OrderDetailSection";
 import { LogisticsPartnerPill } from "./OrderQueuePills";
+import { BulkWorkflow } from "../../shared/orders/BulkWorkflowControls";
 import "./order-detail-compact.css";
 
 type Props = {
@@ -310,6 +311,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const root = useRef<HTMLElement>(null);
   const lastRevealed = useRef("");
   const [revealedSection, setRevealedSection] = useState<string | null>(null);
+  const [assignmentBusy, setAssignmentBusy] = useState(false);
   const queryClient = useQueryClient();
   const detailQuery = useQuery({
     queryKey: ["orders", orderId, "detail"],
@@ -909,13 +911,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
     }
     if (detail.current_status === "ready" && isDeliveryOrder && can("provider.assign")
       && !latestAssignment) {
-      return {
-        label: "Assign partner",
-        title: workflowBlock("assign") || "Select this order in Logistics to choose an approved partner.",
-        disabled: actionMutation.isPending || Boolean(workflowBlock("assign")),
-        icon: Truck,
-        onClick: () => navigate(`/logistics?bucket=ready&search=${encodeURIComponent(detail.external_order_ref)}`),
-      };
+      return null;
     }
     if (detail.current_status === "ready" && isDeliveryOrder && can("handover.record")) {
       return {
@@ -972,7 +968,10 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
         <div className="ct-id-top">
           <div className="ct-chip-strip"><span className="ct-chip ct-chip-muted">{detail.external_order_ref}</span><span className="ct-chip ct-chip-status">{statusLabel(detail.current_status)}</span><span className={`ct-chip ct-chip-${fulfillmentKind}`}>{fulfillmentLabel(detail)}</span>{isDeliveryOrder || detail.fulfillment_method_code === "provider_pickup" ? <LogisticsPartnerPill label={`Partner: ${latestAssignment?.provider_name || (latestAssignment?.provider_code ? titleCase(latestAssignment.provider_code) : "Not assigned")}`} code={latestAssignment?.provider_code} /> : null}</div>
           <div className="ct-id-actions">
-            {primaryOrderAction ? <button className={`dub-button dub-button-primary compact-btn ct-id-primary-action ${primaryOrderAction.label === "Printing blocked" ? "ct-id-print-btn-blocked" : ""}`} disabled={primaryOrderAction.disabled} title={primaryOrderAction.title} onClick={primaryOrderAction.onClick}><primaryOrderAction.icon size={14} />{primaryOrderAction.label}</button> : null}
+            {detail.current_status === "ready" && isDeliveryOrder && can("provider.assign") ? <BulkWorkflow assignmentOnly kind="logistics"
+              rows={latestAssignment ? [] : [{ id: detail.id, external_order_ref: detail.external_order_ref, current_status: detail.current_status, customer_name: detail.customer_name_snapshot, delivery_area_label: detail.delivery_area_label }]}
+              disabled={actionMutation.isPending} revision={detailQuery.dataUpdatedAt} onBusy={setAssignmentBusy} /> : null}
+            {primaryOrderAction ? <button className={`dub-button dub-button-primary compact-btn ct-id-primary-action ${primaryOrderAction.label === "Printing blocked" ? "ct-id-print-btn-blocked" : ""}`} disabled={primaryOrderAction.disabled || assignmentBusy} title={primaryOrderAction.title} onClick={primaryOrderAction.onClick}><primaryOrderAction.icon size={14} />{primaryOrderAction.label}</button> : null}
             {renderActionMenu()}
             <button className="icon-btn" type="button" onClick={onClose} aria-label="Close order detail"><X size={15} /></button>
           </div>
