@@ -155,10 +155,9 @@ def execute(db: Session, auth: AuthContext, order_id: UUID, action: str, payload
         ops.assign_provider(db, **common, provider_code=payload.provider_code, provider_mode=None,
                             estimated_delivery_cost_amount=payload.estimated_delivery_cost_amount, note=note)
     elif action == 'handover':
-        if not payload.handover_reference or not payload.handover_reference.strip():
-            raise HTTPException(status_code=422, detail='Enter the receiving provider or handover reference')
+        handover_reference = (payload.handover_reference or '').strip() or item['provider_code']
         ops.record_handover(db, **common, handover_mode='provider_dispatch', handover_party_type='provider',
-                            handover_party_ref=payload.handover_reference.strip(), note=note)
+                            handover_party_ref=handover_reference, note=note)
     elif action == 'delivered':
         ops.add_provider_status_update(db, **common, provider_code=item['provider_code'],
             provider_assignment_id=UUID(item['assignment_id']), update_source_type='internal_manual',

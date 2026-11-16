@@ -138,7 +138,10 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
             <label className="bulk-match-filter"><input type="checkbox" checked={matchingOnly} onChange={event => setMatchingOnly(event.target.checked)} />Matching providers only</label>
             {!visibleProviders.length && <p className="form-error">{providerSearch ? "No providers found. Clear the search or change the matching filter." : matchingOnly ? "No provider matches the area and service of every selected order. Turn off Matching providers only to see other approved providers." : "No approved delivery provider is available for every selected order."}</p>}
           </>}
-          {active.key === "handover" && <label>Receiving provider / handover reference<input name="handover_reference" required maxLength={255} /></label>}
+          {active.key === "handover" && <>
+            <p className="bulk-muted">Leave blank to use each order’s assigned provider. Add waybill numbers later.</p>
+            <label>Receiving provider / handover reference (optional)<input name="handover_reference" maxLength={255} /></label>
+          </>}
           {active.key === "rework" && <label>Reason for rework<textarea name="note" required maxLength={2000} /></label>}
           <details className="bulk-disclosure" open={active.key === "delivered" || active.key === "pickup_complete"}>
             <summary>{active.key === "assign" ? `Review ${eligible.length} orders & cost estimates` : `Review ${eligible.length} included orders`}<small>{active.key === "assign" ? "Optional internal estimates · leave blank if unknown" : "Only these orders will be changed"}</small></summary>
@@ -148,6 +151,7 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
               <strong>{item.external_order_ref}</strong><span className="bulk-muted">{rows.find(row => row.id === item.id)?.delivery_area_label || "See order details"}</span>
               <label><span className="sr-only">Estimated delivery cost (optional)</span><input name={`estimate-${item.id}`} type="number" min="0" step="0.01" placeholder="—" /></label>
             </div> : <fieldset key={item.id} className="bulk-order-row"><legend>{item.external_order_ref}</legend>
+              {active.key === "handover" && <span className="bulk-muted">{item.providers.find(provider => provider.code === item.provider_code)?.name || item.provider_code}</span>}
               {active.key === "pickup_complete" && <><label>Collected by<input name={`recipient-${item.id}`} required maxLength={255} /></label><label className="bulk-match-filter"><input type="checkbox" name={`accepted-${item.id}`} required />Recipient accepted this order</label></>}
               {active.key === "delivered" && <label>Delivery confirmation / evidence note<textarea name={`note-${item.id}`} required maxLength={2000} /></label>}
               {active.key === "delivered" && <label>Actual delivery cost (optional)<input name={`cost-${item.id}`} type="number" min="0" step="0.01" placeholder="—" /></label>}
