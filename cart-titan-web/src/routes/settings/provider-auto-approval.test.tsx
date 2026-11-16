@@ -13,6 +13,8 @@ it("explains automatic partner approval and retains readiness without manual app
     onClose={vi.fn()} onSave={vi.fn()} onSubmit={vi.fn()} onApprove={vi.fn()} onReject={vi.fn()} />
   </QueryClientProvider>);
   expect(screen.getByText(/Partner approval is automatic when saved/)).toBeInTheDocument();
+  expect(screen.getByText("Complete details for assignment")).toBeInTheDocument();
+  expect(screen.queryByText("Save a draft, then finish setup")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Submit for approval" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Approve partner" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Save/ })).toBeInTheDocument();
