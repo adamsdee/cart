@@ -1,8 +1,8 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
 // Native-dialog pattern already used by settlement review, scoped to queue work.
-export function WorkflowDialog({ title, context, children, close, busy = false, sheet = false }: {
-  title: string; context?: string; children: ReactNode; close: () => void; busy?: boolean; sheet?: boolean;
+export function WorkflowDialog({ title, context, children, close, busy = false, sheet = false, className = "" }: {
+  title: string; context?: string; children: ReactNode; close: () => void; busy?: boolean; sheet?: boolean; className?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   // Capture the opener before React focuses an autoFocus child on commit.
@@ -22,7 +22,7 @@ export function WorkflowDialog({ title, context, children, close, busy = false, 
       window.requestAnimationFrame(() => { if (opener?.isConnected) opener.focus(); });
     };
   }, []);
-  return <dialog ref={ref} className={`bulk-dialog${sheet ? " bulk-blocker-sheet" : ""}`} aria-labelledby={heading}
+  return <dialog ref={ref} className={`bulk-dialog${sheet ? " bulk-blocker-sheet" : ""} ${className}`} aria-labelledby={heading}
     onKeyDown={event => {
       if (event.key !== "Escape") return;
       event.preventDefault(); event.stopPropagation();
