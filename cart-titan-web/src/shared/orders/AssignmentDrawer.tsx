@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, Search } from "lucide-react";
 import type { OrderQueueItem } from "../api/types";
 import type { Eligibility } from "./bulkWorkflow";
 import { logisticsPartnerTone } from "./logisticsPartnerTone";
@@ -51,8 +51,8 @@ function PartnerPicker({ providers, value, onChange, inline = false, loading }: 
           }
           if (event.key === "Enter" && expanded) { event.preventDefault(); if (activeProvider) choose(activeProvider); }
         }} />
-      <button type="button" aria-label={expanded ? "Close partner choices" : "Show partner choices"} tabIndex={-1} onMouseDown={event => event.preventDefault()}
-        onClick={() => { setOpen(!open); setSearch(""); setActive(-1); input.current?.focus(); }}><ChevronDown size={18} /></button>
+      {inline ? <Search size={18} aria-hidden="true" /> : <button type="button" aria-label={expanded ? "Close partner choices" : "Show partner choices"} tabIndex={-1} onMouseDown={event => event.preventDefault()}
+        onClick={() => { setOpen(!open); setSearch(""); setActive(-1); input.current?.focus(); }}><ChevronDown size={18} /></button>}
     </div>
     {expanded && <div className="assignment-provider-popover">
       <p className="assignment-provider-heading">Available partners</p>
