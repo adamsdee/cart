@@ -30,11 +30,10 @@ it("reviews only the chosen action's grouped blockers and keeps provider, estima
   const fetchMock = vi.fn(async () => response({ items: [eligibility("1"), eligibility("2", "Delivery address missing"), eligibility("3", "Delivery address missing")] }));
   mount(fetchMock);
   fireEvent.click(await screen.findByRole("button", { name: "Assign provider (1)" }));
-  const review = screen.getByRole("dialog", { name: "Assign delivery provider" });
-  fireEvent.change(within(review).getByLabelText("Delivery provider"), { target: { value: "fez" } });
-  fireEvent.click(within(review).getByText("Review 1 orders & cost estimates"));
+  const review = screen.getByRole("dialog", { name: "Assign partner" });
+  fireEvent.click(within(review).getByRole("option", { name: "FEZ" }));
+  fireEvent.click(within(review).getByRole("button", { name: "Review 1 orders" }));
   fireEvent.change(within(review).getByLabelText("Estimated delivery cost (optional)"), { target: { value: "1299.75" } });
-  fireEvent.click(within(review).getByText("Add a note"));
   fireEvent.change(within(review).getByLabelText("Note (optional)"), { target: { value: "Keep this context" } });
   fireEvent.click(within(review).getByRole("button", { name: "View 2" }));
   const blockers = screen.getByRole("dialog", { name: "2 orders need attention" });
@@ -44,7 +43,7 @@ it("reviews only the chosen action's grouped blockers and keeps provider, estima
   expect(within(blockers).queryByText("ORDER-2")).not.toBeInTheDocument();
   expect(within(blockers).getByText("ORDER-3")).toBeInTheDocument();
   fireEvent.click(within(blockers).getByRole("button", { name: "Back to review" }));
-  expect(within(review).getByLabelText("Delivery provider")).toHaveValue("fez");
+  expect(within(review).getByText("FEZ")).toBeInTheDocument();
   expect(within(review).getByLabelText("Estimated delivery cost (optional)")).toHaveValue(1299.75);
   expect(within(review).getByLabelText("Note (optional)")).toHaveValue("Keep this context");
   fireEvent.click(within(review).getByRole("button", { name: "View 2" }));
@@ -81,31 +80,29 @@ it("resets the form on selection changes and prevents stale and failed checks fr
   const fetchMock = vi.fn(async (_url: string) => fail ? response({ detail: "Temporarily unavailable" }, 503) : response({ items: rows.map(row => eligibility(row.id)) }));
   const app = mount(fetchMock);
   fireEvent.click(await screen.findByRole("button", { name: "Assign provider (3)" }));
-  fireEvent.change(screen.getByLabelText("Delivery provider"), { target: { value: "fez" } });
+  fireEvent.click(screen.getByRole("option", { name: "FEZ" }));
   app.rerender(app.view(rows, 1, true));
-  expect(screen.getByRole("button", { name: "Apply to 3 eligible orders" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Review 3 orders" })).toBeDisabled();
   fail = true;
   app.rerender(app.view(rows, 2));
   await screen.findByText(/Eligibility is unavailable/);
-  expect(screen.getByRole("button", { name: "Apply to 0 eligible orders" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Review 0 orders" })).toBeDisabled();
   app.rerender(app.view(rows.slice(0, 1), 3));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(fetchMock.mock.calls.every(call => !String(call[0]).includes("/actions/"))).toBe(true);
 });
 
-it("clears an invisible provider after search and submits exact kobo with blank estimates omitted", async () => {
+it("keeps a chosen provider while searching and submits exact kobo with blank estimates omitted", async () => {
   const fetchMock = vi.fn(async (url: string, _options?: RequestInit) => url.endsWith("/eligibility") ? response({ items: rows.map(row => eligibility(row.id)) }) : response({ outcome: "updated", message: "Saved" }));
   const app = mount(fetchMock);
   fireEvent.click(await screen.findByRole("button", { name: "Assign provider (3)" }));
-  fireEvent.change(screen.getByLabelText("Delivery provider"), { target: { value: "fez" } });
-  fireEvent.change(screen.getByLabelText("Search providers"), { target: { value: "Other" } });
-  expect(screen.getByLabelText("Delivery provider")).toHaveValue("");
-  expect(screen.getByRole("button", { name: "Apply to 3 eligible orders" })).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("Search providers"), { target: { value: "" } });
-  fireEvent.change(screen.getByLabelText("Delivery provider"), { target: { value: "other" } });
-  fireEvent.click(screen.getByText("Review 3 orders & cost estimates"));
+  fireEvent.click(screen.getByRole("option", { name: "FEZ" }));
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "Other" } });
+  expect(screen.getByRole("button", { name: "Review 3 orders" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("option", { name: "Other approved" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review 3 orders" }));
   fireEvent.change(screen.getAllByLabelText("Estimated delivery cost (optional)")[1], { target: { value: "123.45" } });
-  fireEvent.click(screen.getByRole("button", { name: "Apply to 3 eligible orders" }));
+  fireEvent.click(screen.getByRole("button", { name: "Assign 3 orders" }));
   await waitFor(() => expect(app.onResolved).toHaveBeenCalledWith(["1", "2", "3"]));
   const calls = fetchMock.mock.calls.filter(([url]) => url.includes("/actions/"));
   const bodies = calls.map(([, options]) => JSON.parse(String(options?.body)));
@@ -131,8 +128,9 @@ it("distinguishes every outcome and retries only failed/unknown attempts with th
   });
   const app = mount(fetchMock, selected);
   fireEvent.click(await screen.findByRole("button", { name: "Assign provider (5)" }));
-  fireEvent.change(screen.getByLabelText("Delivery provider"), { target: { value: "fez" } });
-  fireEvent.click(screen.getByRole("button", { name: "Apply to 5 eligible orders" }));
+  fireEvent.click(screen.getByRole("option", { name: "FEZ" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review 5 orders" }));
+  fireEvent.click(screen.getByRole("button", { name: "Assign 5 orders" }));
   await screen.findByText("Finished: 5/5 orders");
   expect(app.onResolved).toHaveBeenCalledWith(["1", "2"]);
   expect(screen.getByText(/ORDER-3 · Skipped/)).toBeInTheDocument();

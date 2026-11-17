@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Truck } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { postJson } from "../api/client";
-import type { OrderQueueItem } from "../api/types";
+import { AssignmentDrawer, type AssignmentOrder } from "./AssignmentDrawer";
 import { CloseableDetails, closeContainingDetails } from "../ui/CloseableDetails";
 import { WorkflowDialog } from "./WorkflowDialog";
 import { workflowActions, runWorkflowJobs, type Eligibility, type WorkflowAction, type WorkflowJob, type WorkflowResult } from "./bulkWorkflow";
@@ -13,7 +13,7 @@ const outcomeLabels: Record<WorkflowResult["outcome"], string> = {
   updated: "Updated", no_change: "Already completed", skipped: "Skipped", failed: "Failed", unknown: "Result not confirmed",
 };
 
-type WorkflowOrder = Pick<OrderQueueItem, "id" | "external_order_ref" | "current_status" | "customer_name" | "delivery_area_label">;
+type WorkflowOrder = AssignmentOrder;
 
 export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBusy, onClear, assignmentOnly = false }: {
   rows: WorkflowOrder[]; kind: string; disabled: boolean; revision: number;
@@ -25,14 +25,11 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
   const [reviewOpen, setReviewOpen] = useState(false);
   const [blockersOpen, setBlockersOpen] = useState(false);
   const [blockerSearch, setBlockerSearch] = useState("");
-  const [providerSearch, setProviderSearch] = useState("");
-  const [providerCode, setProviderCode] = useState("");
   const [resultsOpen, setResultsOpen] = useState(false);
   const [results, setResults] = useState<WorkflowResult[]>([]);
   const [excludedCount, setExcludedCount] = useState(0);
   const [running, setRunning] = useState(false);
   const [total, setTotal] = useState(0);
-  const [matchingOnly, setMatchingOnly] = useState(false);
   const lock = useRef(false);
   const ids = rows.map(row => row.id).sort().join(",");
   const query = useQuery({
@@ -44,7 +41,6 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
   useEffect(() => {
     if (!lock.current) {
       setAction(null); setReviewOpen(false); setBlockersOpen(false);
-      setMatchingOnly(false); setProviderCode(""); setProviderSearch("");
     }
   }, [ids]);
   const items = query.data?.items || [];
@@ -57,11 +53,7 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
     : permitted.find(def => eligibleFor(def.key).length > 0) || permitted[0];
   const eligible = active ? eligibleFor(active.key) : [];
   const blocked = active ? rows.filter(row => !eligible.some(item => item.id === row.id)) : [];
-  const providers = eligible[0]?.providers.filter(provider => eligible.every(item => item.providers.some(p =>
-    p.code === provider.code && (!matchingOnly || p.matches_order !== false)))) || [];
-  const visibleProviders = providers.filter(provider => provider.name.toLowerCase().includes(providerSearch.trim().toLowerCase()));
-  const providerValid = visibleProviders.some(provider => provider.code === providerCode);
-  useEffect(() => { if (!providerValid) setProviderCode(""); }, [providerValid]);
+  const providers = eligible[0]?.providers.filter(provider => eligible.every(item => item.providers.some(p => p.code === provider.code))) || [];
   const busy = running || disabled || query.isFetching;
   const ready = complete && query.isSuccess && !busy;
   const reasonFor = (row: WorkflowOrder) => active && items.find(item => item.id === row.id)?.actions[active.key]
@@ -75,7 +67,7 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
     if (results.some(result => result.outcome === "unknown" && eligible.some(item => item.id === result.id))) {
       setResultsOpen(true); return;
     }
-    setAction(active.key); setProviderCode(""); setProviderSearch(""); setMatchingOnly(false); setReviewOpen(true);
+    setAction(active.key); setReviewOpen(true);
   }
   async function run(jobs: WorkflowJob[], preserveResults = false) {
     if (lock.current || !jobs.length) return;
@@ -120,15 +112,24 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
     {!assignmentOnly && (running || results.length > 0) && <div className="bulk-result-strip" role="status"><span>{running ? "Working" : "Finished"}: {results.length}/{total} orders · {successful.length} completed · {unresolved.length} need attention</span>
       <button className="bulk-link" type="button" onClick={() => setResultsOpen(true)}>View results</button>
     </div>}
-    {reviewOpen && active && <WorkflowDialog title={active.key === "assign" ? "Assign delivery provider" : active.label} context={assignmentOnly ? `Order ${eligible[0]?.external_order_ref || rows[0]?.external_order_ref}` : `Selected orders · ${eligible.length} included`} close={() => setReviewOpen(false)}>
+    {reviewOpen && active?.key === "assign" && <AssignmentDrawer key={ids} rows={rows} included={eligible} providers={providers} ready={ready} loading={query.isFetching}
+      blockedCount={blocked.length} onBlockers={() => { setBlockerSearch(""); setBlockersOpen(true); }} close={() => setReviewOpen(false)}
+      submit={draft => {
+        if (!ready || !eligible.length || !providers.some(provider => provider.code === draft.providerCode)) return;
+        void run(eligible.map(item => ({ id: item.id, reference: item.external_order_ref, action: "assign",
+          input: { request_id: crypto.randomUUID(), expected_version: item.version, provider_code: draft.providerCode, note: draft.note,
+            ...(draft.estimates[item.id] ? { estimated_delivery_cost_amount: draft.estimates[item.id] } : {}),
+          },
+        })));
+      }} />}
+    {reviewOpen && active && active.key !== "assign" && <WorkflowDialog title={active.label} context={assignmentOnly ? `Order ${eligible[0]?.external_order_ref || rows[0]?.external_order_ref}` : `Selected orders · ${eligible.length} included`} close={() => setReviewOpen(false)}>
       <form onSubmit={event => {
         event.preventDefault();
-        if (!ready || !eligible.length || (active.key === "assign" && !providerValid) || !event.currentTarget.reportValidity()) return;
+        if (!ready || !eligible.length || !event.currentTarget.reportValidity()) return;
         const form = new FormData(event.currentTarget);
         const jobs = eligible.map(item => ({ id: item.id, reference: item.external_order_ref, action: active.key,
           input: { request_id: crypto.randomUUID(), expected_version: item.version,
             note: String(form.get(`note-${item.id}`) || form.get("note") || ""),
-            ...(active.key === "assign" ? { provider_code: providerCode, ...(form.get(`estimate-${item.id}`) ? { estimated_delivery_cost_amount: String(form.get(`estimate-${item.id}`)) } : {}) } : {}),
             ...(active.key === "pickup_complete" ? { pickup_recipient: String(form.get(`recipient-${item.id}`)), pickup_accepted: form.get(`accepted-${item.id}`) === "on" } : {}),
             ...(active.key === "handover" ? { handover_reference: String(form.get("handover_reference")) } : {}),
             ...(active.key === "delivered" && form.get(`cost-${item.id}`) ? { actual_delivery_cost_amount: String(form.get(`cost-${item.id}`)) } : {}),
@@ -140,25 +141,14 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
           <p className="bulk-muted">{eligible.length} eligible · {blocked.length} blocked. Review the included orders before applying this action.</p>
           {!ready && <p className="bulk-notice" role="alert">{query.isFetching ? "Checking the latest eligibility…" : "Eligibility is unavailable. Close this review and retry the check before continuing."}</p>}
           {blocked.length > 0 && <div className="bulk-notice"><span>{blocked.length} orders need attention and will stay unchanged.</span><button className="bulk-link" type="button" onClick={() => { setBlockerSearch(""); setBlockersOpen(true); }}>View {blocked.length}</button></div>}
-          {active.key === "assign" && <>
-            <label>Search providers<input type="search" placeholder="Search approved providers" value={providerSearch} onChange={event => setProviderSearch(event.target.value)} /></label>
-            <label>Delivery provider<select name="provider" required value={providerValid ? providerCode : ""} onChange={event => setProviderCode(event.target.value)}><option value="" disabled>Choose provider</option>{visibleProviders.map(provider => <option key={provider.code} value={provider.code}>{provider.name}</option>)}</select></label>
-            <label className="bulk-match-filter"><input type="checkbox" checked={matchingOnly} onChange={event => setMatchingOnly(event.target.checked)} />Matching providers only</label>
-            {!visibleProviders.length && <p className="form-error">{providerSearch ? "No providers found. Clear the search or change the matching filter." : matchingOnly ? "No provider matches the area and service of every selected order. Turn off Matching providers only to see other approved providers." : "No approved delivery provider is available for every selected order."}</p>}
-          </>}
           {active.key === "handover" && <>
             <p className="bulk-muted">Leave blank to use each order’s assigned provider. Add waybill numbers later.</p>
             <label>Receiving provider / handover reference (optional)<input name="handover_reference" maxLength={255} /></label>
           </>}
           {active.key === "rework" && <label>Reason for rework<textarea name="note" required maxLength={2000} /></label>}
           <details className="bulk-disclosure" open={active.key === "delivered" || active.key === "pickup_complete"}>
-            <summary>{active.key === "assign" ? `Review ${eligible.length} orders & cost estimates` : `Review ${eligible.length} included orders`}<small>{active.key === "assign" ? "Optional internal estimates · leave blank if unknown" : "Only these orders will be changed"}</small></summary>
-            {active.key === "assign" && <p className="bulk-muted">Estimates do not change the customer’s delivery charge.</p>}
-            {active.key === "assign" && <div className="bulk-estimate-header"><span>Order</span><span>Destination</span><span>Estimate (₦)</span></div>}
-            <div className="bulk-order-list">{eligible.map(item => active.key === "assign" ? <div key={item.id} className="bulk-estimate-row">
-              <strong>{item.external_order_ref}</strong><span className="bulk-muted">{rows.find(row => row.id === item.id)?.delivery_area_label || "See order details"}</span>
-              <label><span className="sr-only">Estimated delivery cost (optional)</span><input name={`estimate-${item.id}`} type="number" min="0" step="0.01" placeholder="—" /></label>
-            </div> : <fieldset key={item.id} className="bulk-order-row"><legend>{item.external_order_ref}</legend>
+            <summary>{`Review ${eligible.length} included orders`}<small>Only these orders will be changed</small></summary>
+            <div className="bulk-order-list">{eligible.map(item => <fieldset key={item.id} className="bulk-order-row"><legend>{item.external_order_ref}</legend>
               {active.key === "handover" && <span className="bulk-muted">{item.providers.find(provider => provider.code === item.provider_code)?.name || item.provider_code}</span>}
               {active.key === "pickup_complete" && <><label>Collected by<input name={`recipient-${item.id}`} required maxLength={255} /></label><label className="bulk-match-filter"><input type="checkbox" name={`accepted-${item.id}`} required />Recipient accepted this order</label></>}
               {active.key === "delivered" && <label>Delivery confirmation / evidence note<textarea name={`note-${item.id}`} required maxLength={2000} /></label>}
@@ -166,11 +156,10 @@ export function BulkWorkflow({ rows, kind, disabled, revision, onResolved, onBus
             </fieldset>)}</div>
           </details>
           {active.key !== "delivered" && active.key !== "rework" && <details className="bulk-disclosure"><summary>Add a note <span className="bulk-muted">(optional)</span></summary><label><span className="sr-only">Note (optional)</span><textarea name="note" maxLength={2000} placeholder="Add context for the team" /></label></details>}
-          {active.key === "assign" && <p className="bulk-muted">Assigning a provider does not record a physical handover.</p>}
         </div>
         <footer className="bulk-dialog-footer"><span className="bulk-muted">{eligible.length} included · {blocked.length} excluded</span><div>
           <button className="dub-button dub-button-outline" type="button" onClick={() => setReviewOpen(false)}>Cancel</button>
-          <button className="dub-button dub-button-primary" type="submit" disabled={!ready || !eligible.length || (active.key === "assign" && !providerValid)}>{assignmentOnly ? "Assign partner" : `Apply to ${eligible.length} eligible orders`}</button>
+          <button className="dub-button dub-button-primary" type="submit" disabled={!ready || !eligible.length}>{assignmentOnly ? "Assign partner" : `Apply to ${eligible.length} eligible orders`}</button>
         </div></footer>
       </form>
     </WorkflowDialog>}
