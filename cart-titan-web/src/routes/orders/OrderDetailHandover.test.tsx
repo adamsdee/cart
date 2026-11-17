@@ -54,7 +54,7 @@ it.each([ ["orders", "page"], ["logistics", "page"], ["orders", "drawer"], ["log
   await waitFor(() => expect(button).toBeEnabled());
   expect(screen.queryByRole("button", { name: "Mark as handed over" })).not.toBeInTheDocument();
   fireEvent.click(button);
-  expect(await screen.findByRole("dialog", { name: "Assign delivery provider" })).toBeInTheDocument();
+  expect(await screen.findByRole("dialog", { name: "Assign partner" })).toBeInTheDocument();
   expect(screen.getByTestId("location")).toHaveTextContent(`/${routeKind}/order-id`);
   expect(fetchMock.mock.calls.every(([url]) => !String(url).includes("/handover"))).toBe(true);
 });
@@ -93,7 +93,7 @@ it("cancels assignment on the order without writing or navigating", async () => 
   const button = await screen.findByRole("button", { name: "Assign partner" });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
-  const dialog = screen.getByRole("dialog", { name: "Assign delivery provider" });
+  const dialog = screen.getByRole("dialog", { name: "Assign partner" });
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.getByTestId("location")).toHaveTextContent("/orders/order-id");
@@ -105,10 +105,10 @@ it("assigns only this order through the existing audited flow and refreshes its 
   const button = await screen.findByRole("button", { name: "Assign partner" });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
-  const dialog = screen.getByRole("dialog", { name: "Assign delivery provider" });
+  const dialog = screen.getByRole("dialog", { name: "Assign partner" });
   expect(within(dialog).getByRole("button", { name: "Assign partner" })).toBeDisabled();
-  fireEvent.change(within(dialog).getByLabelText("Delivery provider"), { target: { value: "fez" } });
-  fireEvent.click(within(dialog).getByText("Review 1 orders & cost estimates"));
+  fireEvent.change(within(dialog).getByRole("combobox", { name: "Delivery partner" }), { target: { value: "Fez" } });
+  fireEvent.click(within(dialog).getByRole("option", { name: "Fez Logistics" }));
   fireEvent.change(within(dialog).getByLabelText("Estimated delivery cost (optional)"), { target: { value: "123.45" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "Assign partner" }));
   const result = await screen.findByRole("dialog", { name: "Assignment result" });

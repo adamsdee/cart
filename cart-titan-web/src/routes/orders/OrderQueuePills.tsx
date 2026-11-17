@@ -1,3 +1,5 @@
+import { logisticsPartnerTone } from "../../shared/orders/logisticsPartnerTone";
+
 type PillTone = "neutral" | "green" | "blue" | "amber" | "red" | "violet" | "indigo" | "cyan" | "orange" | "teal" | "fuchsia";
 
 const statusTones: Record<string, PillTone> = {
@@ -46,12 +48,6 @@ export const FulfillmentPill = ({ label }: { label: string }) => (
   <QueuePill label={label} tone={fulfillmentTone(label)} />
 );
 
-const partnerTones: Record<string, PillTone> = {
-  abc: "cyan",
-  fez_interstate: "indigo",
-  fez: "blue",
-};
-
 export const LogisticsPartnerPill = ({ label, code }: { label: string; code?: string | null }) => (
-  <QueuePill label={label} tone={code ? partnerTones[code] || "neutral" : "neutral"} />
+  <QueuePill label={label} tone={logisticsPartnerTone(code)} />
 );

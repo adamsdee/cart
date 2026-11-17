@@ -26,7 +26,7 @@ it.each(workflowActions)("actually submits two orders for $key", async definitio
     <BulkWorkflow rows={rows} kind={definition.kind} disabled={false} revision={1} onResolved={onResolved} onBusy={() => {}} />
   </QueryClientProvider>);
   fireEvent.click(await screen.findByRole("button", { name: `${definition.label} (2)` }));
-  if (definition.key === "assign") fireEvent.change(screen.getByLabelText("Delivery provider"), { target: { value: "fez" } });
+  if (definition.key === "assign") { fireEvent.click(screen.getByRole("option", { name: "FEZ" })); fireEvent.click(screen.getByRole("button", { name: "Review 2 orders" })); }
   if (definition.key === "handover") fireEvent.change(screen.getByLabelText(/Receiving provider/), { target: { value: "FEZ Driver 001" } });
   if (definition.key === "rework") fireEvent.change(screen.getByLabelText("Reason for rework"), { target: { value: "Wrong contents" } });
   if (definition.key === "delivered") screen.getAllByLabelText(/Delivery confirmation/).forEach((input, i) => fireEvent.change(input, { target: { value: `Receipt ${i + 1}` } }));
@@ -34,7 +34,7 @@ it.each(workflowActions)("actually submits two orders for $key", async definitio
     screen.getAllByLabelText("Collected by").forEach((input, i) => fireEvent.change(input, { target: { value: `Customer ${i + 1}` } }));
     screen.getAllByLabelText("Recipient accepted this order").forEach(input => fireEvent.click(input));
   }
-  fireEvent.click(screen.getByRole("button", { name: "Apply to 2 eligible orders" }));
+  fireEvent.click(screen.getByRole("button", { name: definition.key === "assign" ? "Assign 2 orders" : "Apply to 2 eligible orders" }));
   await waitFor(() => expect(onResolved).toHaveBeenCalledWith(["1", "2"]));
   const mutations = fetchMock.mock.calls.filter(([url]) => url.includes("/actions/"));
   expect(mutations.map(([url]) => url)).toEqual([`/api/workflow/1/actions/${definition.key}`, `/api/workflow/2/actions/${definition.key}`]);
@@ -80,7 +80,7 @@ it("explicitly applies to the eligible subset and shows the blocked reason", asy
 });
 
 
-it("shows all approved providers by default and makes service/area matching optional", async () => {
+it("shows all server-approved providers without a frontend matching filter", async () => {
   const rows = [row("1", "ready"), row("2", "ready")];
   const fetchMock = vi.fn(async (url: string) => url.endsWith("/eligibility") ? response({ items: rows.map(r => ({
     id: r.id, external_order_ref: r.external_order_ref, version: r.latest_operational_event_at,
@@ -94,16 +94,11 @@ it("shows all approved providers by default and makes service/area matching opti
     <BulkWorkflow rows={rows} kind="logistics" disabled={false} revision={1} onResolved={() => {}} onBusy={() => {}} />
   </QueryClientProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Assign provider (2)" }));
-  const filter = screen.getByLabelText("Matching providers only");
-  expect(filter).not.toBeChecked();
+  expect(screen.queryByLabelText("Matching providers only")).not.toBeInTheDocument();
   expect(screen.getByRole("option", { name: "KiaKia" })).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Delivery provider"), { target: { value: "kiakia" } });
-  fireEvent.click(filter);
-  expect(screen.queryByRole("option", { name: "KiaKia" })).not.toBeInTheDocument();
-  expect(screen.getByLabelText("Delivery provider")).toHaveValue("");
-  fireEvent.click(filter);
-  fireEvent.change(screen.getByLabelText("Delivery provider"), { target: { value: "kiakia" } });
-  fireEvent.click(screen.getByRole("button", { name: "Apply to 2 eligible orders" }));
+  fireEvent.click(screen.getByRole("option", { name: "KiaKia" }));
+  fireEvent.click(screen.getByRole("button", { name: "Review 2 orders" }));
+  fireEvent.click(screen.getByRole("button", { name: "Assign 2 orders" }));
   await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => url.includes("/actions/"))).toHaveLength(2));
   for (const call of fetchMock.mock.calls.filter(([url]) => url.includes("/actions/"))) {
     const options = (call as unknown as [string, RequestInit])[1];
@@ -111,19 +106,17 @@ it("shows all approved providers by default and makes service/area matching opti
   }
 });
 
-it("requires optional matches across every selected order and explains an empty matching list", async () => {
+it("requires provider availability across every included order and explains an empty intersection", async () => {
   const rows = [row("1", "ready"), row("2", "ready")];
   vi.stubGlobal("fetch", vi.fn(async () => response({ items: rows.map(r => ({
     id: r.id, external_order_ref: r.external_order_ref, version: r.latest_operational_event_at,
-    actions: { assign: null }, providers: [{ code: "fez", name: "FEZ", mode: "manual", matches_order: r.id === "1" }],
+    actions: { assign: null }, providers: [{ code: r.id === "1" ? "fez" : "abc", name: r.id === "1" ? "FEZ" : "ABC", mode: "manual" }],
   })) })));
   render(<QueryClientProvider client={new QueryClient()}>
     <BulkWorkflow rows={rows} kind="logistics" disabled={false} revision={1} onResolved={() => {}} onBusy={() => {}} />
   </QueryClientProvider>);
   fireEvent.click(await screen.findByRole("button", { name: "Assign provider (2)" }));
-  expect(screen.getByRole("option", { name: "FEZ" })).toBeInTheDocument();
-  fireEvent.click(screen.getByLabelText("Matching providers only"));
-  expect(screen.queryByRole("option", { name: "FEZ" })).not.toBeInTheDocument();
-  expect(screen.getByText(/Turn off Matching providers only/)).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Apply to 2 eligible orders" })).toBeDisabled();
+  expect(screen.queryByRole("option")).not.toBeInTheDocument();
+  expect(screen.getByText("No approved delivery partner is available for every included order.")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Review 2 orders" })).toBeDisabled();
 });
