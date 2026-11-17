@@ -13,7 +13,7 @@ export type AssignmentDraft = { providerCode: string; estimates: Record<string, 
 
 function PartnerBadge({ provider }: { provider: Provider }) {
   const words = provider.name.trim().split(/[\s_-]+/);
-  const initials = words.length > 1 ? words.slice(0, 2).map(word => word[0]).join("") : provider.name.slice(0, 2);
+  const initials = words.length > 1 ? words.slice(0, 2).map(word => word[0]).join("") : provider.name.length <= 3 ? provider.name : provider.name.slice(0, 2);
   return <span aria-hidden="true" className={`assignment-partner-badge ct-queue-pill-${logisticsPartnerTone(provider.code)}`}>{initials.toUpperCase()}</span>;
 }
 
