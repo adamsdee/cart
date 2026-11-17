@@ -43,7 +43,7 @@ it("reviews only the chosen action's grouped blockers and keeps provider, estima
   expect(within(blockers).queryByText("ORDER-2")).not.toBeInTheDocument();
   expect(within(blockers).getByText("ORDER-3")).toBeInTheDocument();
   fireEvent.click(within(blockers).getByRole("button", { name: "Back to review" }));
-  expect(within(review).getByText("FEZ")).toBeInTheDocument();
+  expect(within(review).getByText("FEZ", { selector: "strong" })).toBeInTheDocument();
   expect(within(review).getByLabelText("Estimated delivery cost (optional)")).toHaveValue(1299.75);
   expect(within(review).getByLabelText("Note (optional)")).toHaveValue("Keep this context");
   fireEvent.click(within(review).getByRole("button", { name: "View 2" }));
