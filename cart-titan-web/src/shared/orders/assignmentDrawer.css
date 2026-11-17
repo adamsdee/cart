@@ -72,3 +72,7 @@
   .assignment-review-row input { padding-inline: 8px; }
   .assignment-steps { gap: 10px; }
 }
+/* Keep kobo readable in the narrow review column without native spinner chrome. */
+.assignment-drawer .assignment-money input[type=number] { appearance: textfield; }
+.assignment-drawer .assignment-money input::-webkit-inner-spin-button,
+.assignment-drawer .assignment-money input::-webkit-outer-spin-button { appearance: none; margin: 0; }
