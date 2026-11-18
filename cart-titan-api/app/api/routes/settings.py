@@ -56,6 +56,8 @@ from app.services.settings_workspace import (
     create_fulfillment_rule_draft,
     create_integration_draft,
     create_pricing_rule_draft,
+    create_interstate_option,
+    get_interstate_option_meta,
     ensure_seeded_settings_workspace,
     get_fulfillment_rule_detail,
     get_fulfillment_rule_meta,
@@ -563,6 +565,25 @@ def settings_import_reference_geography(
         states=payload.get("states"),
         lgas=payload.get("lgas"),
     )
+
+
+@router.get("/interstate-options/meta")
+def settings_interstate_option_meta(
+    db: Session = Depends(get_db),
+    _: AuthContext = Depends(require_permission("admin.settings")),
+) -> dict:
+    _ensure_seeded(db)
+    return get_interstate_option_meta(db)
+
+
+@router.post("/interstate-options")
+def settings_create_interstate_option(
+    payload: dict,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("admin.settings")),
+) -> dict:
+    _ensure_seeded(db)
+    return create_interstate_option(db, auth=auth, payload=payload)
 
 
 @router.get("/pricing-rules/meta")

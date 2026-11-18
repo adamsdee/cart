@@ -11,8 +11,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.operations import DeliveryPricingChange, DeliveryPricingRule, FulfillmentLogicRule, IntegrationSetting
-from app.services.interstate_rates import interstate_rate_seeds
-from app.repositories.providers import get_provider
+from app.services.interstate_rates import INTERSTATE_PROVIDER_PREFIX, interstate_rate_seeds
+from app.repositories.providers import get_provider, list_providers
+from app.services.provider_directory import provider_supports_assignment
 from app.repositories.settings import (
     create_fulfillment_rule,
     create_integration_setting,
@@ -600,6 +601,58 @@ def get_pricing_rule_detail(db: Session, rule_id: str) -> dict:
          "currency_code": row.currency_code, "changed_by": row.changed_by, "changed_at": row.changed_at}
         for row in changes
     ]}
+
+
+def _supports_interstate_option(provider) -> bool:
+    return provider_supports_assignment(
+        provider, required_fulfillment_method_code="provider_delivery",
+        required_service_code="extended", required_coverage_code="interstate", matching_only=True,
+    )[0]
+
+
+def get_interstate_option_meta(db: Session) -> dict:
+    return {
+        "store_options": list(STORE_OPTIONS),
+        "provider_options": [{"value": row.provider_code, "label": row.provider_name}
+                             for row in list_providers(db)
+                             if row.provider_code not in {"abc", "fez", "fez_interstate"} and _supports_interstate_option(row)],
+    }
+
+
+def create_interstate_option(db: Session, *, auth: AuthContext, payload: dict) -> dict:
+    if set(payload) - {"store_code", "provider_code", "checkout_label", "customer_charge_amount"}:
+        raise HTTPException(status_code=422, detail="Only store, partner, checkout name and flat charge can be set.")
+    store = _required_choice(payload.get("store_code"), STORE_VALUES, "store_code")
+    code = _required_text(payload.get("provider_code"), "provider_code")
+    if code in {"abc", "fez", "fez_interstate"}:
+        raise HTTPException(status_code=409, detail="This partner already has a regional rate card. Edit its existing prices.")
+    provider = get_provider(db, code)
+    if provider is None:
+        raise HTTPException(status_code=422, detail="Choose an existing delivery partner.")
+    # Serialize creates for this partner so concurrent saves cannot duplicate it.
+    db.refresh(provider, with_for_update=True)
+    if not _supports_interstate_option(provider):
+        raise HTTPException(status_code=422, detail="Choose an approved, ready partner supporting interstate extended delivery.")
+    key = INTERSTATE_PROVIDER_PREFIX + code
+    if any(row.store_code == store and row.scope_type == "interstate_rate" and row.area_code == key
+           for row in list_pricing_rules(db)):
+        raise HTTPException(status_code=409, detail="This partner already has an interstate option for this store. Open its existing price.")
+    label = _required_text(payload.get("checkout_label"), "checkout_label")
+    if len(label) > 120 or len(key) > 120:
+        raise HTTPException(status_code=422, detail="Checkout name and partner code must be at most 120 characters.")
+    amount = _pricing_charge(payload.get("customer_charge_amount"))
+    if amount != amount.to_integral_value():
+        raise HTTPException(status_code=422, detail="Interstate customer charges must be whole naira.")
+    rule = DeliveryPricingRule(
+        rule_name=label, store_code=store, scope_type="interstate_rate", area_code=key,
+        area_label=f"{label} — outside Lagos", fulfillment_method_code="delivery", service_level_code="extended",
+        customer_charge_amount=amount, currency_code="NGN", priority=100, is_active=True,
+    )
+    _activate_pricing_rule(rule, auth)
+    create_pricing_rule(db, rule)
+    db.commit()
+    invalidate_storefront_config_cache(store_code=store, channel_code=None)
+    return get_pricing_rule_detail(db, str(rule.id))
 
 
 def create_pricing_rule_draft(db: Session, *, auth: AuthContext, payload: dict) -> dict:
