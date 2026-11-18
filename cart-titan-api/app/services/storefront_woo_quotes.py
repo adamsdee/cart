@@ -15,7 +15,9 @@ from app.schemas.storefront import WooQuoteRequest
 from app.services.delivery_geography import delivery_coverage_code
 from app.services.delivery_quote_parity import QuoteRequest, resolve_delivery_quote_with_rules
 from app.services.reference_geography import NIGERIA_REFERENCE_STATES
-from app.services.interstate_rates import resolve_interstate_rate
+from app.services.interstate_rates import configured_interstate_rates, resolve_interstate_rate
+from app.repositories.providers import get_provider
+from app.services.provider_directory import provider_supports_assignment
 from app.services.service_levels import canonical_service_level_code
 from app.services.storefront_config_cache import get_storefront_config_snapshot
 
@@ -180,7 +182,7 @@ def _build_delivery_options(
     is_interstate = _is_interstate_state(resolved_state_code)
     if is_interstate:
         if get_settings().interstate_provider_rate_card_enabled:
-            return _build_interstate_delivery_options(snapshot, payload, area, requested_at)
+            return _build_interstate_delivery_options(db, snapshot, payload, area, requested_at)
         return [_build_generic_interstate_delivery_option(snapshot, payload, area, requested_at)]
 
     delivery_options: list[dict] = []
@@ -239,7 +241,7 @@ def _build_delivery_options(
     return delivery_options
 
 
-def _build_interstate_delivery_options(snapshot, payload: WooQuoteRequest, area: ResolvedArea, requested_at: datetime) -> list[dict]:
+def _build_interstate_delivery_options(db: Session, snapshot, payload: WooQuoteRequest, area: ResolvedArea, requested_at: datetime) -> list[dict]:
     state_code = _resolve_customer_state_code(payload, area)
     if state_code is None:
         return []
@@ -247,13 +249,28 @@ def _build_interstate_delivery_options(snapshot, payload: WooQuoteRequest, area:
     area_code = area.delivery_area_code or "interstate"
     zone_code = _resolve_zone_code(snapshot, state_code)
     options: list[dict] = []
-    for provider_code, provider_name, terminal_pickup in (
-        ("abc", "ABC Logistics Terminal Pickup", True),
-        ("fez_interstate", "FEZ Delivery", False),
-    ):
-        customer_charge_amount, price_rule_id = resolve_interstate_rate(
-            snapshot, provider=provider_code, state=state_code, zone=zone_code, currency=payload.currency,
+    rate_options = []
+    for code, name, terminal in (("abc", "ABC Logistics Terminal Pickup", True), ("fez_interstate", "FEZ Delivery", False)):
+        amount, rule_id = resolve_interstate_rate(
+            snapshot, provider=code, state=state_code, zone=zone_code, currency=payload.currency,
         )
+        rate_options.append((code, f"{name} (5-7 working days)", terminal, amount, rule_id, {"delivery_window_days": "5-7"}))
+    for code, rate in configured_interstate_rates(snapshot, currency=payload.currency):
+        if payload.customer_context.country_code != "NG" or state_code not in REFERENCE_STATE_ZONE_CODES:
+            continue
+        provider = get_provider(db, code)
+        if provider is None or not provider_supports_assignment(
+            provider, required_fulfillment_method_code="provider_delivery", required_service_code="extended",
+            required_coverage_code="interstate", matching_only=True,
+        )[0]:
+            continue
+        if rate.effective_from and requested_at < _aware_datetime(rate.effective_from):
+            continue
+        if rate.effective_to and requested_at > _aware_datetime(rate.effective_to):
+            continue
+        # A newly configured carrier has no verified delivery-time promise.
+        rate_options.append((code, rate.rule_name, False, Decimal(rate.customer_charge_amount), str(rate.id), {}))
+    for provider_code, label, terminal_pickup, customer_charge_amount, price_rule_id, delivery_metadata in rate_options:
         charge_amount, free_delivery_metadata = _apply_free_delivery_threshold(
             payload=payload,
             customer_charge_amount=customer_charge_amount,
@@ -265,7 +282,7 @@ def _build_interstate_delivery_options(snapshot, payload: WooQuoteRequest, area:
             {
                 "option_code": f"delivery.extended.{area_code}.{provider_code}",
                 "mode": "delivery",
-                "label": f"{provider_name} (5-7 working days)",
+                "label": label,
                 "checkout_delivery_charge_amount": int(charge_amount),
                 "currency": payload.currency,
                 "pickup_location_code": None,
@@ -281,7 +298,7 @@ def _build_interstate_delivery_options(snapshot, payload: WooQuoteRequest, area:
                     "decision_status": "priced",
                     "reason_code": None,
                     "resolution_source": "interstate_rate_card",
-                    "delivery_window_days": "5-7",
+                    **delivery_metadata,
                     "terminal_pickup": terminal_pickup,
                     **free_delivery_metadata,
                     "rule_refs": {
