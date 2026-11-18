@@ -16,6 +16,23 @@ INTERSTATE_RATE_DEFAULTS = {
     "fez_south_west": ("FEZ delivery — South West", "5500.00"),
 }
 
+# New flat-rate options use the same pricing records as the regional rate card.
+# The prefix distinguishes their provider identity from the legacy regional keys.
+INTERSTATE_PROVIDER_PREFIX = "carrier:"
+
+
+def configured_interstate_rates(snapshot, *, currency: str):
+    candidates = sorted(snapshot.pricing_rules, key=lambda row: (row.channel_code is None, row.priority, str(row.id)))
+    selected = {}
+    for row in candidates:
+        if (row.scope_type == "interstate_rate" and (row.area_code or "").startswith(INTERSTATE_PROVIDER_PREFIX)
+                and row.fulfillment_method_code == "delivery" and row.service_level_code == "extended"
+                and row.currency_code == currency and row.is_active and row.approval_status == "approved"):
+            code = row.area_code.removeprefix(INTERSTATE_PROVIDER_PREFIX)
+            if code and code not in {"abc", "fez", "fez_interstate"}:
+                selected.setdefault(code, row)
+    return sorted(selected.items())
+
 
 def interstate_rate_seeds():
     for store in ("uby", "trr"):

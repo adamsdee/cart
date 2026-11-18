@@ -57,6 +57,12 @@ foreach (['ABC Logistics Terminal Pickup (5-7 working days)', 'GIG Terminal Pick
     $check($p['payment_state'] === 'cleared' && $p['is_actionable'] && array_is_list($p['line_items']) && count($p['line_items']) === 1, 'Payment and real merchandise remain intact');
 }
 $quote_only = $meta;
+$gig_option = ['mode' => 'delivery', 'option_code' => 'delivery.extended.interstate.gig', 'service_level_code' => 'extended', 'provider_hint' => 'gig', 'checkout_delivery_charge_amount' => 12000];
+$p = $payload(['_ct_fulfillment_mode' => 'delivery', '_ct_service_level_code' => 'extended', '_ct_provider_hint' => 'gig', '_ct_checkout_delivery_charge_amount' => '12000', '_ct_quote_snapshot_json' => json_encode(['option' => $gig_option])], 'GIG Logistics');
+$check($p['provider_hint'] === 'gig' && $p['checkout_delivery_charge_amount'] === '12000', 'Staff-configured GIG identity and flat charge survive order ingest');
+$check($p['route_code'] === 'standard_delivery' && $p['fulfillment_mode'] === 'delivery' && $p['pickup_location_code'] === null, 'GIG stays a carrier delivery rather than a store pickup');
+$p = $payload(['_ct_quote_snapshot_json' => json_encode(['option' => $gig_option])], 'GIG Logistics');
+$check($p['provider_hint'] === 'gig' && $p['service_level_code'] === 'extended' && $p['fulfillment_mapping_issue'] === null, 'GIG quote snapshot preserves the selected carrier when explicit metadata is missing');
 unset($quote_only['_ct_fulfillment_mode'], $quote_only['_ct_service_level_code']);
 $p = $payload($quote_only, 'ABC Logistics Terminal Pickup (5-7 working days)');
 $check($p['route_code'] === 'standard_delivery' && $p['service_level_code'] === 'extended', 'Saved quote supplies missing mode and service');
