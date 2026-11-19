@@ -44,7 +44,7 @@ def detail(db, auth, order_id):
                 history=[dict(actor=event.actor_ref, at=event.occurred_at, change=json.loads(event.note or '{}')) for event in history])
 
 
-def save(db, auth, order_id, payload):
+def save(db, auth, order_id, payload, *, commit=True):
     if not can_manage(auth):
         raise HTTPException(403, 'forbidden')
     _require_operation_context(db, order_id, lock=True)
@@ -85,7 +85,8 @@ def save(db, auth, order_id, payload):
     after = _snapshot(db, row)
     db.add(FulfillmentEvent(id=payload.request_id, order_operation_id=order_id, event_type=EVENT,
         actor_type='user', actor_ref=auth.email, note=json.dumps(dict(fingerprint=fingerprint, before=before, after=after, note=payload.note), default=str)))
-    db.commit()
+    if commit:
+        db.commit()
     return dict(status='saved', **detail(db, auth, order_id))
 
 

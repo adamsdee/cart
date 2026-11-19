@@ -159,7 +159,7 @@ const createToolbar = ({ title, subtitle, userName, logoutLabel = "Log out" }) =
 const providerDetailsForm = (order) => `<details data-provider-details="${escapeHtml(order.id)}"><summary>Delivery details · Optional</summary>
   <p class="surface-row-subtitle">Add before or after delivery. Blank fields never block completion.</p>
   <div data-evidence-history>Open to load saved details.</div>
-  <form data-evidence-form="${escapeHtml(order.id)}" data-assignment="${escapeHtml(order.provider_assignment_id)}" data-request-id="${crypto.randomUUID()}">
+  <form data-evidence-form="${escapeHtml(order.id)}" data-assignment="${escapeHtml(order.provider_assignment_id)}" data-attempt="${escapeHtml(order.attempt_number || 1)}" data-request-id="${crypto.randomUUID()}">
     <label class="surface-field-label">Rider name (optional)<input class="surface-input" name="rider_name" maxlength="255" /></label>
     <label class="surface-field-label">Rider phone / reference (optional)<input class="surface-input" name="rider_contact" maxlength="255" /></label>
     <label class="surface-field-label">Recipient (optional)<input class="surface-input" name="recipient" maxlength="255" /></label>
@@ -422,6 +422,7 @@ const mountProviderSurface = ({ app, api }) => {
     const data = new FormData(form);
     data.set("request_id", form.dataset.requestId);
     data.set("expected_assignment_id", form.dataset.assignment);
+    data.set("expected_attempt", form.dataset.attempt);
     const file = data.get("attachment");
     if (file instanceof File && !file.size) data.delete("attachment");
     try {
@@ -481,6 +482,7 @@ const mountProviderSurface = ({ app, api }) => {
       const noteInput = app.querySelector(`[data-provider-note="${orderId}"]`);
       const payload = {
         provider_status_code: order.formStatus,
+        expected_assignment_id: order.provider_assignment_id,
         delivery_fee_amount: parseAmount(feeInput?.value),
         note: noteInput?.value?.trim() || null,
       };
@@ -640,6 +642,7 @@ const mountPickupSurface = ({ app, api }) => {
       }
       try {
         await api.post(`/pickup-workspace/orders/${state.lookup.id}/collect`, {
+          expected_attempt: state.lookup.attempt_number,
           note: buildPickupCollectionNote({
             pickupName: state.pickupName,
             releasedBy: state.user.name,

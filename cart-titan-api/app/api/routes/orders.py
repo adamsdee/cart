@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.fulfillment_attempts import require_current_attempt
+
 import logging
 from datetime import date
 from time import perf_counter
@@ -294,6 +296,7 @@ def order_mark_picked(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("order.pack.mark")),
 ) -> WorkflowMutationResponse:
+    require_current_attempt(db, order_operation_id, payload.expected_attempt)
     mark_picked(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
     return WorkflowMutationResponse(status="picked", order_operation_id=order_operation_id)
 
@@ -305,6 +308,7 @@ def order_send_to_qc_legacy_alias(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("order.pack.mark")),
 ) -> WorkflowMutationResponse:
+    require_current_attempt(db, order_operation_id, payload.expected_attempt)
     mark_picked(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
     return WorkflowMutationResponse(status="picked", order_operation_id=order_operation_id)
 
@@ -316,6 +320,7 @@ def order_mark_ready(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("qc.perform")),
 ) -> WorkflowMutationResponse:
+    require_current_attempt(db, order_operation_id, payload.expected_attempt)
     mark_ready(
         db,
         auth=auth,
@@ -333,6 +338,7 @@ def order_return_for_rework(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("qc.perform")),
 ) -> WorkflowMutationResponse:
+    require_current_attempt(db, order_operation_id, payload.expected_attempt)
     return_for_rework(
         db,
         auth=auth,
@@ -350,6 +356,7 @@ def order_override_status(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("order.status.override")),
 ) -> WorkflowMutationResponse:
+    require_current_attempt(db, order_operation_id, payload.expected_attempt)
     override_order_status(
         db,
         auth=auth,

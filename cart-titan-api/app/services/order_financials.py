@@ -215,7 +215,8 @@ def physical_outcome(db, order):
     """Recover only recorded physical/cancellation outcomes, never from money."""
     events = list(db.scalars(select(FulfillmentEvent).where(
         FulfillmentEvent.order_operation_id == order.id).order_by(FulfillmentEvent.occurred_at.desc())))
-    for event in events:
+    from app.services.fulfillment_attempts import current_events
+    for event in current_events(order, events):
         if event.event_type in {"provider_status_updated", "pickup_completed", "returned_parcel_received", "stock_resolution_applied"}:
             if event.to_status in PHYSICAL_OUTCOMES:
                 return event.to_status

@@ -7,11 +7,14 @@ it("saves optional fields and an attachment separately, using a repeat-safe atte
   const writes: FormData[] = [];
   const fetcher = vi.fn(async (_url: string, options?: RequestInit) => {
     if (options?.method === "POST") { writes.push(options.body as FormData); return new Response(JSON.stringify({ detail: "Storage temporarily unavailable" }), { status: 503 }); }
-    return new Response(JSON.stringify({ assignment_id: "attempt-1", items: [] }));
+    return new Response(JSON.stringify({ assignment_id: "attempt-1", attempt_number: 1, items: [] }));
   });
   vi.stubGlobal("fetch", fetcher);
-  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><OptionalDeliveryDetails orderId="order-1" canCapture /></QueryClientProvider>);
-  fireEvent.click(await screen.findByText("Add delivery details (optional)"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><OptionalDeliveryDetails orderId="order-1" canCapture /></QueryClientProvider>);
+  await waitFor(() => expect(screen.getByText("Add delivery details (optional)")).toBeEnabled());
+  fireEvent.click(screen.getByText("Add delivery details (optional)"));
+  client.setQueryData(["orders", "order-1", "delivery-details"], { assignment_id: "attempt-2", attempt_number: 2, items: [] });
   const form = screen.getByRole("form", { name: "Optional delivery details" });
   expect(form.querySelectorAll("[required]")).toHaveLength(0);
   fireEvent.change(screen.getByLabelText("Rider name (optional)"), { target: { value: "Example rider" } });
@@ -21,6 +24,7 @@ it("saves optional fields and an attachment separately, using a repeat-safe atte
   await screen.findByRole("alert");
   expect(writes[0].get("rider_name")).toBe("Example rider");
   expect(writes[0].get("expected_assignment_id")).toBe("attempt-1");
+  expect(writes[0].get("expected_attempt")).toBe("1");
   expect(screen.getByLabelText("Rider name (optional)")).toHaveValue("Example rider");
   fireEvent.click(screen.getByText("Save available details"));
   await waitFor(() => expect(writes).toHaveLength(2));

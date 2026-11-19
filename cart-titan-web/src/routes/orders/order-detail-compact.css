@@ -38,14 +38,13 @@
 
 .ct-optional-delivery-details { border-top: 1px solid #e5e5e5; padding-top: 16px; margin-top: 16px; }
 .ct-optional-delivery-details h4 { margin: 0; font-size: 14px; }
-.ct-optional-delivery-details fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ct-optional-delivery-details fieldset, .ct-order-follow-up fieldset, .ct-return-journey fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .ct-optional-delivery-details input[type=file] { max-width: 100%; }
 .ct-optional-delivery-details summary { cursor: pointer; padding: 8px 0; }
 
 .ct-order-follow-up { margin-top: 16px; }
 .ct-follow-up-heading { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .ct-follow-up-heading h3 { margin: 0; }
-.ct-order-follow-up fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .ct-order-follow-up summary { cursor: pointer; padding: 8px 0; }
 .ct-follow-up-filters { display: flex; gap: 8px; flex-wrap: wrap; }
 .ct-follow-up-list { background: #fff; border: 1px solid #e5e5e5; border-radius: 8px; overflow: hidden; }
@@ -62,3 +61,17 @@
 .ct-follow-up-table-head { background: #fafafa; font-weight: 500; }
 .ct-follow-up-mobile-label { display: none; }
 @media (max-width: 900px) { .ct-follow-up-table-head { display: none; } .ct-follow-up-mobile-label { display: block; color: #525252; font-size: 12px; } }
+
+.ct-return-journey { display: flex; flex-direction: column; gap: 14px; font-size: 14px; line-height: 1.6; }
+.ct-return-journey h3 { margin: 0; }
+.ct-return-journey .hero-actions { flex-wrap: wrap; }
+.ct-return-check { display: flex !important; flex-direction: row !important; align-items: flex-start; gap: 8px; }
+.ct-return-check input { width: auto !important; margin-top: 4px; }
+.ct-return-counts { display: flex; flex-direction: column; gap: 10px; }
+.ct-return-counts > div { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px; border: 1px solid var(--ct-line, #e5e5e5); border-radius: 8px; }
+.ct-return-counts > div > strong { flex-basis: 100%; overflow-wrap: anywhere; }
+.ct-return-counts label { flex: 1 1 140px; min-width: 0; }
+.ct-return-journey .ct-detail-note { overflow-wrap: anywhere; }
+
+.ct-return-review { color: #854d0e; background: #fffbeb; border: 1px solid #e5e5e5; border-radius: 8px; padding: 12px; margin: 0; font-size: 14px; line-height: 1.6; }
+.ct-return-journey summary { cursor: pointer; padding: 8px 0; }
