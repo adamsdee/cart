@@ -263,6 +263,7 @@ export type OrderDetail = {
   delivery_postcode?: string | null;
   delivery_country?: string | null;
   current_status: string;
+  print_block_reason?: string | null;
   payment_state: string;
   refund_summary?: RefundSummary | null;
   fulfilment_status?: string | null;

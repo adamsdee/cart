@@ -183,6 +183,16 @@ def order_detail(
     return get_order_detail(db, order_operation_id)
 
 
+@router.get("/{order_operation_id}/blockers")
+def order_blockers(
+    order_operation_id: UUID,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_permission("order.read")),
+) -> dict:
+    from app.services.order_blockers import get_order_blockers
+    return get_order_blockers(db, auth, order_operation_id)
+
+
 @router.get("/{order_operation_id}/timeline", response_model=list[TimelineEntry])
 def order_timeline(
     order_operation_id: UUID,

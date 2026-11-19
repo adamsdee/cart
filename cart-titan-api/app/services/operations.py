@@ -1300,6 +1300,7 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
         current_status=operation.current_status,
         payment_state=operation.payment_state,
         refund_summary=refund_summary(context),
+        print_block_reason=print_block_reason(context),
         fulfilment_status=_fulfilment_status(db, context, pickup_events),
         fulfilment_on_hold=operation.current_status not in {"delivered", "pickup_completed", "cancelled_complete", "returned_complete"}
             and (any(row.current_status not in {"closed", "rejected"} for row in context.resolutions)
@@ -1805,24 +1806,36 @@ def retry_customer_comm(db: Session, *, auth: AuthContext, order_operation_id: U
     db.commit()
 
 
+def require_printable_order(context: OrderOperationContext) -> None:
+    classified = classify_order_bucket(context)
+    has_printed_before = bool(context.print_batch_ids)
+    can_reprint = has_printed_before and context.operation.current_status not in TERMINAL_ORDER_STATUSES
+    can_late_print = (
+        not has_printed_before
+        and context.operation.current_status in PRINTABLE_PROGRESS_STATUSES
+        and context.operation.current_status not in TERMINAL_ORDER_STATUSES
+    )
+    if classified.bucket != "needs_printing" and not can_reprint and not can_late_print:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="only needs-printing orders can be printed")
+    if classified.bucket == "needs_printing" and classified.blocked_reason:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=classified.blocked_reason)
+    _require_actionable(context.operation)
+    _require_printable_commercial_snapshot(context)
+
+
+def print_block_reason(context: OrderOperationContext) -> str | None:
+    try:
+        require_printable_order(context)
+    except HTTPException as exc:
+        return str(exc.detail)
+    return None
+
+
 def create_print_batch_for_orders(db: Session, *, auth: AuthContext, order_operation_ids: list[UUID], note: str | None = None) -> UUID:
     contexts = _require_operations(db, order_operation_ids)
     had_print_batch = {context.operation.id: bool(context.print_batch_ids) for context in contexts}
     for context in contexts:
-        classified = classify_order_bucket(context)
-        has_printed_before = had_print_batch[context.operation.id]
-        can_reprint = has_printed_before and context.operation.current_status not in TERMINAL_ORDER_STATUSES
-        can_late_print = (
-            not has_printed_before
-            and context.operation.current_status in PRINTABLE_PROGRESS_STATUSES
-            and context.operation.current_status not in TERMINAL_ORDER_STATUSES
-        )
-        if classified.bucket != "needs_printing" and not can_reprint and not can_late_print:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="only needs-printing orders can be printed")
-        if classified.bucket == "needs_printing" and classified.blocked_reason:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=classified.blocked_reason)
-        _require_actionable(context.operation)
-        _require_printable_commercial_snapshot(context)
+        require_printable_order(context)
 
     is_reprint_run = all(context.print_batch_ids for context in contexts)
     batch = PrintBatch(
@@ -2728,8 +2741,11 @@ def classify_order_bucket(context: OrderOperationContext) -> ClassifiedOperation
     blocked_reason = _delivery_mapping_blocked_reason(operation)
     if blocked_reason and _has_printing_commercial_clearance(operation):
         return ClassifiedOperation("needs_reconciliation", blocked_reason)
-    if not _has_approved_zero_value_exception(operation) and (not operation.is_actionable or operation.payment_state != "cleared"):
-        blocked_reason = "This order cannot move forward because payment is still on hold."
+    if not _has_approved_zero_value_exception(operation):
+        if operation.payment_state != "cleared":
+            blocked_reason = "This order cannot move forward because payment is still on hold."
+        elif not operation.is_actionable:
+            blocked_reason = "Operational hold: confirm the reason and next action with the Logistics lead"
     return ClassifiedOperation("needs_printing", blocked_reason)
 
 
@@ -3976,12 +3992,16 @@ def _require_actionable(operation: OrderOperation) -> None:
         ResolutionCase.current_status.notin_(("closed", "rejected")),
     ).limit(1)):
         raise HTTPException(409, "Resolve the open order case before continuing")
+    if operation.current_status == "needs_resolution":
+        raise HTTPException(409, "Operational hold: confirm the reason and next action with the Logistics lead")
     if operation.current_status == "needs_reconciliation":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_reconciliation_blocked_reason(operation))
     if _has_approved_zero_value_exception(operation) and operation.is_actionable:
         return
-    if not operation.is_actionable or operation.payment_state != "cleared":
+    if operation.payment_state != "cleared":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="payment is still on hold")
+    if not operation.is_actionable:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Operational hold: confirm the reason and next action with the Logistics lead")
 
 
 def _require_printable_commercial_snapshot(context: OrderOperationContext) -> None:

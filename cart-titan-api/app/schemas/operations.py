@@ -266,6 +266,7 @@ class OrderDetailResponse(BaseModel):
     delivery_country: str | None = None
     same_day_policy_version_used: UUID | None = None
     current_status: str
+    print_block_reason: str | None = None
     payment_state: str
     refund_summary: dict | None = None
     fulfilment_status: str | None = None
