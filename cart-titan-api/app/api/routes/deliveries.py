@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.fulfillment_attempts import require_current_attempt
+
 from datetime import date
 from uuid import UUID
 
@@ -145,6 +147,7 @@ def delivery_assign_provider(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("provider.assign")),
 ) -> WorkflowMutationResponse:
+    require_current_attempt(db, order_operation_id, payload.expected_attempt)
     assignment_id = assign_provider(
         db,
         auth=auth,
@@ -164,6 +167,7 @@ def delivery_record_handover(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("handover.record")),
 ) -> WorkflowMutationResponse:
+    require_current_attempt(db, order_operation_id, payload.expected_attempt)
     handover_id = record_handover(
         db,
         auth=auth,
@@ -225,6 +229,7 @@ def pickup_notification(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("pickup.notification.send")),
 ) -> WorkflowMutationResponse:
+    require_current_attempt(db, order_operation_id, payload.expected_attempt)
     send_pickup_ready_notification(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
     return WorkflowMutationResponse(status="pickup_ready_email_requested", order_operation_id=order_operation_id)
 
@@ -236,6 +241,7 @@ def pickup_arrival(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("handover.record")),
 ) -> WorkflowMutationResponse:
+    require_current_attempt(db, order_operation_id, payload.expected_attempt)
     record_pickup_arrival(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
     return WorkflowMutationResponse(status="pickup_arrived_at_location", order_operation_id=order_operation_id)
 
@@ -247,6 +253,7 @@ def locker_deposit(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("handover.record")),
 ) -> WorkflowMutationResponse:
+    require_current_attempt(db, order_operation_id, payload.expected_attempt)
     record_locker_deposit(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
     return WorkflowMutationResponse(status="locker_deposited", order_operation_id=order_operation_id)
 
@@ -258,6 +265,7 @@ def fez_locker_submit(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("provider.assign")),
 ) -> FezLockerSubmissionResponse:
+    require_current_attempt(db, order_operation_id, payload.expected_attempt)
     if not can_access_logistics_workspace(auth):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="forbidden")
     result = submit_fez_locker_order(db, order_operation_id=order_operation_id, actor_ref=auth.email)
@@ -285,6 +293,7 @@ def pickup_collect(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("pickup.collection.record")),
 ) -> WorkflowMutationResponse:
+    require_current_attempt(db, order_operation_id, payload.expected_attempt)
     mark_collected(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
     return WorkflowMutationResponse(status="pickup_completed", order_operation_id=order_operation_id)
 
@@ -296,5 +305,6 @@ def pickup_complete(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("pickup.collection.record")),
 ) -> WorkflowMutationResponse:
+    require_current_attempt(db, order_operation_id, payload.expected_attempt)
     mark_collected(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
     return WorkflowMutationResponse(status="pickup_completed", order_operation_id=order_operation_id)

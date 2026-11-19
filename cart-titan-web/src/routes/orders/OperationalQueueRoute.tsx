@@ -360,7 +360,10 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   });
 
   const quickPickMutation = useMutation({
-    mutationFn: (orderOperationId: string) => postJson(`/orders/${orderOperationId}/mark-picked`, { note: "Marked picked from quick scan lane" }),
+    mutationFn: async (orderOperationId: string) => {
+      const snapshot = await api<{ attempt_number?: number }>(`/orders/${orderOperationId}`);
+      return postJson(`/orders/${orderOperationId}/mark-picked`, { note: "Marked picked from quick scan lane", expected_attempt: snapshot.attempt_number });
+    },
     onSuccess: async (_data, orderOperationId) => {
       setQuickPickFeedback(`Marked ${orderOperationId.slice(0, 8)} as picked.`);
       await queryClient.invalidateQueries({ queryKey: [config.queryKey] });

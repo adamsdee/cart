@@ -1,21 +1,11 @@
-from typing import Literal
 from uuid import UUID
 from fastapi import APIRouter, Depends, Query
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 from app.api.dependencies import get_db, require_permission
 from app.services.token_auth import AuthContext
 from app.services import logistics_followups as service
 
-class FollowUpRequest(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    request_id: UUID
-    expected_revision: int = Field(ge=0)
-    owner_user_id: int | None = Field(default=None, gt=0)
-    next_action: str = Field(min_length=1, max_length=1000)
-    follow_up_at: AwareDatetime | None = None
-    state: Literal['open','resolved'] = 'open'
-    note: str | None = Field(default=None, max_length=1000)
+from app.schemas.logistics_followups import FollowUpRequest
 
 router = APIRouter(tags=['logistics-follow-ups'])
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.fulfillment_attempts import require_current_attempt
+
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
@@ -44,6 +46,7 @@ def provider_workspace_status_update(
         auth=auth,
         order_operation_id=order_operation_id,
         provider_status_code=payload.provider_status_code,
+        expected_assignment_id=payload.expected_assignment_id,
         delivery_fee_amount=payload.delivery_fee_amount,
         note=payload.note,
     )
@@ -66,5 +69,6 @@ def pickup_workspace_collect(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_permission("pickup.collection.record")),
 ) -> WorkflowMutationResponse:
+    require_current_attempt(db, order_operation_id, payload.expected_attempt)
     mark_collected(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
     return WorkflowMutationResponse(status="pickup_collected", order_operation_id=order_operation_id)
