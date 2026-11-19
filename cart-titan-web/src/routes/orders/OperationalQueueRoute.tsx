@@ -495,6 +495,7 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
                 Export selected{selectedRows.length ? ` (${selectedRows.length})` : ""}
               </button>
             ) : null}
+            {kind === "logistics" ? <button type="button" className="dub-button dub-button-outline" onClick={() => navigate("/follow-ups")}>Follow-ups</button> : null}
             <BatchMoreActionsDropdown
               rows={selectedRows}
               actions={batchActions}
