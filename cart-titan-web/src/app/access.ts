@@ -1,6 +1,7 @@
 import type { AuthUser } from "../shared/api/types";
 
 export type RouteKey =
+  | "followUps"
   | "overview"
   | "orders"
   | "logistics"
@@ -62,6 +63,7 @@ export const routes: RouteDefinition[] = [
   },
   { key: "settings", label: "Settings", path: "/settings", nav: false, canAccess: (user) => canManageSettings(user) },
   { key: "diagnostics", label: "Diagnostics", path: "/diagnostics", nav: false, canAccess: (user) => hasPermission(user, "view_cart_titan_diagnostics") },
+  { key: "followUps", label: "Follow-ups", path: "/follow-ups", nav: false, canAccess: (user) => hasPermission(user, "order.read") },
 ];
 
 export const routeByPath = new Map(routes.map((route) => [route.path, route]));

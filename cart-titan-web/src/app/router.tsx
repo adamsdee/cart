@@ -4,6 +4,7 @@ import { OverviewPage } from "../routes/overview/OverviewPage";
 import { OrderDetailPage } from "../routes/orders/OrderDetailPage";
 import { OrdersPage } from "../routes/orders/OrdersPage";
 import { NewDeliveryPage } from "../routes/logistics/NewDeliveryPage";
+import { FollowUpsPage } from "../routes/logistics/FollowUpsPage";
 import { LogisticsPage } from "../routes/logistics/LogisticsPage";
 import { FinanceReviewPage } from "../routes/finance-review/FinanceReviewPage";
 import { ExportsPage } from "../routes/exports/ExportsPage";
@@ -22,6 +23,7 @@ export const router = createBrowserRouter([
       { path: "orders", element: <OrdersPage /> },
       { path: "orders/:orderId", element: <OrderDetailPage routeKind="orders" /> },
       { path: "logistics", element: <LogisticsPage /> },
+      { path: "follow-ups", element: <FollowUpsPage /> },
       { path: "logistics/new", element: <NewDeliveryPage /> },
       { path: "logistics/:orderId", element: <OrderDetailPage routeKind="logistics" /> },
       { path: "productivity", element: <ProductivityPage /> },

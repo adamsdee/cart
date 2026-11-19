@@ -11,7 +11,7 @@ const user = (permissions: string[], role_codes: string[] = []): AuthUser => ({
 });
 
 describe("Cart Titan route access manifest", () => {
-  it("keeps the production URL inventory stable", () => {
+  it("preserves existing URLs and adds the scoped follow-up view", () => {
     expect(routes.map((route) => route.path)).toEqual([
       "/",
       "/orders",
@@ -23,6 +23,7 @@ describe("Cart Titan route access manifest", () => {
       "/customer-comms",
       "/settings",
       "/diagnostics",
+      "/follow-ups",
     ]);
   });
 
