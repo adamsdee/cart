@@ -6,6 +6,7 @@ type PrintableOrder = {
   id: string;
   external_order_ref?: string;
   blocked_reason?: string | null;
+  print_block_reason?: string | null;
   current_status?: string | null;
   is_actionable?: boolean;
   payment_state?: string | null;
@@ -29,11 +30,12 @@ const terminalStatuses = new Set(["completed", "delivered", "pickup_completed", 
 
 export const getPrintBlockReason = (order?: PrintableOrder | null) => {
   if (!order) return "";
+  if (order.print_block_reason !== undefined) return order.print_block_reason || "";
   if (order.blocked_reason) return String(order.blocked_reason);
   const status = String(order.current_status || "").toLowerCase();
   const printCount = order.print_batch_ids?.length || order.print_batch_count || 0;
   if (status === "finance_review") return "Only finance can complete the next step on this order.";
-  if (status === "needs_resolution") return "Resolve the open order case before printing.";
+  if (status === "needs_resolution") return "This order is on hold. Check its blockers and order history before printing.";
   if (status === "delivery_exception") return "Resolve the delivery exception before printing.";
   if (terminalStatuses.has(status)) return "Closed orders cannot be printed.";
   if (order.is_actionable === false || (order.payment_state && order.payment_state !== "cleared")) {
