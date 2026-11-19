@@ -25,7 +25,10 @@ from app.api.routes.stock_resolutions import router as stock_resolutions_router
 
 from app.api.routes.delivery_evidence import router as delivery_evidence_router
 
+from app.api.routes.logistics_followups import router as logistics_followups_router
+
 router = APIRouter()
+router.include_router(logistics_followups_router)
 router.include_router(delivery_evidence_router)
 router.include_router(bulk_workflow_router)
 router.include_router(stock_resolutions_router)

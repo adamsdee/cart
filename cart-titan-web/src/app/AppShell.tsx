@@ -27,6 +27,7 @@ import type { OverviewResponse } from "../shared/api/types";
 type SidebarState = "expanded" | "icon";
 
 const routeIcons = {
+  followUps: Truck,
   overview: Home,
   orders: Boxes,
   logistics: Truck,
@@ -182,6 +183,7 @@ export const AppShell = () => {
   const businessName = "BuyBetter";
   const breadcrumbs = breadcrumbsForPath(location.pathname, businessName);
   const navCountByRoute = {
+    followUps: undefined,
     overview: undefined,
     orders: overviewQuery.data?.ready_to_pack,
     logistics: overviewQuery.data?.ready,
