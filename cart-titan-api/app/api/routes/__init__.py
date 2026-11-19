@@ -1,3 +1,4 @@
+from app.api.routes.logistics_reporting import router as logistics_reporting_router
 from fastapi import APIRouter
 
 from app.api.routes.auth import router as auth_router
@@ -54,3 +55,5 @@ router.include_router(settlements_router)
 router.include_router(storefront_router)
 router.include_router(workspaces_router)
 router.include_router(health_router)
+
+router.include_router(logistics_reporting_router)
