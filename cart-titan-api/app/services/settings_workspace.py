@@ -613,6 +613,8 @@ def _supports_interstate_option(provider) -> bool:
 def get_interstate_option_meta(db: Session) -> dict:
     return {
         "store_options": list(STORE_OPTIONS),
+        "base_rate_keys": [{"store_code": row["store_code"], "area_code": row["area_code"]} for row in interstate_rate_seeds()],
+        "carrier_rate_prefix": INTERSTATE_PROVIDER_PREFIX,
         "provider_options": [{"value": row.provider_code, "label": row.provider_name}
                              for row in list_providers(db)
                              if row.provider_code not in {"abc", "fez", "fez_interstate"} and _supports_interstate_option(row)],
