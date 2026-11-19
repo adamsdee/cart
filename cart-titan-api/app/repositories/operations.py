@@ -6,6 +6,7 @@ from uuid import UUID
 
 from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
+from app.services.fulfillment_attempts import current_rows
 
 from app.models.operations import (
     FulfillmentEvent,
@@ -139,13 +140,13 @@ def get_order_operation_context(db: Session, order_operation_id: UUID) -> OrderO
     return OrderOperationContext(
         operation=operation,
         lines=lines,
-        assignments=assignments,
-        provider_updates=provider_updates,
-        quality_checks=quality_checks,
-        handovers=handovers,
+        assignments=current_rows(operation, assignments, "assigned_at"),
+        provider_updates=current_rows(operation, provider_updates, "submitted_at"),
+        quality_checks=current_rows(operation, quality_checks, "checked_at"),
+        handovers=current_rows(operation, handovers, "handed_over_at"),
         resolutions=resolutions,
         payment_snapshots=payment_snapshots,
-        provider_order_submissions=provider_order_submissions,
+        provider_order_submissions=current_rows(operation, provider_order_submissions, "submitted_at"),
         print_batch_ids=print_batch_ids,
         resolution_effects=list(db.scalars(select(ResolutionExecutionEffect).join(ResolutionCase).where(
             ResolutionCase.order_operation_id == order_operation_id))),
@@ -240,13 +241,13 @@ def list_contexts_for_operations(db: Session, operations: list[OrderOperation]) 
         operation.id: OrderOperationContext(
             operation=operation,
             lines=lines_by_id[operation.id],
-            assignments=assignments_by_id[operation.id],
-            provider_updates=provider_updates_by_id[operation.id],
-            quality_checks=quality_checks_by_id[operation.id],
-            handovers=handovers_by_id[operation.id],
+            assignments=current_rows(operation, assignments_by_id[operation.id], "assigned_at"),
+            provider_updates=current_rows(operation, provider_updates_by_id[operation.id], "submitted_at"),
+            quality_checks=current_rows(operation, quality_checks_by_id[operation.id], "checked_at"),
+            handovers=current_rows(operation, handovers_by_id[operation.id], "handed_over_at"),
             resolutions=resolutions_by_id[operation.id],
             payment_snapshots=payment_by_id[operation.id],
-            provider_order_submissions=provider_order_submissions_by_id[operation.id],
+            provider_order_submissions=current_rows(operation, provider_order_submissions_by_id[operation.id], "submitted_at"),
             print_batch_ids=print_batch_ids_by_id[operation.id],
             resolution_effects=effects_by_id[operation.id],
             financial_receipts=receipts_by_id[operation.id],

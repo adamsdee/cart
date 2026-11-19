@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from app.services.fulfillment_attempts import current_events
+
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -1051,6 +1053,7 @@ def list_provider_workspace_orders(db: Session, *, auth: AuthContext) -> Provide
                 current_status=context.operation.current_status,
                 latest_provider_code=latest_assignment.provider_code,
                 provider_assignment_id=latest_assignment.id,
+                attempt_number=operation.attempt_number,
                 provider_instruction=latest_assignment.note,
                 actual_delivery_cost_amount=latest_assignment.actual_delivery_cost_amount,
             )
@@ -1066,13 +1069,16 @@ def submit_provider_workspace_update(
     provider_status_code: str,
     delivery_fee_amount: Decimal | None,
     note: str | None,
+    expected_assignment_id: UUID | None = None,
 ) -> UUID:
-    context = _require_operation_context(db, order_operation_id)
+    context = _require_operation_context(db, order_operation_id, lock=True)
     if not auth.provider_code:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="provider account is not linked")
     assignment = next((candidate for candidate in context.assignments if candidate.provider_code == auth.provider_code), None)
     if assignment is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="order is not assigned to this provider")
+    if (expected_assignment_id is not None and expected_assignment_id != assignment.id) or (context.operation.attempt_started_at is not None and expected_assignment_id is None):
+        raise HTTPException(409, "The delivery attempt changed. Refresh before sending this status.")
     if not context.handovers:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="handover must be recorded before provider updates")
 
@@ -1112,7 +1118,7 @@ def lookup_pickup_workspace_order(db: Session, *, order_reference: str) -> Picku
     context = _require_operation_context(db, operation.id)
     route = db.get(FulfillmentRoute, context.operation.route_code)
     _require_pickup_order(context.operation, route)
-    events = list_fulfillment_events(db, context.operation.id)
+    events = current_events(context.operation, list_fulfillment_events(db, context.operation.id))
     pickup_completed_event = next(
         (event for event in events if event.event_type in {"pickup_completed", "pickup_collected"}),
         None,
@@ -1121,6 +1127,7 @@ def lookup_pickup_workspace_order(db: Session, *, order_reference: str) -> Picku
         _require_pickup_available(context.operation, route, db)
     availability_state = "collected" if context.operation.current_status == "pickup_completed" else _pickup_availability_state(context.operation, route, events)
     return PickupWorkspaceLookupResponse(
+        attempt_number=context.operation.attempt_number,
         id=context.operation.id,
         external_order_ref=context.operation.external_order_ref,
         customer_name=context.operation.customer_name_snapshot,
@@ -1270,6 +1277,7 @@ def get_order_detail(db: Session, order_operation_id: UUID) -> OrderDetailRespon
     pickup_readiness_policy = _pickup_readiness_policy(operation, route) if _is_pickup_fulfillment_method(fulfillment_method_code) else None
     pickup_available = pickup_availability_state == "available"
     return OrderDetailResponse(
+        attempt_number=operation.attempt_number,
         id=operation.id,
         external_order_ref=operation.external_order_ref,
         storefront_code=operation.storefront_code,
@@ -1945,6 +1953,7 @@ def _require_independent_qc_actor(db: Session, *, context: OrderOperationContext
             FulfillmentEvent.order_operation_id == context.operation.id,
             FulfillmentEvent.event_type == "order_picked",
             func.lower(FulfillmentEvent.actor_ref) == actor,
+            *([FulfillmentEvent.occurred_at >= context.operation.attempt_started_at] if context.operation.attempt_started_at else []),
         )
         .limit(1)
     )
@@ -2174,6 +2183,7 @@ def open_resolution_case(
     request_reason_code: str | None,
     request_reason_note: str | None,
     financial_effect_mode: str | None,
+    commit: bool = True,
 ) -> UUID:
     context = _require_operation_context(db, order_operation_id, lock=True)
     if resolution_type not in {"cancellation", "refund", "replacement", "exchange", "redelivery"}:
@@ -2214,7 +2224,8 @@ def open_resolution_case(
         ),
     )
     _transition_operation(db, context.operation, "needs_resolution", "resolution_case_opened", auth.email, request_reason_note)
-    db.commit()
+    if commit:
+        db.commit()
     return row.id
 
 
@@ -2566,15 +2577,17 @@ def add_provider_status_update(
         ),
     )
     if mapped_internal_status in {"in_progress", "delivered", "delivery_exception", "returned"}:
-        _transition_operation(
-            db,
-            context.operation,
-            mapped_internal_status,
-            "provider_status_updated",
-            auth.email,
-            status_note,
-            actor_type="provider" if update_source_type != "internal_manual" else "user",
-        )
+        if context.operation.current_status in {"needs_resolution", "needs_reconciliation"}:
+            # Physical tracking does not release a commercial or Finance hold.
+            context.operation.latest_operational_event_at = datetime.now(UTC)
+            create_fulfillment_event(db, FulfillmentEvent(order_operation_id=order_operation_id,
+                event_type="provider_status_updated", from_status=context.operation.current_status,
+                to_status=mapped_internal_status, actor_type="provider" if update_source_type != "internal_manual" else "user",
+                actor_ref=auth.email, note=status_note))
+        else:
+            _transition_operation(
+                db, context.operation, mapped_internal_status, "provider_status_updated", auth.email, status_note,
+                actor_type="provider" if update_source_type != "internal_manual" else "user")
         if mapped_internal_status == "delivered":
             route = db.get(FulfillmentRoute, context.operation.route_code)
             provider = db.get(Provider, provider_code)
@@ -2639,7 +2652,7 @@ def record_pickup_arrival(db: Session, *, auth: AuthContext, order_operation_id:
     _require_actionable(context.operation)
     route = db.get(FulfillmentRoute, context.operation.route_code)
     _require_pickup_pending_availability(context.operation, route, expected_policy="arrival_required")
-    if any(event.event_type == "pickup_arrived_at_location" for event in list_fulfillment_events(db, order_operation_id)):
+    if any(event.event_type == "pickup_arrived_at_location" for event in current_events(context.operation, list_fulfillment_events(db, order_operation_id))):
         raise HTTPException(status_code=409, detail="this readiness step is already recorded")
     _record_pickup_availability_event(
         db,
@@ -2657,7 +2670,7 @@ def record_locker_deposit(db: Session, *, auth: AuthContext, order_operation_id:
     _require_actionable(context.operation)
     route = db.get(FulfillmentRoute, context.operation.route_code)
     _require_pickup_pending_availability(context.operation, route, expected_policy="deposit_required")
-    if any(event.event_type == "locker_deposited" for event in list_fulfillment_events(db, order_operation_id)):
+    if any(event.event_type == "locker_deposited" for event in current_events(context.operation, list_fulfillment_events(db, order_operation_id))):
         raise HTTPException(status_code=409, detail="this readiness step is already recorded")
     if context.operation.route_code == "abuja_fez_locker_pickup":
         raise HTTPException(status_code=409, detail="FEZ locker deposit is confirmed by the provider")
@@ -3872,6 +3885,8 @@ def _pickup_location_label(operation: OrderOperation, route: FulfillmentRoute | 
 
 
 def _pickup_readiness_policy(operation: OrderOperation, route: FulfillmentRoute | None) -> str:
+    if (getattr(operation, "fulfillment_override", None) or {}).get("kind") == "return_pickup":
+        return "arrival_required"
     route_policy = getattr(route, "pickup_readiness_policy", None) if route is not None else None
     if route_policy in PICKUP_READINESS_POLICIES:
         return str(route_policy)
@@ -3900,7 +3915,7 @@ def _pickup_availability_state(operation: OrderOperation, route: FulfillmentRout
     policy = _pickup_readiness_policy(operation, route)
     if policy == "immediate":
         return "available"
-    event_types = {event.event_type for event in events}
+    event_types = {event.event_type for event in current_events(operation, events)}
     if policy == "arrival_required":
         return "available" if "pickup_arrived_at_location" in event_types else "arrival_pending"
     if policy == "deposit_required":

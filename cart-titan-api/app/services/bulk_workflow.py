@@ -20,6 +20,7 @@ from app.repositories.providers import list_providers
 from app.schemas.bulk_workflow import ActionRequest
 from app.services import operations as ops
 from app.services.token_auth import AuthContext
+from app.services.fulfillment_attempts import current_events
 
 PERMISSIONS = {
     'picked': 'order.pack.mark', 'ready': 'qc.perform', 'rework': 'qc.perform',
@@ -39,7 +40,7 @@ def eligibility(db: Session, auth: AuthContext, ids: list[UUID]) -> dict:
     events = defaultdict(list)
     for event in db.scalars(select(FulfillmentEvent).where(FulfillmentEvent.order_operation_id.in_(ids))):
         events[event.order_operation_id].append(event)
-    picked = {oid for oid, rows in events.items() if any(e.event_type == 'order_picked' and (e.actor_ref or '').casefold() == auth.email.casefold() for e in rows)}
+    picked = {oid for oid, rows in events.items() if any(e.event_type == 'order_picked' and (e.actor_ref or '').casefold() == auth.email.casefold() for e in current_events(contexts[oid].operation, rows))}
     items = []
     for order in orders:
         context = contexts[order.id]
