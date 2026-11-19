@@ -446,6 +446,8 @@ class OrderOperation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     odoo_delivery_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
     active_attempt_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
     attempt_number: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    attempt_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fulfillment_override: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class OrderOperationLine(UUIDPrimaryKeyMixin, TimestampMixin, Base):

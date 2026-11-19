@@ -36,7 +36,7 @@ import { OptionalDeliveryDetails } from "./OptionalDeliveryDetails";
 import { OrderFollowUp } from "./OrderFollowUp";
 import { OrderBlockers } from "./OrderBlockers";
 import { FreeGoodsApproval } from "./FreeGoodsApproval";
-import { ReturnReceipt } from "./ReturnReceipt";
+import { ReturnJourney } from "./ReturnJourney";
 import { MarkPending, StockResolutionPanel, ResolutionHistoryPanel } from "./StockResolution";
 import { Waybill } from "./Waybill";
 import { FezBookingStatus } from "./FezBookingStatus";
@@ -141,6 +141,12 @@ const sourceReconciliationReasonLabels: Record<string, string> = {
 };
 
 const timelineNote = (event: TimelineEntry, options: { sourceReconciliationResolved?: boolean } = {}) => {
+  if (event.event_type === "return_journey_saved" && event.note) {
+    try {
+      const change = JSON.parse(event.note);
+      return `Attempt ${change.expected_attempt}: ${titleCase(change.action)}. ${change.reason || ""}${change.next_attempt ? ` Next attempt: ${change.next_attempt}.` : ""}`;
+    } catch { return "Return action recorded. Review the return history."; }
+  }
   if (event.event_type !== "source_reconciliation_required" || !event.note) return event.note || "";
   const parts = event.note.split(",").map((part) => part.trim()).filter(Boolean);
   const note =
@@ -418,7 +424,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const can = (permission: string) => hasPermission(user, permission);
   const canFinance = can("payment_verification.review") || can("refund.approve");
   const canUseFinanceLane = canFinanceLane(user);
-  const postAction = (path: string, payload?: unknown) => actionMutation.mutate({ path, payload });
+  const postAction = (path: string, payload?: unknown) => actionMutation.mutate({ path, payload: payload && typeof payload === "object" && !Array.isArray(payload) ? { ...payload, expected_attempt: detailQuery.data?.attempt_number } : payload });
   const latestPayment = detail.payment_snapshots?.[0] || null;
   const timeline = timelineQuery.data || [];
   const comms = commsQuery.data;
@@ -711,7 +717,6 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
       {detail.woo_fulfillment_sync ? <div className="ct-detail-note"><strong>Woo status: {detail.woo_fulfillment_sync.status === "updated" ? "Updated" : detail.woo_fulfillment_sync.status === "needs_attention" ? "Needs attention" : "Pending"}</strong><p>{titleCase(detail.woo_fulfillment_sync.target_status)}{detail.woo_fulfillment_sync.last_error ? ` · ${detail.woo_fulfillment_sync.last_error}` : ""}</p>{["needs_attention", "retrying"].includes(detail.woo_fulfillment_sync.status) && (can("provider_status.update") || can("pickup.collection.record")) ? <button type="button" className="dub-button dub-button-outline" disabled={actionMutation.isPending} onClick={() => postAction(`/deliveries/${detail.id}/retry-woo-sync`, {})}>Retry Woo update</button> : null}</div> : null}
       {detail.shopify_fulfillment_sync ? <div className="ct-detail-note"><strong>Shopify status: {detail.shopify_fulfillment_sync.status === "updated" ? "Updated" : detail.shopify_fulfillment_sync.status === "needs_attention" ? "Needs attention" : "Pending"}</strong><p>{detail.shopify_fulfillment_sync.target_status === "completed" ? "Delivered" : "Shipped"}{detail.shopify_fulfillment_sync.last_error ? ` · ${detail.shopify_fulfillment_sync.last_error}` : ""}</p>{["needs_attention", "retrying"].includes(detail.shopify_fulfillment_sync.status) && (can("provider_status.update") || can("pickup.collection.record")) ? <button type="button" className="dub-button dub-button-outline" disabled={actionMutation.isPending} onClick={() => postAction(`/deliveries/${detail.id}/retry-shopify-sync`, {})}>Retry Shopify update</button> : null}</div> : null}
       {isDeliveryOrder ? <OptionalDeliveryDetails key={`delivery-details:${detail.id}`} orderId={detail.id} canCapture={can("proof.capture")} /> : null}
-      <ReturnReceipt orderId={detail.id} available={Boolean(detail.can_receive_return) && can("provider_status.update")} />
       <Waybill key={detail.id} orderId={detail.id} assignment={detail.assignments?.[0]} canEdit={can("provider.assign") || can("provider_status.update")} />
       <FezBookingStatus reconcile={can("provider.assign") && routeKind === "logistics" ? (reference, note) => postAction(`/deliveries/${detail.id}/fez-locker/reconcile`, { provider_reference: reference, note }) : undefined} detail={detail} refresh={() => { void detailQuery.refetch(); }} submit={can("provider.assign") && routeKind === "logistics" ? () => postAction(`/deliveries/${detail.id}/fez-locker/submit`, { note: "Manual FEZ booking requested from order detail" }) : undefined} busy={actionMutation.isPending || detailQuery.isFetching} />
     </section>
@@ -1002,7 +1007,7 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
       }}><a className="is-active" href="#sec-workflow"><Activity size={14} />Workflow</a><a href="#sec-items"><Package size={14} />Items</a><a href="#sec-payment"><CreditCard size={14} />Payment</a><a href="#sec-comms"><Mail size={14} />Customer comms</a><a href="#sec-feedback"><MessageSquare size={14} />Feedback</a><a href="#sec-finance"><ShieldCheck size={14} />Finance review</a><a href="#sec-customer"><UserRound size={14} />Customer</a><a href="#sec-slip"><FileText size={14} />Packing slip</a><a href="#sec-fulfillment"><MapPin size={14} />Fulfillment</a><a href="#sec-audit"><History size={14} />Audit history</a></nav> : null}
       <div className={variant === "page" ? "ct-order-detail-page-body" : "ct-order-drawer-scroll"}>
         <main className="ct-order-detail-main">
-          <div id="sec-workflow">{renderWorkflowCard()}<OrderBlockers orderId={orderId} version={detailQuery.dataUpdatedAt} source={sourceTruth} /><OrderFollowUp key={`follow-up:${detail.id}`} orderId={orderId} /><FreeGoodsApproval detail={detail} canApprove={can("zero_value_exception.approve")} busy={actionMutation.isPending} approve={(reason_code, note) => postAction(`/orders/${detail.id}/zero-value-exception/approve`, { reason_code, note })} /></div>
+          <div id="sec-workflow">{renderWorkflowCard()}<OrderBlockers orderId={orderId} version={detailQuery.dataUpdatedAt} source={sourceTruth} /><OrderFollowUp key={`follow-up:${detail.id}`} orderId={orderId} /><ReturnJourney key={`return:${detail.id}`} orderId={detail.id} status={detail.current_status} /><FreeGoodsApproval detail={detail} canApprove={can("zero_value_exception.approve")} busy={actionMutation.isPending} approve={(reason_code, note) => postAction(`/orders/${detail.id}/zero-value-exception/approve`, { reason_code, note })} /></div>
           <StockResolutionPanel detail={detail} canRecover={can("stock_resolution.recover")} canDecide={can("stock_resolution.decide")} canApprove={can("refund.approve")} />
           {(sourceMismatchReasons.length > 0 || detail.reconciliation_block_reasons.length > 0) ? renderSourceTruthSection() : null}
           <div id="sec-items">{renderItemsCard()}</div>

@@ -233,6 +233,7 @@ export type ResolutionHistory = {
 };
 
 export type OrderDetail = {
+  attempt_number?: number;
   can_receive_return?: boolean;
   woo_fulfillment_sync?: {target_status:string;status:string;attempt_count:number;last_error:string|null;acknowledged_at:string|null}|null;
   shopify_fulfillment_sync?: {target_status:string;status:string;attempt_count:number;last_error:string|null;acknowledged_at:string|null}|null;

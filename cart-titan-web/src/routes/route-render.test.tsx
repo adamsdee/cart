@@ -622,7 +622,7 @@ describe("route-owned Cart Titan frontend", () => {
   });
 
   it("keeps the header QC action wired to the backend route", async () => {
-    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, current_status: "picked", print_batch_ids: ["print-batch-1"] });
+    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, attempt_number: 2, current_status: "picked", print_batch_ids: ["print-batch-1"] });
     renderRoute("/orders");
 
     fireEvent.click(await screen.findByText("BB-100"));
@@ -634,6 +634,8 @@ describe("route-owned Cart Titan frontend", () => {
     await waitFor(() => {
       const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
       expect(calls.some((url) => url.endsWith(`/orders/${orderId}/mark-ready`))).toBe(true);
+      const call = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.find(([input]) => String(input).endsWith(`/orders/${orderId}/mark-ready`));
+      expect(JSON.parse(String(call?.[1].body)).expected_attempt).toBe(2);
     });
   });
 
@@ -655,7 +657,7 @@ describe("route-owned Cart Titan frontend", () => {
   });
 
   it("keeps queue date, service-level, order export, and quick-pick controls available", async () => {
-    installFetchMock(fullAccessUser, queueWithItem);
+    installFetchMock(fullAccessUser, queueWithItem, { ...orderDetail, attempt_number: 2 });
     renderRoute("/orders");
 
     expect(await screen.findByRole("button", { name: /Quick pick scan/i })).toBeInTheDocument();
@@ -677,6 +679,8 @@ describe("route-owned Cart Titan frontend", () => {
     await waitFor(() => {
       const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.map(([input]) => String(input));
       expect(calls.some((url) => url.endsWith(`/orders/${orderId}/mark-picked`))).toBe(true);
+      const call = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.find(([input]) => String(input).endsWith(`/orders/${orderId}/mark-picked`));
+      expect(JSON.parse(String(call?.[1].body)).expected_attempt).toBe(2);
     });
   });
 

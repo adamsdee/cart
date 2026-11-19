@@ -310,10 +310,11 @@ def _update_existing_operation_from_ymir(
     fulfillment_method_code = _text_or_none(payload.get("fulfillment_method_code"))
     pickup_location_code = _text_or_none(payload.get("pickup_location_code") or payload.get("locker_location_code"))
     pickup_location_label = _text_or_none(payload.get("pickup_location_label") or payload.get("locker_location_label"))
-    clear_pickup = checkout_mode == "delivery" and not mapping_reasons
+    preserve_operational_choice = bool(operation.fulfillment_override)
+    clear_pickup = checkout_mode == "delivery" and not mapping_reasons and not preserve_operational_choice
     if clear_pickup:
         pickup_location_code = pickup_location_label = None
-    if route_code and not mapping_reasons:
+    if route_code and not mapping_reasons and not preserve_operational_choice:
         _ensure_route(
             db,
             route_code=route_code,
@@ -324,15 +325,15 @@ def _update_existing_operation_from_ymir(
         if operation.route_code != route_code:
             operation.route_code = route_code
             updated = True
-    if not mapping_reasons and (pickup_location_code or clear_pickup) and operation.pickup_location_code != pickup_location_code:
+    if not preserve_operational_choice and not mapping_reasons and (pickup_location_code or clear_pickup) and operation.pickup_location_code != pickup_location_code:
         operation.pickup_location_code = pickup_location_code
         updated = True
-    if not mapping_reasons and (pickup_location_label or clear_pickup) and operation.pickup_location_label != pickup_location_label:
+    if not preserve_operational_choice and not mapping_reasons and (pickup_location_label or clear_pickup) and operation.pickup_location_label != pickup_location_label:
         operation.pickup_location_label = pickup_location_label
         updated = True
 
     service_level_code = canonical_service_level_code(payload.get("service_level_code"))
-    if service_level_code and operation.service_level_code != service_level_code:
+    if not preserve_operational_choice and service_level_code and operation.service_level_code != service_level_code:
         operation.service_level_code = service_level_code
         updated = True
     delivery_area_code = _text_or_none(payload.get("delivery_area_code"))
@@ -866,6 +867,8 @@ def _upsert_checkout_provider_assignment_from_ymir(
     payload: dict,
     occurred_at: datetime | None,
 ) -> bool:
+    if operation.attempt_started_at is not None:
+        return False
     quote = payload.get("quote_snapshot")
     option = quote.get("option") if isinstance(quote, dict) else None
     provider_code = (

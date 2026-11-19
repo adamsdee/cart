@@ -237,6 +237,7 @@ class PaymentSnapshotCreateRequest(BaseModel):
 
 
 class OrderDetailResponse(BaseModel):
+    attempt_number: int = 1
     id: UUID
     external_order_ref: str
     storefront_code: str
@@ -452,10 +453,12 @@ class PackingSlipPdfRequest(BaseModel):
 
 
 class StatusNoteRequest(BaseModel):
+    expected_attempt: int | None = Field(default=None, ge=1)
     note: str | None = None
 
 
 class PickupCompletionRequest(BaseModel):
+    expected_attempt: int | None = Field(default=None, ge=1)
     note: str | None = None
 
 
@@ -546,16 +549,19 @@ class PublicOrderFeedbackSubmitResponse(BaseModel):
 
 
 class QualityCheckRequest(BaseModel):
+    expected_attempt: int | None = Field(default=None, ge=1)
     qc_reason_code: str | None = None
     qc_note: str | None = None
 
 
 class StatusOverrideRequest(BaseModel):
+    expected_attempt: int | None = Field(default=None, ge=1)
     target_status: str
     note: str | None = None
 
 
 class ProviderAssignmentRequest(BaseModel):
+    expected_attempt: int | None = Field(default=None, ge=1)
     provider_code: str
     provider_mode: str | None = None
     estimated_delivery_cost_amount: Decimal | None = None
@@ -563,6 +569,7 @@ class ProviderAssignmentRequest(BaseModel):
 
 
 class ReturnReceiptRequest(BaseModel):
+    expected_attempt: int | None = Field(default=None, ge=1)
     physically_received: Literal[True]
     condition: Literal["intact", "damaged", "items_missing"]
     reason: str = Field(min_length=1, max_length=1000)
@@ -576,6 +583,7 @@ class WaybillRequest(BaseModel):
 
 
 class HandoverRequest(BaseModel):
+    expected_attempt: int | None = Field(default=None, ge=1)
     handover_mode: str
     handover_party_type: str
     handover_party_ref: str | None = None
@@ -681,6 +689,7 @@ class ProviderWorkspaceOrderResponse(BaseModel):
     current_status: str
     latest_provider_code: str | None
     provider_assignment_id: UUID
+    attempt_number: int = 1
     provider_instruction: str | None = None
     actual_delivery_cost_amount: Decimal | None = None
 
@@ -690,12 +699,14 @@ class ProviderWorkspaceOrdersResponse(BaseModel):
 
 
 class ProviderWorkspaceStatusUpdateRequest(BaseModel):
+    expected_assignment_id: UUID | None = None
     provider_status_code: str
     delivery_fee_amount: Decimal | None = None
     note: str | None = None
 
 
 class PickupWorkspaceLookupResponse(BaseModel):
+    attempt_number: int = 1
     id: UUID
     external_order_ref: str
     customer_name: str

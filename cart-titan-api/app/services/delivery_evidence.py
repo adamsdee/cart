@@ -38,9 +38,9 @@ def _value(row):
         return {}
 
 
-def _item(row, current):
+def _item(row, current, attempt):
     value = _value(row)
-    return dict(id=str(row.id), assignment_id=value.get('assignment_id'), current_attempt=value.get('assignment_id') == current,
+    return dict(id=str(row.id), assignment_id=value.get('assignment_id'), current_attempt=value.get('assignment_id') == current and value.get('attempt_number', 1) == attempt,
                 **{key: value.get(key) for key in FIELDS}, captured_by=row.captured_by, captured_at=row.captured_at,
                 attachment_name=value.get('attachment_name'), has_attachment=bool(value.get('storage_key')))
 
@@ -52,11 +52,11 @@ def list_details(db, auth, order_id):
                       FulfillmentProof.proof_type == PROOF_TYPE).order_by(FulfillmentProof.captured_at.desc(), FulfillmentProof.id)).all()
     if 'provider_user' in auth.role_codes:
         rows = [row for row in rows if _value(row).get('assignment_id') == current]
-    return dict(assignment_id=current, items=[_item(row, current) for row in rows])
+    return dict(assignment_id=current, attempt_number=context.operation.attempt_number, items=[_item(row, current, context.operation.attempt_number) for row in rows])
 
 
 def save_details(db: Session, auth, order_id: UUID, request_id: UUID, expected_assignment_id: UUID | None,
-                 fields: dict, file_name=None, content_type=None, payload=b''):
+                 fields: dict, file_name=None, content_type=None, payload=b'', expected_attempt=None):
     context = _context(db, auth, order_id, write=True, lock=True)
     current = str(context.assignments[0].id) if context.assignments else None
     expected = str(expected_assignment_id) if expected_assignment_id else None
@@ -79,17 +79,20 @@ def save_details(db: Session, auth, order_id: UUID, request_id: UUID, expected_a
             media_type = 'image/webp'
         if media_type is None:
             raise HTTPException(415, 'Choose a JPG, PNG, WEBP or PDF attachment')
-    fingerprint = hashlib.sha256(json.dumps(dict(order_id=str(order_id), assignment_id=expected, values=values,
-        attachment_sha256=hashlib.sha256(payload).hexdigest(), attachment_name=file_name), sort_keys=True).encode()).hexdigest()
+    fingerprint_values = dict(order_id=str(order_id), assignment_id=expected, values=values,
+        attachment_sha256=hashlib.sha256(payload).hexdigest(), attachment_name=file_name)
+    if expected_attempt is not None:
+        fingerprint_values['attempt_number'] = expected_attempt
+    fingerprint = hashlib.sha256(json.dumps(fingerprint_values, sort_keys=True).encode()).hexdigest()
     previous = db.get(FulfillmentProof, request_id)
     if previous:
         value = _value(previous)
         if previous.order_operation_id != order_id or previous.proof_type != PROOF_TYPE or value.get('fingerprint') != fingerprint or previous.captured_by != auth.email:
             raise HTTPException(409, 'This save reference already belongs to different details')
         return dict(status='no_change', id=str(previous.id))
-    if expected != current:
+    if expected != current or (expected_attempt is not None and expected_attempt != context.operation.attempt_number) or (context.operation.attempt_started_at is not None and expected_attempt is None):
         raise HTTPException(409, 'The delivery attempt changed. Refresh before saving these optional details.')
-    values.update(assignment_id=current, fingerprint=fingerprint)
+    values.update(assignment_id=current, attempt_number=context.operation.attempt_number, fingerprint=fingerprint)
     settings = get_settings()
     storage = None
     key = None
