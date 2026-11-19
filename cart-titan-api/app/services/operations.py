@@ -1037,7 +1037,8 @@ def list_provider_workspace_orders(db: Session, *, auth: AuthContext) -> Provide
         if latest_assignment.provider_code != auth.provider_code:
             continue
         classified = classify_delivery_bucket(context)
-        if classified is None or classified.bucket not in {"in_progress", "needs_attention"}:
+        recent_completion = operation.current_status == "delivered" and _as_utc(operation.latest_operational_event_at) >= datetime.now(UTC) - timedelta(days=30)
+        if classified is None or (classified.bucket not in {"in_progress", "needs_attention"} and not recent_completion):
             continue
         destination_bits = [context.operation.delivery_area_code, context.operation.state_code]
         destination_label = " · ".join(bit for bit in destination_bits if bit) or context.operation.route_code
@@ -2532,6 +2533,8 @@ def add_provider_status_update(
     context = _require_operation_context(db, order_operation_id, lock=True)
     if context.operation.current_status == "returned_complete":
         raise HTTPException(status_code=409, detail="Parcel receipt is complete; provider updates cannot reopen it")
+    if context.operation.current_status in TERMINAL_ORDER_STATUSES:
+        raise HTTPException(status_code=409, detail="This order is complete or closed; provider updates cannot reopen it")
     assignment = next((candidate for candidate in context.assignments if candidate.id == provider_assignment_id), None)
     if assignment is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="provider assignment not found")
