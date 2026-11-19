@@ -58,6 +58,7 @@ const breadcrumbsForPath = (pathname: string, businessName: string) => {
   if (pathname === "/") return [businessName, "Overview"];
   if (pathname.startsWith("/orders/")) return [businessName, "Orders", "Order"];
   if (pathname === "/orders") return [businessName, "Orders"];
+  if (pathname === "/logistics/report") return [businessName, "Logistics", "Delivery report"];
   if (pathname === "/logistics/new") return [businessName, "Logistics", "New delivery"];
   if (pathname.startsWith("/logistics/")) return [businessName, "Logistics", "Order"];
   if (pathname === "/logistics") return [businessName, "Logistics"];
