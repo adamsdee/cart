@@ -23,7 +23,10 @@ from app.api.routes.workspaces import router as workspaces_router
 from app.api.routes.bulk_workflow import router as bulk_workflow_router
 from app.api.routes.stock_resolutions import router as stock_resolutions_router
 
+from app.api.routes.delivery_evidence import router as delivery_evidence_router
+
 router = APIRouter()
+router.include_router(delivery_evidence_router)
 router.include_router(bulk_workflow_router)
 router.include_router(stock_resolutions_router)
 router.include_router(auth_router)
