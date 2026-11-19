@@ -45,7 +45,10 @@ from app.models.resolutions import (
     ResolutionItem,
 )
 
+from app.models.logistics_followups import LogisticsFollowUp
+
 __all__ = [
+    "LogisticsFollowUp",
     "Base",
     "AuthPermission",
     "AuthRole",
