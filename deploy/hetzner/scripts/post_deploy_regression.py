@@ -7,9 +7,64 @@ record normal quote audits; they do not create orders or contact providers.
 import json
 import os
 from decimal import Decimal
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+
+
+def interstate_rate_lookup(rows, meta):
+    """Check persisted identities, allowing the owner's configured carrier rows."""
+    rates = [row for row in rows if row['scope_type'] == 'interstate_rate']
+    lookup = {(row['store_code'], row['area_code']): row for row in rates}
+    assert len(lookup) == len(rates), 'Duplicate interstate price identities'
+    required = {(row['store_code'], row['area_code']) for row in meta['base_rate_keys']}
+    assert required and required.issubset(lookup), 'Required interstate rate is missing'
+    prefix = meta['carrier_rate_prefix']
+    assert prefix, 'Carrier rate identity is missing'
+    for key, row in lookup.items():
+        if key in required:
+            assert row['is_active'] and row['approval_status'] == 'approved', 'Required interstate rate is not ready'
+        else:
+            assert row['area_code'].startswith(prefix) and row['area_code'].removeprefix(prefix), 'Unknown interstate rate identity'
+    return lookup
+
+
+def expected_interstate_options(lookup, meta, *, store, state, zone, enabled, requested_at):
+    abc = lookup[store, f'abc_{state}' if state in ('KW', 'OG', 'ON') else 'abc_default']
+    fez = lookup[store, f'fez_{zone}']
+    if not enabled:
+        return {None: max((abc, fez), key=lambda row: Decimal(row['customer_charge_amount']))}
+    expected = {'abc': abc, 'fez_interstate': fez}
+    eligible = {row['value'] for row in meta['provider_options']}
+    prefix = meta['carrier_rate_prefix']
+    at = datetime.fromisoformat(requested_at)
+    for (row_store, area), row in lookup.items():
+        if row_store != store or not area.startswith(prefix):
+            continue
+        provider = area.removeprefix(prefix)
+        if provider not in eligible or not row['is_active'] or row['approval_status'] != 'approved':
+            continue
+        if (row['fulfillment_method_code'], row['service_level_code'], row['currency_code']) != ('delivery', 'extended', 'NGN'):
+            continue
+        def timestamp(value):
+            parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+        if row.get('effective_from') and at < timestamp(row['effective_from']):
+            continue
+        if row.get('effective_to') and at > timestamp(row['effective_to']):
+            continue
+        expected[provider] = row
+    return expected
+
+
+def verify_interstate_options(options, expected, label):
+    actual = {row.get('provider_hint'): row for row in options}
+    assert len(actual) == len(options) and set(actual) == set(expected), f'{label}: configured interstate options differ'
+    for provider, row in expected.items():
+        option = actual[provider]
+        assert Decimal(str(option['checkout_delivery_charge_amount'])) == Decimal(row['customer_charge_amount']), f'{label}: interstate quote differs from saved rate'
+        assert option['metadata']['rule_refs']['price_rule_id'] == row['id'], f'{label}: interstate quote names the wrong price'
 
 
 def run():
@@ -98,18 +153,13 @@ def run():
                 assert actual == {code: expected[store, code] for code in codes}, f'{store}/{city}: cached checkout price differs from settings'
             print(f'PASS {store}/{city}: checkout charges match saved rates {dict((k, str(v)) for k, v in actual.items())}')
 
-    interstate = {(r['store_code'], r['area_code']): r for r in before
-                  if r['scope_type'] == 'interstate_rate' and r['is_active'] and r['approval_status'] == 'approved'}
-    assert len(interstate) == 20, 'Interstate rate initialization is incomplete or duplicated'
-    assert sum(r['scope_type'] == 'interstate_rate' for r in before) == 20, 'Duplicate interstate price records'
+    meta = request('/settings/interstate-options/meta', admin_token)
+    interstate = interstate_rate_lookup(before, meta)
     provider_options = env.get('CART_TITAN_INTERSTATE_PROVIDER_RATE_CARD_ENABLED', 'true').lower() == 'true'
     destinations = {'FC': 'north_central', 'KW': 'north_central', 'OG': 'south_west', 'ON': 'south_west',
                     'OY': 'south_west', 'AN': 'south_east', 'RI': 'south_south', 'KN': 'north_west', 'BO': 'north_east'}
     for store in ('uby', 'trr'):
         for state, zone in destinations.items():
-            abc = interstate[store, f'abc_{state}' if state in ('KW', 'OG', 'ON') else 'abc_default']
-            fez = interstate[store, f'fez_{zone}']
-            expected_rows = [abc, fez] if provider_options else [max((abc, fez), key=lambda row: Decimal(row['customer_charge_amount']))]
             payload = {
                 'channel': 'woocommerce', 'store_code': store, 'currency': 'NGN',
                 'requested_at': '2026-10-13T10:00:00+01:00',
@@ -118,10 +168,9 @@ def run():
                 'fulfillment_intent': {'mode': 'delivery'},
             }
             options = request('/v1/storefront/woo/quotes', secret, payload)['options']
-            assert len(options) == len(expected_rows), f'{store}/{state}: interstate option count changed'
-            for option, row in zip(options, expected_rows):
-                assert Decimal(str(option['checkout_delivery_charge_amount'])) == Decimal(row['customer_charge_amount']), f'{store}/{state}: interstate quote differs from saved rate'
-                assert option['metadata']['rule_refs']['price_rule_id'] == row['id'], f'{store}/{state}: interstate quote names the wrong price'
+            expected_rows = expected_interstate_options(interstate, meta, store=store, state=state, zone=zone,
+                enabled=provider_options, requested_at=payload['requested_at'])
+            verify_interstate_options(options, expected_rows, f'{store}/{state}')
         detail = request('/settings/pricing-rules/' + interstate[store, 'abc_default']['id'], admin_token)
         assert isinstance(detail['price_history'], list), 'Price change history is unavailable'
         print(f'PASS {store}: nine interstate destinations match saved charges and rule references; price history available')
