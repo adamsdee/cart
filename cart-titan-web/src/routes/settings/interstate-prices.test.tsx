@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { api, patchJson } from "../../shared/api/client";
+import { api, patchJson, postJson } from "../../shared/api/client";
 import { SettingsPage } from "./SettingsPage";
 
 vi.mock("../../shared/auth/AuthContext", () => ({
@@ -13,11 +13,35 @@ const pickup = { id: "pickup", area_label: "Lekki pickup", store_code: "uby", fu
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api).mockImplementation(async (path) => {
+    if (path === "/settings/interstate-options/meta") return { store_options: [{value:"uby",label:"UBY Woo"},{value:"trr",label:"TRR Woo"}], provider_options: [{value:"gig",label:"GIG"}] };
     if (path === "/settings/pricing-rules") return { items: [rate, pickup] };
     if (path === "/settings/pricing-rules/fez-nc") return { ...rate, price_history: [{ previous_amount: "7500.00", new_amount: "7750.00", changed_by: "finance@buybetter.ng", changed_at: "2026-10-18T10:00:00Z" }] };
     return { items: [] };
   });
   vi.mocked(patchJson).mockResolvedValue(rate);
+});
+
+it("adds an interstate partner through a focused form and keeps the draft on a failed save", async () => {
+  vi.mocked(postJson).mockRejectedValueOnce(new Error("This partner already has an interstate option for this store."));
+  await openRates();
+  fireEvent.click(screen.getByRole("button", { name: "Add interstate option" }));
+  expect(screen.getByRole("button", {name:"Save option"})).toBeDisabled();
+  fireEvent.change(await screen.findByLabelText("Store"), {target:{value:"uby"}});
+  fireEvent.change(screen.getByLabelText("Delivery partner"), {target:{value:"gig"}});
+  expect(screen.getByLabelText("Name at checkout")).toHaveValue("GIG");
+  fireEvent.change(screen.getByLabelText("Name at checkout"), {target:{value:"GIG Logistics"}});
+  fireEvent.change(screen.getByLabelText("Customer charge (₦)"), {target:{value:"12000.50"}});
+  expect(screen.getByRole("button", {name:"Save option"})).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Customer charge (₦)"), {target:{value:"12000"}});
+  fireEvent.click(screen.getByRole("button", {name:"Save option"}));
+  await screen.findByRole("alert");
+  expect(screen.getByLabelText("Customer charge (₦)")).toHaveValue(12000);
+  expect(screen.getByLabelText("Name at checkout")).toHaveValue("GIG Logistics");
+  expect(postJson).toHaveBeenCalledExactlyOnceWith("/settings/interstate-options", {store_code:"uby",provider_code:"gig",checkout_label:"GIG Logistics",customer_charge_amount:"12000.00"});
+  expect(patchJson).not.toHaveBeenCalled();
+  vi.mocked(postJson).mockResolvedValueOnce({...rate,id:"gig"});
+  fireEvent.click(screen.getByRole("button", {name:"Save option"}));
+  await waitFor(() => expect(screen.queryByRole("button",{name:"Save option"})).not.toBeInTheDocument());
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 

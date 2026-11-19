@@ -5,6 +5,7 @@ import type { ListResponse } from "../../shared/api/types";
 import { titleCase } from "../../shared/formatting/format";
 import { hasPermission, isHeadOps } from "../../app/access";
 import { StaffUsers } from "./StaffUsers";
+import { InterstateOptionEditor } from "./InterstateOptionEditor";
 import { PricingRuleEditor } from "./PricingRuleEditor";
 import { useAuth } from "../../shared/auth/AuthContext";
 import { CoverageDirectory } from "./CoveragePanel";
@@ -18,7 +19,7 @@ type SettingsSection = "pricingRules" | "interstatePrices" | "providers" | "cove
 
 const sections: Record<SettingsSection, { label: string; list: string; meta: string; detail: (id: string) => string; create?: string; update: (id: string) => string }> = {
   pricingRules: { label: "Pickup & locker prices", list: "/settings/pricing-rules", meta: "/settings/pricing-rules/meta", detail: (id) => `/settings/pricing-rules/${id}`, update: (id) => `/settings/pricing-rules/${id}` },
-  interstatePrices: { label: "Interstate prices", list: "/settings/pricing-rules", meta: "/settings/pricing-rules/meta", detail: (id) => `/settings/pricing-rules/${id}`, update: (id) => `/settings/pricing-rules/${id}` },
+  interstatePrices: { label: "Interstate prices", create: "/settings/interstate-options", list: "/settings/pricing-rules", meta: "/settings/interstate-options/meta", detail: (id) => `/settings/pricing-rules/${id}`, update: (id) => `/settings/pricing-rules/${id}` },
   providers: { label: "Delivery partners", list: "/settings/providers", meta: "/settings/providers/meta", detail: (id) => `/settings/providers/${id}`, create: "/settings/providers", update: (id) => `/settings/providers/${id}` },
   coverage: { label: "Coverage", list: "/settings/coverage", meta: "/settings/coverage/meta", detail: () => "/settings/coverage", update: () => "/settings/coverage" },
   deliveryRules: { label: "Delivery rules", list: "/settings/delivery-rules", meta: "/settings/delivery-rules/meta", detail: (id) => `/settings/delivery-rules/${id}`, update: (id) => `/settings/delivery-rules/${id}` },
@@ -48,7 +49,7 @@ const listTotal = (data: ListResponse | undefined) => Number((data as Record<str
 
 const settingsCopy: Record<SettingsSection, string> = {
   pricingRules: "Set pickup and locker charges. Saving applies the rate immediately to new checkout quotes.",
-  interstatePrices: "Set customer charges for ABC terminal pickup and FEZ interstate delivery. Saving applies to new checkout quotes for the selected store. When checkout shows one interstate option, it uses the higher applicable charge. Carrier costs are recorded separately.",
+  interstatePrices: "Set customer charges for deliveries outside Lagos. Add a flat-rate option for an approved partner or edit an existing price. Saving applies to new quotes for the selected store; existing orders keep their charges. The combined ABC/FEZ fallback uses the higher applicable charge.",
   providers: "Manage delivery partners from one clean directory, then open a provider drawer only when you need to create, edit, or review the record.",
   coverage: "See exactly what Cart Titan currently exposes to checkout, keep visibility separate from serviceability, and prepare the model for future LGA-level geography ingest.",
   deliveryRules: "Manage the live delivery truth in one place: whether an option is allowed, what it costs now, and the history behind each change.",
@@ -234,7 +235,16 @@ export const SettingsPage = () => {
           ) : null}
         </>
       </section>
-      {activeId && (section === "pricingRules" || section === "interstatePrices") ? (
+      {activeId === "__new__" && section === "interstatePrices" ? (
+        <InterstateOptionEditor
+          meta={metaQuery.data}
+          loading={metaQuery.isLoading}
+          error={actionMutation.error?.message || metaQuery.error?.message}
+          saving={actionMutation.isPending}
+          onClose={() => setActiveId(null)}
+          onSave={(payload) => actionMutation.mutate({ action: "create", payload })}
+        />
+      ) : activeId && (section === "pricingRules" || section === "interstatePrices") ? (
         <PricingRuleEditor
           interstate={section === "interstatePrices"}
           key={activeId}
@@ -398,7 +408,7 @@ const SettingsTableDirectory = ({
     integrations: "Recorded setup details, separate from live connection health.",
   };
   return <section className="settings-ui settings-stack">
-    <PanelHeading title={section === "integrations" ? "Connection records" : active.label} copy={panelCopy[section]} action={canCreate ? <button className="settings-action primary" type="button" onClick={onCreate}>{section === "providers" ? "Add delivery partner" : section === "integrations" ? "Add connection record" : "Add fallback rule"}</button> : undefined} />
+    <PanelHeading title={section === "integrations" ? "Connection records" : active.label} copy={panelCopy[section]} action={canCreate ? <button className="settings-action primary" type="button" onClick={onCreate}>{section === "interstatePrices" ? "Add interstate option" : section === "providers" ? "Add delivery partner" : section === "integrations" ? "Add connection record" : "Add fallback rule"}</button> : undefined} />
     <label>Search {active.label.toLowerCase()}<input value={search} onChange={event=>onSearchChange(event.target.value)} placeholder={active.placeholder}/></label>
     {section === "interstatePrices" ? <Notice title="Customer charge is separate from carrier cost">Saving changes new checkout quotes. Carrier costs continue to be recorded through their existing workflow.</Notice> : null}
     {section === "integrations" ? <Notice title="Recorded status is not a live test">Recorded setup can differ from live connection health. Staff-entered check times are not automatic tests.</Notice> : null}
