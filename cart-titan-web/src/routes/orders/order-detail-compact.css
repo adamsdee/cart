@@ -35,3 +35,9 @@
 
 .ct-order-blockers .ct-blocker-hold { background: #fffbeb; border: 1px solid #e5e5e5; border-radius: 8px; }
 .ct-order-blockers .ct-blocker-hold > strong { color: #854d0e; }
+
+.ct-optional-delivery-details { border-top: 1px solid #e5e5e5; padding-top: 16px; margin-top: 16px; }
+.ct-optional-delivery-details h4 { margin: 0; font-size: 14px; }
+.ct-optional-delivery-details fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ct-optional-delivery-details input[type=file] { max-width: 100%; }
+.ct-optional-delivery-details summary { cursor: pointer; padding: 8px 0; }

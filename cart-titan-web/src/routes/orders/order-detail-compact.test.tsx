@@ -146,3 +146,17 @@ it.each(["refund", "additional payment"])("keeps a pending %s visible even after
   expect(section(container, "payment")).toHaveAttribute("open");
   expect(section(container, "finance")).toHaveAttribute("open");
 });
+
+
+it("keeps one optional delivery form and its typed values across detail refreshes", async () => {
+  auth.permissions.push("proof.capture");
+  const { container, client } = show();
+  await screen.findByText("Demo serum");
+  fireEvent.click(screen.getByRole("link", { name: "Fulfillment" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add delivery details (optional)" }));
+  fireEvent.change(screen.getByLabelText("Rider name (optional)"), { target: { value: "Example rider" } });
+  for (let index = 0; index < 3; index += 1) await client.invalidateQueries({ queryKey: ["orders", "order-compact"] });
+  expect(container.querySelectorAll(".ct-optional-delivery-details")).toHaveLength(1);
+  expect(screen.getAllByLabelText("Rider name (optional)")).toHaveLength(1);
+  expect(screen.getByLabelText("Rider name (optional)")).toHaveValue("Example rider");
+});

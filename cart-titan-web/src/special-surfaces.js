@@ -45,7 +45,7 @@ const createApiClient = () => {
   const request = async (path, options = {}) => {
     const method = (options.method || "GET").toUpperCase();
     const headers = {
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.body && !(options.body instanceof FormData) ? { "Content-Type": "application/json" } : {}),
       ...(options.headers || {}),
     };
     const response = await sessionRequest(`${apiBaseUrl}${path}`, {
@@ -67,6 +67,7 @@ const createApiClient = () => {
 
   return {
     get: (path) => request(path),
+    upload: (path, body) => request(path, { method: "POST", body }),
     post: (path, body) => request(path, { method: "POST", body: body ? JSON.stringify(body) : undefined }),
   };
 };
@@ -155,6 +156,19 @@ const createToolbar = ({ title, subtitle, userName, logoutLabel = "Log out" }) =
   </header>
 `;
 
+const providerDetailsForm = (order) => `<details data-provider-details="${escapeHtml(order.id)}"><summary>Delivery details · Optional</summary>
+  <p class="surface-row-subtitle">Add before or after delivery. Blank fields never block completion.</p>
+  <div data-evidence-history>Open to load saved details.</div>
+  <form data-evidence-form="${escapeHtml(order.id)}" data-assignment="${escapeHtml(order.provider_assignment_id)}" data-request-id="${crypto.randomUUID()}">
+    <label class="surface-field-label">Rider name (optional)<input class="surface-input" name="rider_name" maxlength="255" /></label>
+    <label class="surface-field-label">Rider phone / reference (optional)<input class="surface-input" name="rider_contact" maxlength="255" /></label>
+    <label class="surface-field-label">Recipient (optional)<input class="surface-input" name="recipient" maxlength="255" /></label>
+    <label class="surface-field-label">Photo or document (optional)<input class="surface-input" name="attachment" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" /></label>
+    <p class="surface-row-subtitle">JPG, PNG, WEBP or PDF. Up to 10 MB.</p>
+    <label class="surface-field-label">Note (optional)<textarea class="surface-textarea" name="note" maxlength="2000"></textarea></label>
+    <p role="status" data-evidence-result></p><button class="surface-primary-btn" type="submit">Save available details</button>
+  </form></details>`;
+
 const renderProviderSurface = (state) => {
   if (!state.user) {
     return createAuthShell({
@@ -196,7 +210,7 @@ const renderProviderSurface = (state) => {
                     </td>
                     <td>
                       <div class="surface-status-row">
-                        ${PROVIDER_STATUSES.map(
+                        ${(order.current_status === "delivered" ? [] : PROVIDER_STATUSES).map(
                           (status) => `
                             <button type="button" class="surface-status-btn ${order.formStatus === status.key ? `active ${normalizeStatusClass(status.key)}` : ""}" data-provider-status="${status.key}" data-order-id="${order.id}">
                               ${status.label}
@@ -207,8 +221,8 @@ const renderProviderSurface = (state) => {
                     </td>
                     <td><input class="surface-input" data-provider-fee="${order.id}" value="${order.formFee}" placeholder="₦ amount" /></td>
                     <td><textarea class="surface-textarea" data-provider-note="${order.id}" placeholder="Optional">${order.formNote}</textarea></td>
-                    <td><button type="button" class="surface-primary-btn" data-provider-save="${order.id}">Save</button></td>
-                  </tr>
+                    <td>${order.current_status === "delivered" ? '<strong>Delivered</strong>' : `<button type="button" class="surface-primary-btn" data-provider-save="${order.id}">Save</button>`}</td>
+                  </tr><tr><td colspan="5">${providerDetailsForm(order)}</td></tr>
                 `
               )
               .join("")}
@@ -225,7 +239,7 @@ const renderProviderSurface = (state) => {
                 ${order.provider_instruction ? `<div class="surface-row-note">${escapeHtml(order.provider_instruction)}</div>` : ""}
                 <div class="surface-field-label">What happened?</div>
                 <div class="surface-status-row">
-                  ${PROVIDER_STATUSES.map(
+                  ${(order.current_status === "delivered" ? [] : PROVIDER_STATUSES).map(
                     (status) => `
                       <button type="button" class="surface-status-btn ${order.formStatus === status.key ? `active ${normalizeStatusClass(status.key)}` : ""}" data-provider-status="${status.key}" data-order-id="${order.id}">
                         ${status.label}
@@ -237,7 +251,8 @@ const renderProviderSurface = (state) => {
                 <input class="surface-input" data-provider-fee="${order.id}" value="${order.formFee}" placeholder="₦ amount" />
                 <div class="surface-field-label">Note (optional)</div>
                 <textarea class="surface-textarea surface-textarea-lg" data-provider-note="${order.id}" placeholder="Anything the team should know">${order.formNote}</textarea>
-                <button type="button" class="surface-primary-btn provider-mobile-save" data-provider-save="${order.id}">Save update</button>
+                ${order.current_status === "delivered" ? '<strong>Delivered</strong>' : `<button type="button" class="surface-primary-btn provider-mobile-save" data-provider-save="${order.id}">Save update</button>`}
+                ${providerDetailsForm(order)}
               </article>
             `
           )
@@ -378,6 +393,45 @@ const mountProviderSurface = ({ app, api }) => {
     app.innerHTML = renderProviderSurface(state);
   };
 
+  const loadEvidence = async (details) => {
+    const orderId = details.getAttribute("data-provider-details");
+    const history = details.querySelector("[data-evidence-history]");
+    try {
+      const data = await api.get(`/orders/${orderId}/delivery-details`);
+      history.innerHTML = data.items.length ? data.items.map(row => `<div class="surface-row-note"><strong>${escapeHtml(row.captured_by)} · ${escapeHtml(new Date(row.captured_at).toLocaleString())}</strong>
+        ${[row.rider_name, row.rider_contact, row.recipient, row.note].filter(Boolean).map(value => `<div>${escapeHtml(value)}</div>`).join("")}
+        ${row.has_attachment ? `<a href="/api/orders/${encodeURIComponent(orderId)}/delivery-details/${encodeURIComponent(row.id)}/attachment">Download ${escapeHtml(row.attachment_name || "attachment")}</a>` : ""}</div>`).join("") : "No optional details saved.";
+    } catch (error) { history.textContent = "Could not load optional details. Close and reopen to try again."; }
+  };
+  app.addEventListener("toggle", event => {
+    const details = event.target.closest?.("[data-provider-details]");
+    if (details?.open) void loadEvidence(details);
+  }, true);
+  app.addEventListener("change", event => {
+    const form = event.target.closest?.("[data-evidence-form]");
+    if (form) form.dataset.requestId = crypto.randomUUID();
+  });
+  app.addEventListener("submit", async event => {
+    const form = event.target.closest("[data-evidence-form]");
+    if (!form) return;
+    event.preventDefault();
+    const button = form.querySelector('button[type="submit"]');
+    if (button.disabled) return;
+    button.disabled = true;
+    const result = form.querySelector("[data-evidence-result]");
+    const data = new FormData(form);
+    data.set("request_id", form.dataset.requestId);
+    data.set("expected_assignment_id", form.dataset.assignment);
+    const file = data.get("attachment");
+    if (file instanceof File && !file.size) data.delete("attachment");
+    try {
+      const response = await api.upload(`/orders/${form.dataset.evidenceForm}/delivery-details`, data);
+      form.reset(); form.dataset.requestId = crypto.randomUUID(); result.textContent = response.id ? "Available details saved." : "No details were added.";
+      await loadEvidence(form.closest("details"));
+    } catch (error) { result.textContent = `${error.message}. This does not block delivery completion.`; }
+    finally { button.disabled = false; }
+  });
+
   app.addEventListener("submit", async (event) => {
     const loginForm = event.target.closest("[data-surface-login]");
     if (loginForm) {
@@ -413,7 +467,9 @@ const mountProviderSurface = ({ app, api }) => {
       const orderId = statusButton.getAttribute("data-order-id");
       const status = statusButton.getAttribute("data-provider-status");
       state.orders = state.orders.map((order) => (order.id === orderId ? { ...order, formStatus: status } : order));
-      render();
+      app.querySelectorAll(`[data-order-id="${orderId}"][data-provider-status]`).forEach(button => {
+        button.className = `surface-status-btn ${button.dataset.providerStatus === status ? `active ${normalizeStatusClass(status)}` : ""}`;
+      });
       return;
     }
     const saveButton = event.target.closest("[data-provider-save]");
