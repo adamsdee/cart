@@ -1,3 +1,4 @@
+import { LogisticsReportPage } from "../routes/logistics/LogisticsReportPage";
 import { createBrowserRouter, Navigate } from "react-router-dom";
 import { AppShell } from "./AppShell";
 import { OverviewPage } from "../routes/overview/OverviewPage";
@@ -25,6 +26,7 @@ export const router = createBrowserRouter([
       { path: "logistics", element: <LogisticsPage /> },
       { path: "follow-ups", element: <FollowUpsPage /> },
       { path: "logistics/new", element: <NewDeliveryPage /> },
+      { path: "logistics/report", element: <LogisticsReportPage /> },
       { path: "logistics/:orderId", element: <OrderDetailPage routeKind="logistics" /> },
       { path: "productivity", element: <ProductivityPage /> },
       { path: "finance-review", element: <FinanceReviewPage /> },
