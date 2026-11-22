@@ -37,7 +37,7 @@ it("turns off the selected existing policy without creating a replacement", asyn
   const { records } = mount();
   fireEvent.click(await screen.findByText("Existing campaign"));
   fireEvent.click(screen.getByRole("button", { name: "Off" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save free delivery policy" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save campaign" }));
   await waitFor(() => expect(patchJson).toHaveBeenCalled());
   expect(patchJson).toHaveBeenCalledWith("/settings/free-delivery-policy", expect.objectContaining({
     policy_id: original.id, is_enabled: false, threshold_amount: "120000.00", notes: "Keep this history",
@@ -52,7 +52,7 @@ it("edits dates on the same policy across repeated saves", async () => {
   for (const end of ["2026-12-12T18:00", "2026-12-20T18:00"]) {
     fireEvent.click(await screen.findByText("Existing campaign"));
     fireEvent.change(screen.getByLabelText("Ends"), { target: { value: end } });
-    fireEvent.click(screen.getByRole("button", { name: "Save free delivery policy" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save campaign" }));
     await waitFor(() => expect(records[0].effective_to).toBe(new Date(`${end}:00+01:00`).toISOString()));
     expect(records).toHaveLength(1);
   }
@@ -63,7 +63,7 @@ it("retains Off when an ordinary background query refreshes before Save", async 
   fireEvent.click(await screen.findByText("Existing campaign"));
   fireEvent.click(screen.getByRole("button", { name: "Off" }));
   await client.invalidateQueries({ queryKey: ["settings", "freeDelivery"] });
-  fireEvent.click(screen.getByRole("button", { name: "Save free delivery policy" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save campaign" }));
   await waitFor(() => expect(patchJson).toHaveBeenCalledWith("/settings/free-delivery-policy", expect.objectContaining({
     policy_id: original.id, is_enabled: false,
   })));
@@ -74,7 +74,7 @@ it("does not rewrite an unchanged campaign timeframe when switching Off", async 
   mount({ effective_to });
   fireEvent.click(await screen.findByText("Existing campaign"));
   fireEvent.click(screen.getByRole("button", { name: "Off" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save free delivery policy" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save campaign" }));
   await waitFor(() => expect(patchJson).toHaveBeenCalledWith("/settings/free-delivery-policy", expect.objectContaining({
     policy_id: original.id, effective_from: original.effective_from, effective_to,
   })));

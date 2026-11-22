@@ -368,7 +368,7 @@ it("retains a campaign and its original policy ID until an async save succeeds",
   fireEvent.click(screen.getByRole("button", { name: "Current campaign" }));
   fireEvent.click(screen.getByRole("button", { name: "Off" }));
   fireEvent.click(
-    screen.getByRole("button", { name: "Save free delivery policy" }),
+    screen.getByRole("button", { name: "Save campaign" }),
   );
   expect(screen.getByRole("dialog")).toBeInTheDocument();
   expect(save).toHaveBeenCalledWith(

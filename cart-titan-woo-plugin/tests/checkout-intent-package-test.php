@@ -129,6 +129,7 @@ final class CT_Test_Cart
     {
         return 10000.0;
     }
+    public function get_cart_contents_total(): float { return 9000.25; }
 
     public function get_cart(): array
     {
@@ -185,6 +186,8 @@ $payload = $build_payload->invoke($checkout, $packages[0], null);
 
 assert_true($payload['fulfillment_intent']['mode'] === 'locker_pickup', 'quote payload should prefer stamped package intent');
 assert_true($payload['fulfillment_intent']['locker_location_code'] === 'locker_12', 'quote payload should carry stamped locker context');
+assert_true($payload['cart']['subtotal_amount'] === 10000.0, 'Original goods subtotal must remain available');
+assert_true($payload['cart']['discounted_subtotal_amount'] === 9000.25, 'Quotes must receive native post-product-discount goods value, without adding shipping or fees');
 assert_true(array_is_list($payload['cart']['lines']), 'cart lines must serialize as a JSON array');
 
 echo "checkout-intent-package-test: ok\n";

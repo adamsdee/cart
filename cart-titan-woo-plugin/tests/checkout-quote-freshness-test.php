@@ -44,6 +44,7 @@ $GLOBALS['wc'] = new class {
             public function needs_shipping(): bool { return true; }
             public function get_cart(): array { return []; }
             public function get_subtotal(): float { return 35500; }
+    public function get_cart_contents_total(): float { return (float) $this->get_subtotal(); }
         };
     }
     public function shipping(): object {

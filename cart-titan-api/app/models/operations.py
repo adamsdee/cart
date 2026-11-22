@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -330,6 +330,10 @@ class FreeDeliveryPolicy(TimestampMixin, UUIDPrimaryKeyMixin, Base):
     policy_name: Mapped[str] = mapped_column(String(255), nullable=False, default="Free delivery threshold")
     is_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     threshold_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    destination_scope: Mapped[str] = mapped_column(String(24), default="lagos", server_default="lagos", nullable=False)
+    discount_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("100"), server_default="100", nullable=False)
+    subtotal_basis: Mapped[str] = mapped_column(String(24), default="legacy_fallback", server_default="legacy_fallback", nullable=False)
+    end_exclusive: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
     currency_code: Mapped[str] = mapped_column(String(16), nullable=False, default="NGN")
     effective_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     effective_to: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

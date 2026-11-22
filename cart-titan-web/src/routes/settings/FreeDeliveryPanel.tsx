@@ -26,7 +26,7 @@ type Props = {
   onSave: (body: RecordData) => Promise<unknown>;
 };
 const lifecycle = (row: RecordData) =>
-  text(row.lifecycle_status) ||
+  (row.lifecycle_status === "expired" ? "done" : text(row.lifecycle_status)) ||
   (!row.is_enabled
     ? "disabled"
     : row.effective_to &&
@@ -36,6 +36,37 @@ const lifecycle = (row: RecordData) =>
           new Date(text(row.effective_from)).getTime() > Date.now()
         ? "scheduled"
         : "active");
+const destination = (row: RecordData) => text(row.destination_scope) || "lagos";
+const areaLabel = (row: RecordData) =>
+  destination(row) === "outside_lagos" ? "Outside Lagos" : "Lagos";
+const discountPercent = (row: RecordData) =>
+  Number(row.discount_percent ?? 100);
+const offerLabel = (row: RecordData) =>
+  discountPercent(row) === 100
+    ? "Free delivery"
+    : `${discountPercent(row)}% off delivery`;
+const goodsBasis = (row: RecordData) =>
+  row.subtotal_basis === "after_discounts"
+    ? "Goods after product discounts; excludes delivery and fees."
+    : "Discounted goods subtotal when supplied by the storefront, otherwise goods subtotal.";
+function offerWindowsOverlap(a: RecordData, b: RecordData) {
+  if (
+    destination(a) !== destination(b) ||
+    a.store_code !== b.store_code ||
+    (a.channel_code && b.channel_code && a.channel_code !== b.channel_code)
+  )
+    return false;
+  for (const [left, right] of [
+    [a, b],
+    [b, a],
+  ]) {
+    if (!left.effective_to || !right.effective_from) continue;
+    const end = new Date(text(left.effective_to)).getTime(),
+      start = new Date(text(right.effective_from)).getTime();
+    if (end < start || (end === start && left.end_exclusive)) return false;
+  }
+  return true;
+}
 export function FreeDeliveryPolicyDirectory({
   rows,
   allRows = rows,
@@ -50,8 +81,9 @@ export function FreeDeliveryPolicyDirectory({
 }: Props) {
   const [editing, setEditing] = useState<RecordData | null>(null);
   const [view, setView] = useState("active");
-  const active = rows.filter((r) => lifecycle(r) === "active"),
-    past = rows.filter((r) => lifecycle(r) !== "active");
+  const cards = view === "active" || view === "scheduled";
+  const active = rows.filter((r) => lifecycle(r) === view),
+    past = rows.filter((r) => !cards || lifecycle(r) !== view);
   const count = (kind: string) =>
     allRows.filter((r) => lifecycle(r) === kind).length;
   const storeOptions = options(meta.store_options),
@@ -64,18 +96,23 @@ export function FreeDeliveryPolicyDirectory({
     currency_code: defaults.currency_code || "NGN",
     threshold_amount: defaults.threshold_amount || "100000.00",
     is_enabled: false,
+    destination_scope: "lagos",
+    discount_percent: "100.00",
+    subtotal_basis: "after_discounts",
+    end_exclusive: true,
   });
   return (
-    <div className="settings-ui settings-stack">
+    <div className="settings-ui settings-stack settings-delivery-offers">
       <PanelHeading
-        title="Free delivery"
-        copy="Set the threshold and dates. See exactly who qualifies."
+        title="Free delivery & discounts"
+        copy="Set where an offer applies, the saving and its dates."
         action={
           canEdit ? (
             <button
               className="settings-action primary"
               type="button"
-              disabled={!storeOptions.length || !channelOptions.length} onClick={() => setEditing(seed())}
+              disabled={!storeOptions.length || !channelOptions.length}
+              onClick={() => setEditing(seed())}
             >
               Add campaign
             </button>
@@ -108,7 +145,7 @@ export function FreeDeliveryPolicyDirectory({
           </button>
         ))}
       </div>
-      {view === "active"
+      {cards
         ? active.map((row) => (
             <section className="settings-campaign" key={row.id}>
               <header>
@@ -121,11 +158,16 @@ export function FreeDeliveryPolicyDirectory({
                     >
                       {text(row.policy_name || "Free delivery")}
                     </button>{" "}
-                    <span className="settings-status ready">Active</span>
+                    <span
+                      className={`settings-status ${view === "active" ? "ready" : ""}`}
+                    >
+                      {view === "active" ? "Active" : "Scheduled"}
+                    </span>
                   </h3>
                   <p>
                     {text(row.store_code).toUpperCase()} ·{" "}
-                    {text(row.channel_code)}
+                    {text(row.channel_code)} · {areaLabel(row)} ·{" "}
+                    {offerLabel(row)}
                   </p>
                 </div>
                 <button
@@ -138,13 +180,11 @@ export function FreeDeliveryPolicyDirectory({
               </header>
               <div className="settings-grid">
                 <div>
-                  <p>Eligible basket total</p>
+                  <p>Minimum order value</p>
                   <div className="settings-campaign-total">
                     {money(row.threshold_amount)}
                   </div>
-                  <p>
-                    and above · after discounts · eligible Lagos delivery only
-                  </p>
+                  <p>and above · {goodsBasis(row)}</p>
                 </div>
                 <div>
                   <p>Campaign dates · Lagos time</p>
@@ -160,26 +200,32 @@ export function FreeDeliveryPolicyDirectory({
                 </div>
               </div>
               <div className="settings-campaign-impact">
-                <strong>At the threshold: free Lagos delivery.</strong>
-                <p>Interstate delivery keeps its usual charge.</p>
+                <strong>
+                  {discountPercent(row) === 100
+                    ? "Customer delivery fee: ₦0"
+                    : `Example: ₦12,000 delivery → ${money((12000 * (100 - discountPercent(row))) / 100)}`}
+                </strong>
+                <p>
+                  Below {money(row.threshold_amount)} → normal delivery fee.
+                </p>
               </div>
             </section>
           ))
         : null}
-      {view === "active" && !active.length ? (
-        <Notice title="No matching active campaign">
+      {cards && !active.length ? (
+        <Notice title={`No matching ${view} campaign`}>
           {search
             ? "Try another search or select a status above."
             : "Check scheduled and previous campaigns before adding a new one."}
         </Notice>
       ) : null}
       <Notice title="What customers will see">
-        The discounted basket subtotal is used when the storefront provides it,
-        otherwise the subtotal. A discount below the threshold returns the usual
-        fee. Coverage and availability rules still apply.
+        Only the offer for the delivery destination applies. Other orders pay
+        the normal delivery fee. Store pickup and locker pickup are excluded.
+        Coverage and availability rules still apply.
       </Notice>
       <h3>
-        {view === "active"
+        {cards
           ? "Campaign history"
           : `${({ scheduled: "Scheduled campaigns", done: "Ended campaigns", disabled: "Off campaigns" } as Record<string, string>)[view]}`}
       </h3>
@@ -189,7 +235,7 @@ export function FreeDeliveryPolicyDirectory({
             <tr>
               <th>Campaign</th>
               <th>Status</th>
-              <th>Threshold</th>
+              <th>Offer / minimum</th>
               <th>Timeframe · Lagos time</th>
               <th>
                 <span className="sr-only">Action</span>
@@ -198,7 +244,7 @@ export function FreeDeliveryPolicyDirectory({
           </thead>
           <tbody>
             {past
-              .filter((r) => view === "active" || lifecycle(r) === view)
+              .filter((r) => cards || lifecycle(r) === view)
               .map((row) => (
                 <tr key={row.id}>
                   <td>
@@ -225,7 +271,10 @@ export function FreeDeliveryPolicyDirectory({
                       )[lifecycle(row)]
                     }
                   </td>
-                  <td>{money(row.threshold_amount)}</td>
+                  <td>
+                    {offerLabel(row)}
+                    <span>{money(row.threshold_amount)} and above</span>
+                  </td>
                   <td>
                     {lagosDate(row.effective_from)} →{" "}
                     {lagosDate(row.effective_to)}
@@ -280,7 +329,17 @@ function CampaignForm({
   onSave: (p: RecordData) => Promise<unknown>;
 }) {
   const id = useId();
-  const [draft, setDraft] = useState({ ...seed });
+  const [draft, setDraft] = useState<RecordData>({
+    destination_scope: "lagos",
+    discount_percent: "100.00",
+    subtotal_basis:
+      seed.id === "__new__" ? "after_discounts" : "legacy_fallback",
+    end_exclusive: seed.id === "__new__",
+    ...seed,
+  });
+  const [offerType, setOfferType] = useState(
+    discountPercent(seed) === 100 ? "free" : "percentage",
+  );
   const [dirty, setDirty] = useState(false);
   const [validation, setValidation] = useState("");
   const set = (key: string, v: unknown) => {
@@ -291,22 +350,31 @@ function CampaignForm({
   const newPolicy = seed.id === "__new__";
   const [starts, setStarts] = useState(dateInput(seed.effective_from)),
     [ends, setEnds] = useState(dateInput(seed.effective_to));
-  const replaced = rows.filter(
-    (r) =>
-      r.id !== seed.id &&
-      r.is_enabled &&
-      r.store_code === draft.store_code &&
-      r.channel_code === draft.channel_code,
-  );
+  const candidate = {
+    ...draft,
+    effective_from: datePayload(starts, seed.effective_from),
+    effective_to: datePayload(ends, seed.effective_to),
+  };
+  const conflicts = draft.is_enabled
+    ? rows.filter(
+        (r) =>
+          r.id !== seed.id && r.is_enabled && offerWindowsOverlap(candidate, r),
+      )
+    : [];
+  const discount = offerType === "free" ? 100 : Number(draft.discount_percent);
   const threshold = Number(draft.threshold_amount);
   const datesValid = !starts || !ends || starts < ends;
   const valid =
     !!text(draft.policy_name).trim() &&
     !!draft.store_code &&
-    !!draft.channel_code &&
+    (!newPolicy || !!draft.channel_code) &&
     Number.isFinite(threshold) &&
     threshold > 0 &&
-    datesValid;
+    datesValid &&
+    conflicts.length === 0 &&
+    Number.isFinite(discount) &&
+    discount > 0 &&
+    (offerType === "free" || discount < 100);
   const close = () => {
     if (
       !saving &&
@@ -316,20 +384,24 @@ function CampaignForm({
   };
   return (
     <SettingsDrawer
-      title={
-        newPolicy ? "Add free-delivery campaign" : "Edit free-delivery campaign"
-      }
-      subtitle="Threshold and dates for eligible Lagos delivery."
+      title={newPolicy ? "Add delivery campaign" : "Edit delivery campaign"}
+      subtitle="Choose the area, offer and qualifying order value."
       onClose={onClose}
       dirty={dirty}
       busy={saving}
-      closeLabel="Close free delivery policy"
+      closeLabel="Close delivery campaign"
       footer={
         <>
           <span className="settings-footer-note">
-            {draft.is_enabled
-              ? "Saving affects new checkout quotes."
-              : "Saved Off; enable when ready."}
+            {conflicts.length
+              ? "Resolve the overlap to save."
+              : draft.is_enabled
+                ? starts &&
+                  new Date(`${starts}:00+01:00`).getTime() > Date.now()
+                  ? "Saves On · Starts at the selected time."
+                  : "Saving affects new checkout quotes."
+                : "Saved Off; enable when ready."}{" "}
+            Existing order charges stay the same.
           </span>
           <button
             className="settings-action"
@@ -346,7 +418,7 @@ function CampaignForm({
               form={id}
               disabled={saving || !valid}
             >
-              {saving ? "Saving…" : "Save free delivery policy"}
+              {saving ? "Saving…" : "Save campaign"}
             </button>
           ) : null}
         </>
@@ -354,7 +426,7 @@ function CampaignForm({
     >
       <form
         id={id}
-        className="settings-stack"
+        className="settings-stack delivery-offer-form"
         onSubmit={async (e) => {
           e.preventDefault();
           if (!valid || saving || !canEdit) return;
@@ -366,6 +438,10 @@ function CampaignForm({
               channel_code: draft.channel_code,
               is_enabled: draft.is_enabled === true,
               threshold_amount: text(draft.threshold_amount),
+              destination_scope: draft.destination_scope,
+              discount_percent: String(discount),
+              subtotal_basis: draft.subtotal_basis,
+              end_exclusive: draft.end_exclusive,
               currency_code: draft.currency_code || "NGN",
               effective_from: datePayload(starts, seed.effective_from),
               effective_to: datePayload(ends, seed.effective_to),
@@ -384,7 +460,7 @@ function CampaignForm({
         ) : null}
         <fieldset className="settings-stack" disabled={saving || !canEdit}>
           <label>
-            Policy name
+            Campaign name
             <input
               value={text(draft.policy_name)}
               required
@@ -407,45 +483,85 @@ function CampaignForm({
               onChange={(v) => set("channel_code", v)}
             />
           </div>
+          <SelectField
+            label="Delivery area"
+            name="destination_scope"
+            choices={
+              options(meta.destination_options).length
+                ? options(meta.destination_options)
+                : [
+                    { value: "lagos", label: "Lagos" },
+                    { value: "outside_lagos", label: "Outside Lagos" },
+                  ]
+            }
+            value={destination(draft)}
+            onChange={(v) => set("destination_scope", v)}
+          />
+          <p className="delivery-offer-help">
+            {destination(draft) === "lagos"
+              ? "Delivery destinations in Lagos."
+              : "Nigerian delivery destinations excluding Lagos."}{" "}
+            Store pickup and locker pickup are excluded.
+          </p>
           <fieldset>
-            <legend>Status</legend>
-            <div className="settings-form-actions">
-              {[true, false].map((on) => (
+            <legend>Offer type</legend>
+            <div className="delivery-offer-types">
+              {[
+                ["free", "Free delivery"],
+                ["percentage", "Percentage off delivery"],
+              ].map(([value, label]) => (
                 <button
-                  key={String(on)}
+                  key={value}
                   type="button"
-                  className={`settings-action ${draft.is_enabled === on ? "primary" : ""}`}
-                  aria-pressed={draft.is_enabled === on}
-                  onClick={() => set("is_enabled", on)}
+                  className={`settings-action ${offerType === value ? "is-selected" : ""}`}
+                  aria-pressed={offerType === value}
+                  onClick={() => {
+                    setOfferType(value);
+                    if (
+                      value === "percentage" &&
+                      discountPercent(draft) === 100
+                    )
+                      set("discount_percent", "30");
+                    else setDirty(true);
+                  }}
                 >
-                  {on ? "On" : "Off"}
+                  {offerType === value ? "●" : "○"} {label}
                 </button>
               ))}
             </div>
           </fieldset>
-          <label>
-            Threshold
-            <input
-              type="number"
-              min="0.01"
-              step="0.01"
-              required
-              value={text(draft.threshold_amount)}
-              onChange={(e) => set("threshold_amount", e.target.value)}
-            />
-            <small>After-discount basket total (₦). Lagos delivery only.</small>
-          </label>
-          <SelectField
-            label="Currency"
-            name="currency_code"
-            value={text(draft.currency_code || "NGN")}
-            choices={
-              options(meta.currency_options).length
-                ? options(meta.currency_options)
-                : [{ value: "NGN", label: "NGN" }]
-            }
-            onChange={(v) => set("currency_code", v)}
-          />
+          <div
+            className={`settings-grid ${offerType === "free" ? "delivery-offer-full" : ""}`}
+          >
+            {offerType === "percentage" ? (
+              <label>
+                Delivery discount (%)
+                <input
+                  type="number"
+                  required
+                  min="0.01"
+                  max="99.99"
+                  step="0.01"
+                  value={text(draft.discount_percent)}
+                  onChange={(e) => set("discount_percent", e.target.value)}
+                />
+              </label>
+            ) : null}
+            <label>
+              Minimum order value (₦)
+              <input
+                type="number"
+                required
+                min="0.01"
+                max="9999999999.99"
+                step="0.01"
+                value={text(draft.threshold_amount)}
+                onChange={(e) => set("threshold_amount", e.target.value)}
+              />
+              <small>{goodsBasis(draft)}</small>
+            </label>
+          </div>
+
           <div className="settings-grid">
             <label>
               Starts
@@ -478,8 +594,53 @@ function CampaignForm({
           ) : null}
           <p>
             All dates use Lagos time (WAT, UTC+1), including when working from
-            another timezone.
+            another timezone.{" "}
+            {draft.end_exclusive
+              ? "Normal fees resume at Ends. To include a full final day, use 00:00 the following morning."
+              : "This existing campaign retains its original inclusive end time."}
           </p>
+          <fieldset>
+            <legend>Campaign status</legend>
+            <div className="settings-form-actions">
+              {[true, false].map((on) => (
+                <button
+                  key={String(on)}
+                  type="button"
+                  className={`settings-action ${draft.is_enabled === on ? "primary" : ""}`}
+                  aria-pressed={draft.is_enabled === on}
+                  onClick={() => set("is_enabled", on)}
+                >
+                  {on ? "On" : "Off"}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          {conflicts.length ? (
+            <Notice
+              warning
+              title={`An ${destination(draft) === "outside_lagos" ? "outside-Lagos" : "Lagos"} offer overlaps these dates`}
+            >
+              <p>{conflicts.map((r) => text(r.policy_name)).join(", ")}</p>
+              <p>
+                Edit that campaign or choose other dates. Offers for the other
+                region stay unchanged.
+              </p>
+            </Notice>
+          ) : (
+            <Notice title="What customers will pay">
+              <p>
+                At {money(threshold)}:{" "}
+                {offerType === "free"
+                  ? "customer delivery fee is ₦0."
+                  : `₦12,000 delivery → ${money((12000 * (100 - discount)) / 100)}.`}
+              </p>
+              <p>
+                Below the minimum: normal delivery fee. The other region’s offer
+                stays separately scheduled.
+              </p>
+            </Notice>
+          )}
+
           <label>
             Notes (optional)
             <textarea
@@ -489,25 +650,6 @@ function CampaignForm({
             />
           </label>
         </fieldset>
-        {draft.is_enabled && replaced.length ? (
-          <Notice
-            warning
-            title="This replaces the current enabled campaign immediately"
-          >
-            {replaced.map((r) => text(r.policy_name)).join(", ")} will be turned
-            off when you save, even if this campaign starts in the future.{" "}
-            {starts && new Date(`${starts}:00+01:00`).getTime() > Date.now()
-              ? "There will be a gap until the new start time."
-              : ""}
-          </Notice>
-        ) : (
-          <Notice title="What saving does">
-            {draft.is_enabled
-              ? "Applies this threshold and timeframe to new eligible quotes."
-              : "Keeps this campaign Off. Any current enabled campaign stays in place."}{" "}
-            Existing order charges and campaign history are preserved.
-          </Notice>
-        )}
       </form>
     </SettingsDrawer>
   );
