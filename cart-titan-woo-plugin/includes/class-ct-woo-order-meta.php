@@ -61,6 +61,8 @@ final class CT_Woo_Order_Meta
             ?? ''
         ));
         $order->update_meta_data('_ct_original_delivery_charge_amount', (string) ($option['metadata']['original_customer_charge_amount'] ?? ''));
+        $order->update_meta_data('_ct_delivery_discount_percent', (string) ($option['metadata']['delivery_discount_percent'] ?? '0.00'));
+        $order->update_meta_data('_ct_delivery_discount_amount', (string) ($option['metadata']['delivery_discount_amount'] ?? '0.00'));
         $order->update_meta_data('_ct_delivery_discount_reason', (string) ($option['metadata']['delivery_discount_reason'] ?? ''));
         $order->update_meta_data('_ct_rule_refs_json', wp_json_encode($option['metadata']['rule_refs'] ?? []));
         $order->update_meta_data('_ct_provider_hint', (string) ($option['provider_hint'] ?? ''));

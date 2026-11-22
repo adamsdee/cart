@@ -135,6 +135,7 @@ final class CT_Test_Cart
     {
         return 10000.0;
     }
+    public function get_cart_contents_total(): float { return (float) $this->get_subtotal(); }
 
     public function get_cart(): array
     {

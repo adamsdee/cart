@@ -53,7 +53,7 @@ const settingsCopy: Record<SettingsSection, string> = {
   providers: "Manage delivery partners from one clean directory, then open a provider drawer only when you need to create, edit, or review the record.",
   coverage: "See exactly what Cart Titan currently exposes to checkout, keep visibility separate from serviceability, and prepare the model for future LGA-level geography ingest.",
   deliveryRules: "Manage the live delivery truth in one place: whether an option is allowed, what it costs now, and the history behind each change.",
-  freeDelivery: "Control whether Woo checkout gets free delivery, the threshold amount, and the active timeframe without a code change.",
+  freeDelivery: "Set free or discounted delivery by destination, minimum order value and campaign dates.",
   fallbackRules: "Manage unresolved-area fallback charges explicitly so operators can change fallback behavior without corrupting canonical area rules.",
   sameDayPolicies: "Manage the shared same-day cutoff and active weekdays in one place so availability policy changes do not require many area edits.",
   users: "Manage staff access to Cart. Access management is separate from operational roles.",

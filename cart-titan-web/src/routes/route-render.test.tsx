@@ -538,15 +538,15 @@ describe("route-owned Cart Titan frontend", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /Free delivery/ }));
 
-    expect(await screen.findByRole("heading", {name:"Free delivery"})).toBeInTheDocument();
+    expect(await screen.findByRole("heading", {name:"Free delivery & discounts"})).toBeInTheDocument();
     expect(screen.queryByDisplayValue("Free delivery threshold")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Add campaign" }));
-    fireEvent.change(await screen.findByLabelText("Policy name"), {target:{value:"Free delivery threshold"}});
+    fireEvent.change(await screen.findByLabelText("Campaign name"), {target:{value:"Free delivery threshold"}});
     expect(screen.getByRole("button", { name: "On" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Off" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "On" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save free delivery policy" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save campaign" }));
 
     await waitFor(() => {
       const calls = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls;

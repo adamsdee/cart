@@ -220,8 +220,8 @@ def _redis_generation_key(store_code: str) -> str:
 
 def _redis_cache_key(*, store_code: str, channel_code: str | None) -> str:
     if not channel_code:
-        return f"storefront_config:{store_code}"
-    return f"storefront_config:{store_code}:{channel_code}"
+        return f"storefront_config:{store_code}:delivery-offers-v1"
+    return f"storefront_config:{store_code}:{channel_code}:delivery-offers-v1"
 
 
 def _redis_store_pattern(store_code: str) -> str:

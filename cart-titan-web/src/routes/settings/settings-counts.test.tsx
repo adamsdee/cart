@@ -38,7 +38,7 @@ it("refreshes tab totals after adding a policy without reopening Settings", asyn
   fireEvent.click(await screen.findByRole("button", {name:"Free delivery7"}));
   await waitFor(()=>expect(screen.getByRole("button", {name:"Add campaign"})).not.toBeDisabled());
   fireEvent.click(screen.getByRole("button", {name:"Add campaign"}));
-  fireEvent.change(screen.getByLabelText("Policy name"), {target:{value:"New campaign"}});
-  fireEvent.click(screen.getByRole("button", {name:"Save free delivery policy"}));
+  fireEvent.change(screen.getByLabelText("Campaign name"), {target:{value:"New campaign"}});
+  fireEvent.click(screen.getByRole("button", {name:"Save campaign"}));
   await waitFor(() => expect(screen.getByRole("button", {name:"Free delivery8"})).toBeInTheDocument());
 });

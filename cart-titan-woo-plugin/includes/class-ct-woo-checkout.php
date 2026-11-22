@@ -536,6 +536,7 @@ JS
             'requested_at' => gmdate('c'),
             'cart' => [
                 'subtotal_amount' => WC()->cart ? (float) WC()->cart->get_subtotal() : 0,
+                'discounted_subtotal_amount' => WC()->cart ? (float) WC()->cart->get_cart_contents_total() : 0,
                 'lines' => array_values(
                     array_map(
                         static function (array $item): array {

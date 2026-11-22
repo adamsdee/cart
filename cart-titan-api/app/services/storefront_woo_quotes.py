@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import re
 from uuid import uuid4
 
@@ -133,6 +133,9 @@ class FreeDeliveryDecision:
     source: str
     policy_id: str | None
     inactive_reason: str | None
+    destination_scope: str = "lagos"
+    discount_percent: Decimal = Decimal("100")
+    subtotal_basis: str = "legacy_fallback"
 
 
 def build_woo_quote(db: Session, payload: WooQuoteRequest) -> dict:
@@ -141,7 +144,19 @@ def build_woo_quote(db: Session, payload: WooQuoteRequest) -> dict:
 
     snapshot = get_storefront_config_snapshot(db, store_code=payload.store_code, channel_code=payload.channel)
     quote_id = f"qt_{uuid4().hex[:18]}"
-    expires_at = datetime.now(UTC) + timedelta(minutes=15)
+    now = datetime.now(UTC)
+    expires_at = now + timedelta(minutes=15)
+    # Open checkouts must refresh when a scheduled campaign starts or ends.
+    for policy in snapshot.free_delivery_policies:
+        if not policy.is_enabled:
+            continue
+        for boundary in (policy.effective_from, policy.effective_to):
+            if boundary is not None:
+                boundary = _aware_datetime(boundary)
+                if boundary == policy.effective_to and not policy.end_exclusive:
+                    boundary += timedelta(microseconds=1)
+                if now < boundary < expires_at:
+                    expires_at = boundary
     area = _resolve_area(snapshot, payload.customer_context.delivery_area_code, payload.customer_context.city_name)
     requested_at = _requested_at(payload.requested_at)
     all_options = []
@@ -218,7 +233,7 @@ def _build_delivery_options(
                 "option_code": option_code,
                 "mode": "delivery",
                 "label": _delivery_option_label(service_level_code, is_interstate=is_interstate),
-                "checkout_delivery_charge_amount": int(charge_amount),
+                "checkout_delivery_charge_amount": float(charge_amount),
                 "currency": payload.currency,
                 "pickup_location_code": None,
                 "locker_location_code": None,
@@ -283,7 +298,7 @@ def _build_interstate_delivery_options(db: Session, snapshot, payload: WooQuoteR
                 "option_code": f"delivery.extended.{area_code}.{provider_code}",
                 "mode": "delivery",
                 "label": label,
-                "checkout_delivery_charge_amount": int(charge_amount),
+                "checkout_delivery_charge_amount": float(charge_amount),
                 "currency": payload.currency,
                 "pickup_location_code": None,
                 "locker_location_code": None,
@@ -337,7 +352,7 @@ def _build_generic_interstate_delivery_option(snapshot, payload: WooQuoteRequest
         "option_code": f"delivery.extended.{area_code}",
         "mode": "delivery",
         "label": "Interstate Delivery (5-7 working days)",
-        "checkout_delivery_charge_amount": int(charge_amount),
+        "checkout_delivery_charge_amount": float(charge_amount),
         "currency": payload.currency,
         "pickup_location_code": None,
         "locker_location_code": None,
@@ -374,42 +389,56 @@ def _apply_free_delivery_threshold(
     destination_state_code: str | None,
 ) -> tuple[Decimal, dict]:
     subtotal_basis = _cart_free_delivery_basis_amount(payload)
-    decision = _resolve_free_delivery_decision(snapshot, requested_at=requested_at)
+    state = _normalized_state_code(destination_state_code)
+    destination_scope = "outside_lagos" if state in REFERENCE_STATE_ZONE_CODES and state != "LA" else "lagos"
+    decision = _resolve_free_delivery_decision(snapshot, requested_at=requested_at, destination_scope=destination_scope)
     threshold = decision.threshold_amount
-    is_lagos_destination = _normalized_state_code(destination_state_code) == "LA"
+    country = (payload.customer_context.country_code or "").upper()
+    is_destination_eligible = (
+        (state == "LA" if decision.destination_scope == "lagos" else state in REFERENCE_STATE_ZONE_CODES and state != "LA")
+        and (country == "NG" or (not country and decision.subtotal_basis == "legacy_fallback"))
+    )
+    missing_discounted_subtotal = decision.subtotal_basis == "after_discounts" and payload.cart.discounted_subtotal_amount is None
     inactive_reason = decision.inactive_reason
-    if decision.is_enabled and not is_lagos_destination:
-        inactive_reason = "non_lagos_destination"
-    free_delivery_applied = (
-        decision.is_enabled
-        and is_lagos_destination
+    if decision.is_enabled and not is_destination_eligible:
+        inactive_reason = "non_lagos_destination" if decision.destination_scope == "lagos" else "ineligible_destination"
+    elif decision.is_enabled and missing_discounted_subtotal:
+        inactive_reason = "discounted_subtotal_required"
+    applied = (
+        decision.is_enabled and is_destination_eligible and not missing_discounted_subtotal
+        and payload.fulfillment_intent.mode in (None, "delivery")
         and payload.currency.upper() == decision.currency_code
-        and subtotal_basis >= threshold
+        and subtotal_basis.is_finite() and subtotal_basis >= threshold
         and customer_charge_amount > Decimal("0")
     )
+    charge = (customer_charge_amount * (Decimal("100") - decision.discount_percent) / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) if applied else customer_charge_amount
     metadata = {
-        "free_delivery_applied": free_delivery_applied,
+        "free_delivery_applied": applied and decision.discount_percent == Decimal("100"),
         "free_delivery_threshold_amount": f"{threshold:.2f}",
         "free_delivery_basis": _cart_free_delivery_basis_name(payload),
         "cart_subtotal_amount": f"{_decimal_amount(payload.cart.subtotal_amount):.2f}",
         "cart_discounted_subtotal_amount": f"{_decimal_amount(payload.cart.discounted_subtotal_amount):.2f}"
-        if payload.cart.discounted_subtotal_amount is not None
-        else None,
+        if payload.cart.discounted_subtotal_amount is not None else None,
         "original_customer_charge_amount": f"{customer_charge_amount:.2f}",
-        "delivery_discount_reason": "order_subtotal_threshold" if free_delivery_applied else None,
+        "delivery_discount_reason": "order_subtotal_threshold" if applied else None,
+        "delivery_discount_applied": applied,
+        "delivery_discount_percent": f"{decision.discount_percent:.2f}" if applied else "0.00",
+        "delivery_discount_amount": f"{customer_charge_amount - charge:.2f}",
         "free_delivery_policy_source": decision.source,
         "free_delivery_policy_id": decision.policy_id,
         "free_delivery_policy_enabled": decision.is_enabled,
-        "free_delivery_scope": "lagos_only",
+        "free_delivery_scope": "lagos_only" if decision.destination_scope == "lagos" else "outside_lagos",
         "free_delivery_inactive_reason": inactive_reason,
     }
-    if free_delivery_applied:
-        return Decimal("0.00"), metadata
-    return customer_charge_amount, metadata
+    return charge, metadata
 
 
-def _resolve_free_delivery_decision(snapshot, *, requested_at: datetime) -> FreeDeliveryDecision:
-    policy = _preferred_free_delivery_policy(snapshot.free_delivery_policies, channel_code=snapshot.channel_code, requested_at=requested_at)
+def _resolve_free_delivery_decision(snapshot, *, requested_at: datetime, destination_scope: str = "lagos") -> FreeDeliveryDecision:
+    scoped = tuple(policy for policy in snapshot.free_delivery_policies if policy.destination_scope == destination_scope)
+    # Retain the legacy Lagos explanation for an interstate quote without an offer.
+    if not scoped and destination_scope != "lagos":
+        scoped = tuple(policy for policy in snapshot.free_delivery_policies if policy.destination_scope == "lagos")
+    policy = _preferred_free_delivery_policy(scoped, channel_code=snapshot.channel_code, requested_at=requested_at)
     if policy is not None:
         inactive_reason = _free_delivery_policy_inactive_reason(policy, requested_at)
         return FreeDeliveryDecision(
@@ -419,6 +448,9 @@ def _resolve_free_delivery_decision(snapshot, *, requested_at: datetime) -> Free
             source="settings",
             policy_id=str(policy.id),
             inactive_reason=inactive_reason,
+            destination_scope=policy.destination_scope,
+            discount_percent=Decimal(policy.discount_percent),
+            subtotal_basis=policy.subtotal_basis,
         )
 
     return FreeDeliveryDecision(
@@ -471,7 +503,7 @@ def _free_delivery_policy_inactive_reason(policy: FreeDeliveryPolicy, requested_
         return "settings_disabled"
     if policy.effective_from and requested_at < _aware_datetime(policy.effective_from):
         return "before_effective_from"
-    if policy.effective_to and requested_at > _aware_datetime(policy.effective_to):
+    if policy.effective_to and (requested_at >= _aware_datetime(policy.effective_to) if policy.end_exclusive else requested_at > _aware_datetime(policy.effective_to)):
         return "after_effective_to"
     return None
 

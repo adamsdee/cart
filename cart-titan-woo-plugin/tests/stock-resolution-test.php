@@ -39,6 +39,7 @@ class WC_Order_Item_Product {
     public function get_variation_id() { return 0; }
     public function get_quantity() { return $this->quantity; }
     public function get_subtotal() { return $this->subtotal; }
+    public function get_cart_contents_total(): float { return (float) $this->get_subtotal(); }
     public function get_total() { return $this->total; }
     public function get_taxes() { return $this->taxes; }
     public function get_meta($key) { return $this->meta[$key] ?? ''; }
