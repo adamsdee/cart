@@ -21,6 +21,7 @@ from app.cli.migrate import main as migrate
 from app.cli.bootstrap_auth import main as bootstrap
 from app.db.session import SessionLocal
 from app.models.operations import FulfillmentRoute, OrderOperation, OrderOperationLine
+from app.services.sandbox_orders import map_unassigned_sandbox_orders
 
 migrate()
 bootstrap()
@@ -45,6 +46,8 @@ with SessionLocal() as db:
             db.add(OrderOperationLine(order_operation_id=order.id, external_line_ref=f"item-{n}",
                 sku=item["sku"], product_name_snapshot=item["product_name_snapshot"], quantity_ordered=item["quantity_ordered"],
                 unit_price_amount=Decimal(str(item["unit_price_amount"])), line_total_amount=Decimal(str(item["line_total_amount"]))))
+    db.flush()
+    print(f"Prepared {map_unassigned_sandbox_orders(db)} sandbox orders for printing")
     db.commit()
 
 import uvicorn
