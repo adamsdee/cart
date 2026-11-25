@@ -22,10 +22,12 @@ from app.cli.bootstrap_auth import main as bootstrap
 from app.db.session import SessionLocal
 from app.models.operations import FulfillmentRoute, OrderOperation, OrderOperationLine
 from app.services.sandbox_orders import map_unassigned_sandbox_orders
+from app.services.sandbox_qc_user import ensure_sandbox_qc_user
 
 migrate()
 bootstrap()
 with SessionLocal() as db:
+    ensure_sandbox_qc_user(db, os.environ["CART_TITAN_AUTH_SEED_ADMIN_PASSWORD"])
     if db.get(FulfillmentRoute, "sandbox_delivery") is None:
         db.add(FulfillmentRoute(route_code="sandbox_delivery", route_name="Sandbox delivery", handover_mode="manual"))
         db.flush()
