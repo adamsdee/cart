@@ -23,7 +23,7 @@ const routeConfig = {
   orders: {
     queryKey: "orders",
     endpoint: "/orders",
-    defaultBucket: "needs_printing",
+    defaultBucket: "needs_reconciliation",
     title: "Orders",
     kicker: "Order processing",
     copy: "Print, pack, QC, and resolve pre-handover work from one route-owned queue.",

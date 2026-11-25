@@ -4,7 +4,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.build_meta import DEFAULT_API_CONTRACT_VERSION
@@ -18,7 +18,7 @@ class RuntimeSettings(BaseSettings):
         extra="ignore",
     )
 
-    database_url: str = "sqlite:///./cart_titan.db"
+    database_url: str = "sqlite:///./sandbox.db"
     auth_jwt_secret: str = "cart-titan-change-me"
     auth_token_ttl_minutes: int = 720
     auth_session_idle_minutes: int = 60
@@ -33,18 +33,18 @@ class RuntimeSettings(BaseSettings):
     auth_cookie_secure: bool = False
     auth_cookie_samesite: str = "lax"
     auth_cookie_domain: str | None = None
-    cors_allowed_origins: str = "http://localhost:3000,http://localhost:5173,https://orders.buybetter.ng,https://orders-staging.buybetter.ng,https://provider.orders.buybetter.ng,https://pickup.orders.buybetter.ng"
+    cors_allowed_origins: str = "http://localhost:3000,http://localhost:5173"
     ymir_ingest_secret: str | None = None
     warehouse_export_token: str | None = None
     ymir_admin_base_url: str | None = None
     ymir_api_token: str | None = None
     settlement_workspace_retired: bool = False
-    settlement_odoo_url: str = "https://adminbuybetter-odoo.odoo.com/odoo/provider-settlements"
+    settlement_odoo_url: str = ""
     ymir_request_timeout_seconds: int = 10
     resolution_test_adapter_allowed: bool = False
     woo_fulfillment_sync_enabled: bool = False
     shopify_fulfillment_sync_enabled: bool = False
-    storefront_shared_secret: str | None = "storefront-secret"
+    storefront_shared_secret: str | None = None
     interstate_provider_rate_card_enabled: bool = True
     provider_auto_approval_enabled: bool = False
     cache_redis_url: str | None = None
@@ -62,8 +62,8 @@ class RuntimeSettings(BaseSettings):
     mail_smtp_use_tls: bool = True
     mail_from_email: str | None = None
     mail_from_name: str = "BuyBetter Cart Titan"
-    app_base_url: str = "https://orders.buybetter.ng"
-    order_feedback_public_base_url: str = "https://feedback.buybetter.ng"
+    app_base_url: str = "http://localhost:5173"
+    order_feedback_public_base_url: str = "http://localhost:5173"
     order_feedback_token_ttl_days: int = 14
     object_storage_endpoint: str | None = Field(default=None, validation_alias="OBJECT_STORAGE_ENDPOINT")
     object_storage_bucket: str | None = Field(default=None, validation_alias="OBJECT_STORAGE_BUCKET")
@@ -89,6 +89,22 @@ class RuntimeSettings(BaseSettings):
     build_git_sha: str = "unknown"
     build_timestamp_utc: str = "unknown"
     api_contract_version: str = DEFAULT_API_CONTRACT_VERSION
+
+    @model_validator(mode="after")
+    def isolate_external_services(self) -> "RuntimeSettings":
+        # This checkout is a standalone sandbox. Do not enable integrations by
+        # accidentally importing configuration from another deployment.
+        self.zoho_enabled = False
+        self.woo_fulfillment_sync_enabled = False
+        self.shopify_fulfillment_sync_enabled = False
+        self.fez_auto_submit_enabled = False
+        for name in ("ymir_admin_base_url", "ymir_api_token", "ymir_ingest_secret",
+                     "fez_api_base_url", "fez_user_id", "fez_password", "fez_secret_key",
+                     "fez_webhook_secret", "mail_smtp_host", "storefront_shared_secret",
+                     "object_storage_endpoint", "object_storage_access_key_id",
+                     "object_storage_secret_access_key"):
+            setattr(self, name, None)
+        return self
 
     def bootstrap_users_payload(self) -> list[dict]:
         if self.bootstrap_users_json:

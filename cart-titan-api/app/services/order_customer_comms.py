@@ -367,7 +367,7 @@ def _build_fulfillment_payload(
             "receipt_url": None,
         },
         "store": store,
-        "booking_url": "https://consult.buybetter.ng/",
+        "booking_url": None,
         "returns_window_days": 30,
         "reply_to_is_monitored": False,
         "items": item_rows,

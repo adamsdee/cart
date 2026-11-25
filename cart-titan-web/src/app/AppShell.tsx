@@ -109,7 +109,7 @@ export const LoginPage = () => {
         >
           <label>
             Email
-            <input name="email" type="email" autoComplete="email" required placeholder="name@buybetter.ng" />
+            <input name="email" type="text" autoComplete="username" required placeholder="Username" />
           </label>
           <label>
             Password

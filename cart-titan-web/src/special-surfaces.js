@@ -24,10 +24,8 @@ const PROVIDER_STATUSES = [
 ];
 
 const detectWorkspaceSurface = (hostname, pathname = "/") => {
-  if (hostname === "provider.orders.buybetter.ng") return "provider";
-  if (hostname === "pickup.orders.buybetter.ng") return "pickup";
-  if (hostname === "orders-staging.buybetter.ng" && (pathname === "/provider" || pathname.startsWith("/provider/"))) return "provider";
-  if (hostname === "orders-staging.buybetter.ng" && (pathname === "/pickup" || pathname.startsWith("/pickup/"))) return "pickup";
+  if (pathname === "/provider" || pathname.startsWith("/provider/")) return "provider";
+  if (pathname === "/pickup" || pathname.startsWith("/pickup/")) return "pickup";
   return null;
 };
 

@@ -48,7 +48,6 @@ OPS_ADDRESS_LINES = (
     "BuyBetter Operations",
     "16B Aliu Animashaun Avenue",
     "Lekki Phase 1, Lagos",
-    "buybetter.ng",
 )
 
 PICKUP_ADDRESS_LINES = {
@@ -1371,7 +1370,7 @@ def _qr_payload_for_order(
     *,
     app_base_url: str | None = None,
 ) -> str:
-    base_url = _clean_text(app_base_url) or _clean_text(get_settings().app_base_url) or "https://orders.buybetter.ng"
+    base_url = _clean_text(app_base_url) or _clean_text(get_settings().app_base_url) or "http://localhost:5173"
     return f"{base_url.rstrip('/')}/orders/{operation.id}"
 
 

@@ -1,0 +1,19 @@
+FROM node:22-alpine AS frontend
+WORKDIR /web
+RUN corepack enable
+COPY cart-titan-web/package.json cart-titan-web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY cart-titan-web/index.html cart-titan-web/tsconfig.json cart-titan-web/vite.config.ts ./
+COPY cart-titan-web/src ./src
+RUN pnpm build
+
+FROM python:3.13-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+WORKDIR /app
+COPY cart-titan-api/pyproject.toml cart-titan-api/README.md cart-titan-api/alembic.ini ./
+COPY cart-titan-api/alembic ./alembic
+COPY cart-titan-api/app ./app
+COPY cart-titan-api/data ./data
+RUN pip install .
+COPY --from=frontend /web/dist /app/static
+CMD ["python", "-m", "app.sandbox_start"]

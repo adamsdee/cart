@@ -6,7 +6,9 @@ __pycache__/
 *.pyc
 
 cart-titan-api/cart_titan.db
+cart-titan-api/sandbox.db
 cart-titan-web/node_modules/
+cart-titan-web/docs-site/node_modules/
 cart-titan-web/dist/
 
 deploy/hetzner/*.env
