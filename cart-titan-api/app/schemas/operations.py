@@ -462,6 +462,13 @@ class PickupCompletionRequest(BaseModel):
     note: str | None = None
 
 
+class PickupDeliveryRequest(BaseModel):
+    expected_attempt: int | None = Field(default=None, ge=1)
+    address: str = Field(min_length=3, max_length=255)
+    fee: Decimal = Field(ge=0, max_digits=12, decimal_places=2)
+    customer_confirmed: bool
+
+
 class FezLockerSubmissionResponse(BaseModel):
     status: str
     submission_id: UUID | None = None

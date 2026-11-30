@@ -17,6 +17,7 @@ from app.schemas.operations import (
     HandoverRequest,
     OrderQueueResponse,
     PickupCompletionRequest,
+    PickupDeliveryRequest,
     ProviderAssignmentRequest,
     ProviderStatusUpdateRequest,
     StatusNoteRequest,
@@ -38,6 +39,8 @@ from app.services.operations import (
     record_handover,
     record_locker_deposit,
     record_pickup_arrival,
+    ship_to_surulere,
+    convert_pickup_to_delivery,
     send_pickup_ready_notification,
 )
 from app.services.token_auth import AuthContext
@@ -232,6 +235,20 @@ def pickup_notification(
     require_current_attempt(db, order_operation_id, payload.expected_attempt)
     send_pickup_ready_notification(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
     return WorkflowMutationResponse(status="pickup_ready_email_requested", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/pickup-to-delivery", response_model=WorkflowMutationResponse)
+def pickup_to_delivery(order_operation_id: UUID, payload: PickupDeliveryRequest, db: Session = Depends(get_db), auth: AuthContext = Depends(require_permission("provider.assign"))) -> WorkflowMutationResponse:
+    require_current_attempt(db, order_operation_id, payload.expected_attempt)
+    convert_pickup_to_delivery(db, auth=auth, order_operation_id=order_operation_id, address=payload.address, fee=payload.fee, customer_confirmed=payload.customer_confirmed)
+    return WorkflowMutationResponse(status="pickup_changed_to_delivery", order_operation_id=order_operation_id)
+
+
+@router.post("/{order_operation_id}/ship-to-surulere", response_model=WorkflowMutationResponse)
+def pickup_ship_to_surulere(order_operation_id: UUID, payload: StatusNoteRequest, db: Session = Depends(get_db), auth: AuthContext = Depends(require_permission("handover.record"))) -> WorkflowMutationResponse:
+    require_current_attempt(db, order_operation_id, payload.expected_attempt)
+    ship_to_surulere(db, auth=auth, order_operation_id=order_operation_id, note=payload.note)
+    return WorkflowMutationResponse(status="pickup_shipped_to_surulere", order_operation_id=order_operation_id)
 
 
 @router.post("/{order_operation_id}/pickup-arrival", response_model=WorkflowMutationResponse)

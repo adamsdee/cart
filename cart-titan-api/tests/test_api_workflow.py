@@ -2476,6 +2476,31 @@ def test_store_pickup_ready_flow_is_permission_gated_and_completes_without_provi
         assert [row["event_type"] for row in timeline.json()[:2]] == ["pickup_completed", "pickup_ready_email_requested"]
 
 
+def test_store_pickup_can_change_to_customer_requested_delivery() -> None:
+    with _build_session() as session:
+        bootstrap_auth(session, settings=RuntimeSettings(bootstrap_users_json='[{"email":"dispatch@example.com","name":"Dispatch","password":"secret","role_codes":["logistics_coordinator"]}]'))
+        session.add_all([
+            FulfillmentRoute(route_code="test_store", route_name="Lekki Store", handover_mode="pickup", provider_fulfillment_method_code="store_pickup"),
+            FulfillmentRoute(route_code="sandbox_delivery", route_name="Sandbox delivery", handover_mode="manual"),
+        ])
+        order = OrderOperation(external_order_ref="PICKUP-CHANGE", storefront_code="sandbox", channel_code="ECOM", route_code="test_store", current_status="ready", payment_state="cleared", is_actionable=True, customer_name_snapshot="Test customer", currency_code="NGN", order_total_amount=Decimal("1000"))
+        session.add(order)
+        session.commit()
+        client = _client_with_seed(session)
+        _login(client, "dispatch@example.com")
+        payload = {"address": "10 Test Street, Lagos", "fee": "1500.00", "customer_confirmed": False}
+        assert client.post(f"/deliveries/{order.id}/pickup-to-delivery", json=payload).status_code == 422
+        payload["customer_confirmed"] = True
+        assert client.post(f"/deliveries/{order.id}/pickup-to-delivery", json=payload).status_code == 200
+        session.refresh(order)
+        assert order.route_code == "sandbox_delivery"
+        assert order.delivery_address_line_1 == "10 Test Street, Lagos"
+        assert order.fulfillment_override["previous"]["route_code"] == "test_store"
+        assert order.fulfillment_override["delivery_fee"] == "1500.00"
+        assert order.fulfillment_override["fee_payment_status"] == "not_verified"
+        assert client.post(f"/deliveries/{order.id}/pickup-to-delivery", json=payload).status_code == 409
+
+
 def test_surulere_pickup_waits_for_store_arrival_before_notification_and_collection() -> None:
     with _build_session() as session:
         bootstrap_auth(
@@ -2568,6 +2593,10 @@ def test_surulere_pickup_waits_for_store_arrival_before_notification_and_collect
         lookup_too_early = dispatch.get("/pickup-workspace/orders/lookup?order_reference=WOO-SURULERE-PICKUP-1")
         assert lookup_too_early.status_code == 409
 
+        assert dispatch.post(f"/deliveries/{operation.id}/pickup-arrival", json={"note": "Too early"}).status_code == 409
+        shipped = dispatch.post(f"/deliveries/{operation.id}/ship-to-surulere", json={"note": "On the way"})
+        assert shipped.status_code == 200
+        assert dispatch.post(f"/deliveries/{operation.id}/ship-to-surulere", json={}).status_code == 409
         arrived = dispatch.post(
             f"/deliveries/{operation.id}/pickup-arrival",
             json={"note": "Arrived at Surulere store."},

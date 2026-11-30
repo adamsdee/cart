@@ -93,6 +93,8 @@ def eligibility(db: Session, auth: AuthContext, ids: list[UUID]) -> dict:
                     reason = ops._pickup_pending_note(order, route)
                 elif action == 'pickup_arrival' and availability != 'arrival_pending':
                     reason = 'Arrival is not required or is already recorded'
+                elif action == 'pickup_arrival' and 'surulere' in f'{ops._pickup_location_code(order, route)} {ops._pickup_location_label(order, route)}'.lower() and not any(e.event_type == 'pickup_shipped_to_surulere' for e in current_events(order, events[order.id])):
+                    reason = 'Record shipment to Surulere first'
                 elif action == 'locker_deposit' and (availability != 'deposit_pending' or order.route_code == 'abuja_fez_locker_pickup'):
                     reason = 'Deposit is not required, already recorded, or confirmed by the provider'
             actions[action] = reason

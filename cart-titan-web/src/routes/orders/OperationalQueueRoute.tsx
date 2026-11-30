@@ -11,6 +11,7 @@ import { ErrorState, LoadingState } from "../../shared/ui/StateViews";
 import { hasPermission } from "../../app/access";
 import { useAuth } from "../../shared/auth/AuthContext";
 import { getPrintBlockReason, getPrintReadiness, openPackingSlipPdf, type PackingSlipFormat } from "../../shared/orders/packingSlips";
+import { printManifest } from "../../shared/orders/manifest";
 import { orderIdFromScan } from "../../shared/orders/orderScan";
 import { CloseableDetails, closeContainingDetails } from "../../shared/ui/CloseableDetails";
 
@@ -394,6 +395,12 @@ export const OperationalQueueRoute = ({ kind }: { kind: QueueKind }) => {
   const batchActions = useMemo<BatchAction[]>(() => {
     const disabled = printMutation.isPending || bulkBusy || isQueueRefreshing || selectedRows.some(row => Boolean(getPrintBlockReason(row)));
     const actions: BatchAction[] = [];
+    if ((kind === "orders" || kind === "logistics") && hasPermission(user, "queue.read") && selectedRows.every(row => row.latest_provider_code && ["ready", "in_progress", "delivery_exception"].includes(row.current_status))) {
+      actions.push({ label: "Manifest: print selected", disabled: isQueueRefreshing || bulkBusy, onRun: target => {
+        closeContainingDetails(target);
+        void printManifest(selectedRows.map(row => row.id)).catch(error => setQueueError(error.message));
+      } });
+    }
     const printVerb = selectedRows.length > 0 && selectedRows.every(row => getPrintReadiness(row).state === "printed") ? "Reprint" : "Print";
     if (kind === "orders" && hasPermission(user, "print_batch.create")) {
       actions.push({

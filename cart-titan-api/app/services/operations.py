@@ -2647,12 +2647,61 @@ def record_actual_delivery_cost(
     db.commit()
 
 
+def convert_pickup_to_delivery(db: Session, *, auth: AuthContext, order_operation_id: UUID, address: str, fee: Decimal, customer_confirmed: bool) -> None:
+    context = _require_operation_context(db, order_operation_id, lock=True)
+    order = context.operation
+    _require_actionable(order)
+    old_route = db.get(FulfillmentRoute, order.route_code)
+    if _resolve_required_fulfillment_method_code(old_route) != "store_pickup" or order.current_status != "ready" or context.assignments:
+        raise HTTPException(status_code=409, detail="only unassigned ready store pickups can be changed to delivery")
+    if not customer_confirmed or not address.strip():
+        raise HTTPException(status_code=422, detail="customer confirmation and delivery address are required")
+    routes = list(db.scalars(select(FulfillmentRoute).where(FulfillmentRoute.is_active.is_(True))))
+    route = next((r for r in routes if r.route_code == "sandbox_delivery" and _resolve_required_fulfillment_method_code(r) == "provider_delivery"), None)
+    route = route or next((r for r in routes if _resolve_required_fulfillment_method_code(r) == "provider_delivery"), None)
+    if route is None:
+        raise HTTPException(status_code=409, detail="no delivery route is configured")
+    previous = {"route_code": order.route_code, "pickup_location_code": order.pickup_location_code, "pickup_location_label": order.pickup_location_label, "address": order.delivery_address_line_1, "service_level_code": order.service_level_code, "coverage_code": order.coverage_code, "delivery_area_code": order.delivery_area_code, "state_code": order.state_code, "fulfillment_override": order.fulfillment_override}
+    order.fulfillment_override = {"kind": "pickup_to_delivery", "previous": previous, "address": address.strip(), "delivery_fee": str(fee), "fee_payment_status": "not_verified", "confirmed_by": auth.email}
+    order.route_code = route.route_code
+    order.delivery_address_line_1 = address.strip()
+    order.delivery_address_line_2 = None
+    order.delivery_city = None
+    order.delivery_state = None
+    order.service_level_code = None
+    order.coverage_code = None
+    order.delivery_area_code = None
+    order.state_code = None
+    order.delivery_postcode = None
+    order.pickup_location_code = None
+    order.pickup_location_label = None
+    _record_pickup_availability_event(db, order, event_type="pickup_changed_to_delivery", actor_ref=auth.email, note=f"Customer requested delivery to {address.strip()}; delivery fee {fee} {order.currency_code}, payment not verified. Previous pickup route: {previous['route_code']}")
+    db.commit()
+
+
+def ship_to_surulere(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None) -> None:
+    context = _require_operation_context(db, order_operation_id, lock=True)
+    _require_actionable(context.operation)
+    route = db.get(FulfillmentRoute, context.operation.route_code)
+    _require_pickup_pending_availability(context.operation, route, expected_policy="arrival_required")
+    if "surulere" not in f"{_pickup_location_code(context.operation, route)} {_pickup_location_label(context.operation, route)}".lower():
+        raise HTTPException(status_code=409, detail="this is not a Surulere pickup")
+    events = current_events(context.operation, list_fulfillment_events(db, order_operation_id))
+    if any(event.event_type in {"pickup_shipped_to_surulere", "pickup_arrived_at_location"} for event in events):
+        raise HTTPException(status_code=409, detail="shipment or arrival is already recorded")
+    _record_pickup_availability_event(db, context.operation, event_type="pickup_shipped_to_surulere", actor_ref=auth.email, note=note or "Shipped to Surulere store")
+    db.commit()
+
+
 def record_pickup_arrival(db: Session, *, auth: AuthContext, order_operation_id: UUID, note: str | None = None, commit: bool = True) -> None:
     context = _require_operation_context(db, order_operation_id, lock=True)
     _require_actionable(context.operation)
     route = db.get(FulfillmentRoute, context.operation.route_code)
     _require_pickup_pending_availability(context.operation, route, expected_policy="arrival_required")
-    if any(event.event_type == "pickup_arrived_at_location" for event in current_events(context.operation, list_fulfillment_events(db, order_operation_id))):
+    events = current_events(context.operation, list_fulfillment_events(db, order_operation_id))
+    if "surulere" in f"{_pickup_location_code(context.operation, route)} {_pickup_location_label(context.operation, route)}".lower() and not any(event.event_type == "pickup_shipped_to_surulere" for event in events):
+        raise HTTPException(status_code=409, detail="record shipment to Surulere before arrival")
+    if any(event.event_type == "pickup_arrived_at_location" for event in events):
         raise HTTPException(status_code=409, detail="this readiness step is already recorded")
     _record_pickup_availability_event(
         db,

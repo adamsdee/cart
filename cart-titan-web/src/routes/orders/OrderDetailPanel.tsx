@@ -31,6 +31,7 @@ import { ErrorState, LoadingState } from "../../shared/ui/StateViews";
 import { canFinanceLane, hasPermission } from "../../app/access";
 import { useAuth } from "../../shared/auth/AuthContext";
 import { getPrintBlockReason, getPrintReadiness, openPackingSlipPdf, type PackingSlipFormat } from "../../shared/orders/packingSlips";
+import { printManifest } from "../../shared/orders/manifest";
 import { CloseableDetails } from "../../shared/ui/CloseableDetails";
 import { OptionalDeliveryDetails } from "./OptionalDeliveryDetails";
 import { OrderFollowUp } from "./OrderFollowUp";
@@ -252,18 +253,22 @@ const pickupProofFromNote = (note?: string | null): PickupCollectionProof => {
 
 const workflowStages = (detail: OrderDetail) => {
   const pickupLike = isStorePickup(detail);
+  const surulere = pickupLike && /surulere/i.test(`${detail.pickup_location_label || ""} ${detail.route_code} ${detail.route_name || ""}`);
   return [
     { key: "needs_printing", label: "Needs print" },
     { key: "ready_to_pack", label: "Packing" },
     { key: "picked", label: "QC" },
-    { key: "ready", label: pickupLike ? "Pickup ready" : "Handover" },
+    { key: "ready", label: surulere ? "Ready for transfer" : pickupLike ? "Pickup ready" : "Handover" },
+    ...(surulere ? [{ key: "pickup_shipped_to_surulere", label: "Shipped to Surulere" }, { key: "pickup_arrived_at_location", label: "Pickup ready" }] : []),
+    ...(!pickupLike ? [{ key: "in_progress", label: "Shipped" }] : []),
     { key: pickupLike ? "pickup_completed" : "delivered", label: pickupLike ? "Collected" : "Delivered" },
   ];
 };
 
 const workflowIndex = (detail: OrderDetail, stages: Array<{ key: string; label: string }>) => {
   if (detail.current_status === "delivered" || detail.current_status === "pickup_completed") return stages.length - 1;
-  if (detail.current_status === "delivery_exception" || detail.current_status === "in_progress" || detail.current_status === "finance_review") {
+  if (detail.current_status === "in_progress") return Math.max(0, stages.findIndex(stage => stage.key === "in_progress"));
+  if (detail.current_status === "delivery_exception" || detail.current_status === "finance_review") {
     return Math.max(0, stages.findIndex((stage) => stage.key === "ready"));
   }
   const directIndex = stages.findIndex((stage) => stage.key === detail.current_status);
@@ -321,6 +326,9 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const lastRevealed = useRef("");
   const [revealedSection, setRevealedSection] = useState<string | null>(null);
   const [assignmentBusy, setAssignmentBusy] = useState(false);
+  const [collecting, setCollecting] = useState(false);
+  const [convertingPickup, setConvertingPickup] = useState(false);
+  const [manifestError, setManifestError] = useState("");
   const queryClient = useQueryClient();
   const detailQuery = useQuery({
     queryKey: ["orders", orderId, "detail"],
@@ -367,6 +375,8 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
   const actionMutation = useMutation({
     mutationFn: ({ path, payload }: { path: string; payload?: unknown }) => postJson(path, payload),
     onSuccess: async () => {
+      setCollecting(false);
+      setConvertingPickup(false);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["orders"] }),
         queryClient.invalidateQueries({ queryKey: ["deliveries"] }),
@@ -462,6 +472,22 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
 
 
   const workflowActions = [
+    detail.assignments?.length && ["ready", "in_progress", "delivery_exception"].includes(detail.current_status) && can("queue.read") ? <button key="manifest" className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => { setManifestError(""); void printManifest([detail.id]).catch(error => setManifestError(error.message)); }}>Manifest: print</button> : null,
+    isStorePickup(detail) && detail.current_status === "ready" && /surulere/i.test(`${detail.pickup_location_label || ""} ${detail.route_code} ${detail.route_name || ""}`) && detail.pickup_availability_state === "arrival_pending" && can("handover.record") ? (
+      <button key="ship-surulere" className="dub-button dub-button-outline order-detail-menu-action" type="button" disabled={actionMutation.isPending} onClick={() => postAction(`/deliveries/${detail.id}/ship-to-surulere`, { note: "Shipped to Surulere store" })}>Ship to Surulere</button>
+    ) : null,
+    isStorePickup(detail) && detail.current_status === "ready" && detail.pickup_availability_state === "arrival_pending" && can("handover.record") ? (
+      <button key="pickup-arrival" className="dub-button dub-button-outline order-detail-menu-action" type="button" disabled={actionMutation.isPending} onClick={() => postAction(`/deliveries/${detail.id}/pickup-arrival`, { note: "Arrival at pickup location confirmed" })}>Confirm pickup arrival</button>
+    ) : null,
+    isStorePickup(detail) && detail.current_status === "ready" && detail.pickup_available && can("pickup.collection.record") ? (
+      <button key="collect" className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => setCollecting(true)}>Mark as collected</button>
+    ) : null,
+    detail.fulfillment_method_code === "store_pickup" && detail.current_status === "ready" && !detail.assignments?.length && can("provider.assign") ? (
+      <button key="pickup-delivery" className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => setConvertingPickup(true)}>Assign logistics partner</button>
+    ) : null,
+    ["in_progress", "delivery_exception", "returned", "returned_complete"].includes(detail.current_status) && can("provider_status.update") ? (
+      <button key="order-returned" className="dub-button dub-button-outline order-detail-menu-action" type="button" onClick={() => root.current?.querySelector("#sec-return")?.scrollIntoView({ behavior: "smooth", block: "start" })}>Order returned</button>
+    ) : null,
     can("print_batch.create") && !getPrintBlockReason(detail) && detail.current_status !== "needs_printing" ? (
       <button key="print-slip" className="dub-button dub-button-outline order-detail-menu-action" type="button" disabled={printMutation.isPending} onClick={() => printMutation.mutate({ detail })}>
         {printVerb} slip
@@ -571,7 +597,11 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
 
   const renderWorkflowCard = () => {
     const stages = workflowStages(detail);
-    const currentIndex = workflowIndex(detail, stages);
+    const lastTransfer = timeline.find(event => event.event_type === "pickup_transfer_required")?.occurred_at;
+    const shipped = timeline.some(event => event.event_type === "pickup_shipped_to_surulere" && (!lastTransfer || event.occurred_at >= lastTransfer));
+    const surulereIndex = detail.current_status === "ready" && stages.some(stage => stage.key === "pickup_shipped_to_surulere")
+      ? detail.pickup_available ? stages.findIndex(stage => stage.key === "pickup_arrived_at_location") : shipped ? stages.findIndex(stage => stage.key === "pickup_shipped_to_surulere") : -1 : -1;
+    const currentIndex = surulereIndex >= 0 ? surulereIndex : workflowIndex(detail, stages);
     const flag = workflowFlag(detail);
     return (
       <section className="order-detail-card">
@@ -584,6 +614,13 @@ export const OrderDetailPanel = ({ orderId, routeKind, onClose, variant = "drawe
           })}
         </div>
         {flag ? <div className="ct-rail-flagged">{flag}</div> : null}
+        {manifestError ? <p role="alert">{manifestError}</p> : null}
+        {shipped && detail.pickup_availability_state === "arrival_pending" ? <div className="ct-detail-note">Shipment to Surulere recorded. Confirm arrival before collection.</div> : null}
+        {["returned", "returned_complete"].includes(detail.current_status) ? <div className="ct-detail-note">Order returned · Review the parcel and choose the next step below.</div> : null}
+        {(detail.attempt_number || 1) > 1 ? <div className="ct-detail-note">Order returned · {detail.assignments?.length ? "Re-assigned" : "Awaiting reassignment"} · Delivery attempt {detail.attempt_number}. Earlier delivery details remain in the return history.</div> : null}
+        {actionMutation.error ? <p role="alert">{actionMutation.error.message}</p> : null}
+        {collecting ? <form className="detail-form-grid" onSubmit={event => { event.preventDefault(); const form = new FormData(event.currentTarget); postAction(`/deliveries/${detail.id}/pickup-complete`, { note: `Collected by ${String(form.get("recipient")).trim()} · Recipient accepted this order` }); }}><label>Collected by<input name="recipient" required maxLength={255} /></label><label><input type="checkbox" required /> Recipient accepted this order</label><div className="hero-actions"><button className="dub-button dub-button-primary" type="submit" disabled={actionMutation.isPending}>Confirm collection</button><button className="dub-button dub-button-outline" type="button" onClick={() => setCollecting(false)}>Cancel</button></div></form> : null}
+        {convertingPickup ? <form className="detail-form-grid" onSubmit={event => { event.preventDefault(); const form = new FormData(event.currentTarget); postAction(`/deliveries/${detail.id}/pickup-to-delivery`, { address: String(form.get("address") || "").trim(), fee: String(form.get("fee") || ""), customer_confirmed: form.get("confirmed") === "on" }); }}><p>Record the customer's delivery request, then choose a logistics partner. The fee is recorded as unverified; no payment is assumed.</p><label>Delivery address<input name="address" required minLength={3} maxLength={255} /></label><label>Delivery fee ({detail.currency_code})<input name="fee" type="number" min="0" step="0.01" required /></label><label><input type="checkbox" name="confirmed" required /> Customer requested delivery and agreed to the fee</label><div className="hero-actions"><button className="dub-button dub-button-primary" type="submit" disabled={actionMutation.isPending}>Save and choose partner</button><button className="dub-button dub-button-outline" type="button" onClick={() => setConvertingPickup(false)}>Cancel</button></div></form> : null}
         {detail.reconciliation_block_reasons.length > 0 ? <div className="ct-rail-flagged">{detail.reconciliation_block_reasons.map(reason => sourceReconciliationReasonLabels[reason] || titleCase(reason)).join(" ")}</div> : null}
       </section>
     );
