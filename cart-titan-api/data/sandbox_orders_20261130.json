@@ -1,0 +1,1515 @@
+[
+  {
+    "external_order_ref": "TEST-NOV30-80F289A2AE2F",
+    "customer_name_snapshot": "Test customer Nov30-01",
+    "currency_code": "NGN",
+    "order_total_amount": "32081.64",
+    "checkout_delivery_charge_amount": "0",
+    "placed_at": "2026-11-30 11:01:12",
+    "payment_state": "cleared",
+    "route_code": "sandbox_surulere_pickup",
+    "items": [
+      {
+        "sku": "SKU001834",
+        "product_name_snapshot": "Menarini A-Ret Ret Tretinoin 0.05 Gel",
+        "quantity_ordered": 1,
+        "unit_price_amount": "4704.00",
+        "line_total_amount": "4704.00"
+      },
+      {
+        "sku": "SKU002636",
+        "product_name_snapshot": "SIMPLE Kind To Skin Replenishing Rich Moisturizer 125 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "4740.00",
+        "line_total_amount": "4740.00"
+      },
+      {
+        "sku": "SKU001225",
+        "product_name_snapshot": "FACEFACTS CERAMIDE FOAMING CLEANSER 400 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "6321.00",
+        "line_total_amount": "6321.00"
+      },
+      {
+        "sku": "BB-A-329407",
+        "product_name_snapshot": "ACWELL Licorice pH Balancing Cleansing Toner 300ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "15744.00",
+        "line_total_amount": "15744.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-A17A080F2FCC",
+    "customer_name_snapshot": "Test customer Nov30-02",
+    "currency_code": "NGN",
+    "order_total_amount": "45064.50",
+    "checkout_delivery_charge_amount": "4000",
+    "placed_at": "2026-11-30 10:58:20",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "BB-I-335553",
+        "product_name_snapshot": "Innisfree Olive Vitamin E (Moisturize + Nourish) Real Skin 170ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "18800.00",
+        "line_total_amount": "18800.00"
+      },
+      {
+        "sku": "BB-C-363366",
+        "product_name_snapshot": "COSRX The Alpha Arbutin 2% Discoloration Care 1.69 oz 50ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "17500.00",
+        "line_total_amount": "17500.00"
+      },
+      {
+        "sku": "SKU010863",
+        "product_name_snapshot": "SKIN1004 Madagascar Centella Hyalu Teaca Firming Cream 20ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "4000.00",
+        "line_total_amount": "4000.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-F516982217BB",
+    "customer_name_snapshot": "Test customer Nov30-03",
+    "currency_code": "NGN",
+    "order_total_amount": "88257.83",
+    "checkout_delivery_charge_amount": "4500",
+    "placed_at": "2026-11-30 10:51:53",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "BB-A-331520",
+        "product_name_snapshot": "Anua Rice 70 + Ceramide Intensive Moisturizing Milk 150ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "16130.00",
+        "line_total_amount": "16130.00"
+      },
+      {
+        "sku": "SKU002385",
+        "product_name_snapshot": "PRETTY Cosmetic Cotton Pads",
+        "quantity_ordered": 1,
+        "unit_price_amount": "2600.00",
+        "line_total_amount": "2600.00"
+      },
+      {
+        "sku": "SKU002663",
+        "product_name_snapshot": "SKIN AQUA Uv Super Moisture Gel Spf 50+ PA++++ [140G]",
+        "quantity_ordered": 1,
+        "unit_price_amount": "11640.00",
+        "line_total_amount": "11640.00"
+      },
+      {
+        "sku": "SKU000756",
+        "product_name_snapshot": "COSRX Advanced Snail 96 Mucin Power Essence 100ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "13500.00",
+        "line_total_amount": "13500.00"
+      },
+      {
+        "sku": "SKU000129",
+        "product_name_snapshot": "ANUA 10% Niacinamide + 4% TXA Acid Serum - 30ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "18000.00",
+        "line_total_amount": "18000.00"
+      },
+      {
+        "sku": "SKU002635",
+        "product_name_snapshot": "Simple Kind to Skin Refreshing Facial Gel Wash 150 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "4741.00",
+        "line_total_amount": "4741.00"
+      },
+      {
+        "sku": "BB-A-329407",
+        "product_name_snapshot": "ACWELL Licorice pH Balancing Cleansing Toner 300ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "15744.00",
+        "line_total_amount": "15744.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-4DAACE2B32D0",
+    "customer_name_snapshot": "Test customer Nov30-04",
+    "currency_code": "NGN",
+    "order_total_amount": "38700.45",
+    "checkout_delivery_charge_amount": "0",
+    "placed_at": "2026-11-30 10:46:23",
+    "payment_state": "cleared",
+    "route_code": "sandbox_lekki_pickup",
+    "items": [
+      {
+        "sku": "SKU000754",
+        "product_name_snapshot": "COSRX Advanced Snail 92 All In One Cream - 100g",
+        "quantity_ordered": 1,
+        "unit_price_amount": "14000.00",
+        "line_total_amount": "14000.00"
+      },
+      {
+        "sku": "BB-A-329407",
+        "product_name_snapshot": "ACWELL Licorice pH Balancing Cleansing Toner 300ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "15744.00",
+        "line_total_amount": "15744.00"
+      },
+      {
+        "sku": "SKU001256",
+        "product_name_snapshot": "FACEFACTS Renew And Radiance Retinol Facial Serum - 30ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "3545.00",
+        "line_total_amount": "3545.00"
+      },
+      {
+        "sku": "SKU002103",
+        "product_name_snapshot": "NIU SKIN Total Effects Platinum white Intensive Serum",
+        "quantity_ordered": 1,
+        "unit_price_amount": "4741.00",
+        "line_total_amount": "4741.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-A2BB38ADAEBC",
+    "customer_name_snapshot": "Test customer Nov30-05",
+    "currency_code": "NGN",
+    "order_total_amount": "22875.59",
+    "checkout_delivery_charge_amount": "4000",
+    "placed_at": "2026-11-30 10:42:12",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU001828",
+        "product_name_snapshot": "Medix 5.5 Vitamin C + Turmeric Cream 444 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "18439.00",
+        "line_total_amount": "18439.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-BDFDF8D60049",
+    "customer_name_snapshot": "Test customer Nov30-06",
+    "currency_code": "NGN",
+    "order_total_amount": "28296.70",
+    "checkout_delivery_charge_amount": "4500",
+    "placed_at": "2026-11-30 10:36:16",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU002663",
+        "product_name_snapshot": "SKIN AQUA Uv Super Moisture Gel Spf 50+ PA++++ [140G]",
+        "quantity_ordered": 2,
+        "unit_price_amount": "11640.00",
+        "line_total_amount": "23280.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-6DAC018AA0BC",
+    "customer_name_snapshot": "Test customer Nov30-07",
+    "currency_code": "NGN",
+    "order_total_amount": "19851.90",
+    "checkout_delivery_charge_amount": "0",
+    "placed_at": "2026-11-30 10:29:21",
+    "payment_state": "cleared",
+    "route_code": "sandbox_surulere_pickup",
+    "items": [
+      {
+        "sku": "SKU001201",
+        "product_name_snapshot": "Eucerin Oil Control DRY TOUCH Sun Gel Cream Ultra light",
+        "quantity_ordered": 1,
+        "unit_price_amount": "19460.00",
+        "line_total_amount": "19460.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-086AA7B27BF8",
+    "customer_name_snapshot": "Test customer Nov30-08",
+    "currency_code": "NGN",
+    "order_total_amount": "27647.10",
+    "checkout_delivery_charge_amount": "0",
+    "placed_at": "2026-11-30 10:27:22",
+    "payment_state": "cleared",
+    "route_code": "sandbox_surulere_pickup",
+    "items": [
+      {
+        "sku": "SKU001466",
+        "product_name_snapshot": "ISNTREE HYALURONIC ACID MOIST CREAM - 100ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "15500.00",
+        "line_total_amount": "15500.00"
+      },
+      {
+        "sku": "SKU002663",
+        "product_name_snapshot": "SKIN AQUA Uv Super Moisture Gel Spf 50+ PA++++ [140G]",
+        "quantity_ordered": 1,
+        "unit_price_amount": "11640.00",
+        "line_total_amount": "11640.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-BE9302443511",
+    "customer_name_snapshot": "Test customer Nov30-09",
+    "currency_code": "NGN",
+    "order_total_amount": "57672.02",
+    "checkout_delivery_charge_amount": "4000",
+    "placed_at": "2026-11-30 10:20:56",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU002663",
+        "product_name_snapshot": "SKIN AQUA Uv Super Moisture Gel Spf 50+ PA++++ [140G]",
+        "quantity_ordered": 1,
+        "unit_price_amount": "11058.00",
+        "line_total_amount": "11058.00"
+      },
+      {
+        "sku": "BB-A-396759",
+        "product_name_snapshot": "Arami Glow Oil (SWEET OUD) 250ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "14250.00",
+        "line_total_amount": "14250.00"
+      },
+      {
+        "sku": "SKU002202",
+        "product_name_snapshot": "Olay Retinol + B3 Hydrating Body Wash 20fl oz - 591ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "13787.35",
+        "line_total_amount": "13787.35"
+      },
+      {
+        "sku": "SKU002630",
+        "product_name_snapshot": "Simple Kind to Skin Hydrating Light Moisturiser 125ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "4505.85",
+        "line_total_amount": "4505.85"
+      },
+      {
+        "sku": "SKU002638",
+        "product_name_snapshot": "SIMPLE Moisturizing Facial Wash 150 ml",
+        "quantity_ordered": 2,
+        "unit_price_amount": "4560.00",
+        "line_total_amount": "9120.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-91019011FD8E",
+    "customer_name_snapshot": "Test customer Nov30-10",
+    "currency_code": "NGN",
+    "order_total_amount": "50985.91",
+    "checkout_delivery_charge_amount": "4000",
+    "placed_at": "2026-11-30 10:20:42",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "BB-O-398011",
+        "product_name_snapshot": "Olay Intensely Hydrating Hyaluronic Serum Complex(Mandarin Fizz Scent) Body Wash 591ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "13787.35",
+        "line_total_amount": "13787.35"
+      },
+      {
+        "sku": "SKU011634",
+        "product_name_snapshot": "Kuu Spa Rose Salt Scrub Bath 450ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "3829.45",
+        "line_total_amount": "3829.45"
+      },
+      {
+        "sku": "BB-SA-330772",
+        "product_name_snapshot": "Skin Aqua Uv Super Moisture Gel Spf 50+ PA++++ [110G]",
+        "quantity_ordered": 2,
+        "unit_price_amount": "8796.05",
+        "line_total_amount": "17592.10"
+      },
+      {
+        "sku": "SKU000029",
+        "product_name_snapshot": "ACWELL Licorice pH Balancing Cleansing Toner 150ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "10925.00",
+        "line_total_amount": "10925.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-B9EC3302A057",
+    "customer_name_snapshot": "Test customer Nov30-11",
+    "currency_code": "NGN",
+    "order_total_amount": "44484.43",
+    "checkout_delivery_charge_amount": "0",
+    "placed_at": "2026-11-30 10:17:22",
+    "payment_state": "cleared",
+    "route_code": "sandbox_surulere_pickup",
+    "items": [
+      {
+        "sku": "SKU009838",
+        "product_name_snapshot": "ADVANCED KOREAN Fairest Body Oil 280ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "8683.00",
+        "line_total_amount": "8683.00"
+      },
+      {
+        "sku": "SKU002663",
+        "product_name_snapshot": "SKIN AQUA Uv Super Moisture Gel Spf 50+ PA++++ [140G]",
+        "quantity_ordered": 1,
+        "unit_price_amount": "11058.00",
+        "line_total_amount": "11058.00"
+      },
+      {
+        "sku": "SKU000131",
+        "product_name_snapshot": "ANUA AZELAIC ACID 10% Hyaluron Redness Soothing Serum 30 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "17860.00",
+        "line_total_amount": "17860.00"
+      },
+      {
+        "sku": "SKU001225",
+        "product_name_snapshot": "FACEFACTS CERAMIDE FOAMING CLEANSER 400 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "6127.50",
+        "line_total_amount": "6127.50"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-56B9976F88F0",
+    "customer_name_snapshot": "Test customer Nov30-12",
+    "currency_code": "NGN",
+    "order_total_amount": "46625.06",
+    "checkout_delivery_charge_amount": "5500",
+    "placed_at": "2026-11-30 10:16:34",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU000147",
+        "product_name_snapshot": "ANUA Rice 7 + Ceramide Hydrating Barrier Serum - 50ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "17200.00",
+        "line_total_amount": "17200.00"
+      },
+      {
+        "sku": "SKU002641",
+        "product_name_snapshot": "SIMPLE Soothing Facial Toner 200 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "4300.00",
+        "line_total_amount": "4300.00"
+      },
+      {
+        "sku": "SKU002635",
+        "product_name_snapshot": "Simple Kind to Skin Refreshing Facial Gel Wash 150 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "4837.50",
+        "line_total_amount": "4837.50"
+      },
+      {
+        "sku": "SKU000754",
+        "product_name_snapshot": "COSRX Advanced Snail 92 All In One Cream - 100g",
+        "quantity_ordered": 1,
+        "unit_price_amount": "14000.00",
+        "line_total_amount": "14000.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-EBCADD445077",
+    "customer_name_snapshot": "Test customer Nov30-13",
+    "currency_code": "NGN",
+    "order_total_amount": "56429.66",
+    "checkout_delivery_charge_amount": "6500",
+    "placed_at": "2026-11-30 10:14:40",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "BB-C-328892",
+        "product_name_snapshot": "COSRX Salicylic Acid Daily Gentle Cleanser 150ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "8550.00",
+        "line_total_amount": "8550.00"
+      },
+      {
+        "sku": "BB-E-331202",
+        "product_name_snapshot": "Eucerin Dermo Purifyer Oil Control Protective Fluid SPF 30++ 50ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "18443.30",
+        "line_total_amount": "18443.30"
+      },
+      {
+        "sku": "BB-T-329255",
+        "product_name_snapshot": "Topicrem CICA SOOTHING CREAM 40ML",
+        "quantity_ordered": 1,
+        "unit_price_amount": "15829.85",
+        "line_total_amount": "15829.85"
+      },
+      {
+        "sku": "SKU001212",
+        "product_name_snapshot": "Ezanic Azelaic Acid gel 20 w w",
+        "quantity_ordered": 1,
+        "unit_price_amount": "6174.05",
+        "line_total_amount": "6174.05"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-AF79F5B9D00D",
+    "customer_name_snapshot": "Test customer Nov30-14",
+    "currency_code": "NGN",
+    "order_total_amount": "32275.50",
+    "checkout_delivery_charge_amount": "4500",
+    "placed_at": "2026-11-30 10:13:49",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU000754",
+        "product_name_snapshot": "COSRX Advanced Snail 92 All In One Cream - 100g",
+        "quantity_ordered": 1,
+        "unit_price_amount": "14000.00",
+        "line_total_amount": "14000.00"
+      },
+      {
+        "sku": "SKU010658",
+        "product_name_snapshot": "NATURE GENTLE TOUCH CASTOR OIL HAIR CREAM 180G",
+        "quantity_ordered": 1,
+        "unit_price_amount": "3500.00",
+        "line_total_amount": "3500.00"
+      },
+      {
+        "sku": "SKU011271",
+        "product_name_snapshot": "TONYMOLY Wonder Rice Smoothing Toner 200ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "9700.00",
+        "line_total_amount": "9700.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-26CD5977C1C3",
+    "customer_name_snapshot": "Test customer Nov30-15",
+    "currency_code": "NGN",
+    "order_total_amount": "66500.29",
+    "checkout_delivery_charge_amount": "6500",
+    "placed_at": "2026-11-30 10:12:16",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU002663",
+        "product_name_snapshot": "SKIN AQUA Uv Super Moisture Gel Spf 50+ PA++++ [140G]",
+        "quantity_ordered": 3,
+        "unit_price_amount": "11640.00",
+        "line_total_amount": "34920.00"
+      },
+      {
+        "sku": "SKU002630",
+        "product_name_snapshot": "Simple Kind to Skin Hydrating Light Moisturiser 125ml",
+        "quantity_ordered": 2,
+        "unit_price_amount": "4743.00",
+        "line_total_amount": "9486.00"
+      },
+      {
+        "sku": "SKU002211",
+        "product_name_snapshot": "OLAY Tone Correcting (BHA 7 Vitamin C Serum Complex) Body Wash 20 Oz - 591ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "14513.00",
+        "line_total_amount": "14513.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-6808B50902FC",
+    "customer_name_snapshot": "Test customer Nov30-16",
+    "currency_code": "NGN",
+    "order_total_amount": "23652.06",
+    "checkout_delivery_charge_amount": "6500",
+    "placed_at": "2026-11-30 10:07:36",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "BB-SA-330772",
+        "product_name_snapshot": "Skin Aqua Uv Super Moisture Gel Spf 50+ PA++++ [110G]",
+        "quantity_ordered": 1,
+        "unit_price_amount": "9259.00",
+        "line_total_amount": "9259.00"
+      },
+      {
+        "sku": "SKU001233",
+        "product_name_snapshot": "FACEFACTS CERAMIDE Oil Control Moisturizing Gel Cream - 50ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "3790.00",
+        "line_total_amount": "3790.00"
+      },
+      {
+        "sku": "SKU001259",
+        "product_name_snapshot": "Face Facts Salicylic Acid Restore + Clarify Facial Serum 30 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "3655.00",
+        "line_total_amount": "3655.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-B9D13152144D",
+    "customer_name_snapshot": "Test customer Nov30-17",
+    "currency_code": "NGN",
+    "order_total_amount": "40192.50",
+    "checkout_delivery_charge_amount": "5500",
+    "placed_at": "2026-11-30 10:04:06",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU002180",
+        "product_name_snapshot": "OLAY Cleaning Bump AHA Body Wash - 591ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "14000.00",
+        "line_total_amount": "14000.00"
+      },
+      {
+        "sku": "SKU000121",
+        "product_name_snapshot": "AMLACTIN Daily Nourishing 12% Lactic Acid Moisturizing Lotion 7.9 oz 225 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "20000.00",
+        "line_total_amount": "20000.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-832AD272C49C",
+    "customer_name_snapshot": "Test customer Nov30-18",
+    "currency_code": "NGN",
+    "order_total_amount": "32815.58",
+    "checkout_delivery_charge_amount": "4000",
+    "placed_at": "2026-11-30 10:00:39",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU000129",
+        "product_name_snapshot": "ANUA 10% Niacinamide + 4% TXA Acid Serum - 30ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "17100.00",
+        "line_total_amount": "17100.00"
+      },
+      {
+        "sku": "SKU002683",
+        "product_name_snapshot": "SKIN BY ZARON VITAMIN C Body Wash - 650ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "11132.10",
+        "line_total_amount": "11132.10"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-58E1EE1A5943",
+    "customer_name_snapshot": "Test customer Nov30-19",
+    "currency_code": "NGN",
+    "order_total_amount": "24772.62",
+    "checkout_delivery_charge_amount": "0",
+    "placed_at": "2026-11-30 10:00:32",
+    "payment_state": "cleared",
+    "route_code": "sandbox_surulere_pickup",
+    "items": [
+      {
+        "sku": "SKU001730",
+        "product_name_snapshot": "MEDICUBE EGF Firming Serum 30ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "14900.00",
+        "line_total_amount": "14900.00"
+      },
+      {
+        "sku": "BB-G-335713",
+        "product_name_snapshot": "GLAMFOX Ultra Revital Collagen Solution Mask 25g 10 sheets",
+        "quantity_ordered": 7,
+        "unit_price_amount": "1344.00",
+        "line_total_amount": "9408.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-54D215A76C12",
+    "customer_name_snapshot": "Test customer Nov30-20",
+    "currency_code": "NGN",
+    "order_total_amount": "39827.10",
+    "checkout_delivery_charge_amount": "6500",
+    "placed_at": "2026-11-30 10:00:29",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU002663",
+        "product_name_snapshot": "SKIN AQUA Uv Super Moisture Gel Spf 50+ PA++++ [140G]",
+        "quantity_ordered": 1,
+        "unit_price_amount": "11640.00",
+        "line_total_amount": "11640.00"
+      },
+      {
+        "sku": "SKU000660",
+        "product_name_snapshot": "CERAVE Moisturizing Lotion Very Dry Skin 473ML",
+        "quantity_ordered": 1,
+        "unit_price_amount": "21000.00",
+        "line_total_amount": "21000.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-4BD60739F9F0",
+    "customer_name_snapshot": "Test customer Nov30-21",
+    "currency_code": "NGN",
+    "order_total_amount": "46587.00",
+    "checkout_delivery_charge_amount": "6500",
+    "placed_at": "2026-11-30 09:59:14",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "BB-C-508210",
+        "product_name_snapshot": "CeraVe 2 in 1 Anti Dandruff Hydrating Shampoo And Conditioner 12 oz 355ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "20800.00",
+        "line_total_amount": "20800.00"
+      },
+      {
+        "sku": "BB-NG-402279",
+        "product_name_snapshot": "Natures Gentle Touch Tea Tree Anti-Dandruff Scalp Protector (90g)",
+        "quantity_ordered": 1,
+        "unit_price_amount": "3500.00",
+        "line_total_amount": "3500.00"
+      },
+      {
+        "sku": "BB-A-396759",
+        "product_name_snapshot": "Arami Glow Oil (SWEET OUD) 250ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "15000.00",
+        "line_total_amount": "15000.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-E72E04A3700E",
+    "customer_name_snapshot": "Test customer Nov30-22",
+    "currency_code": "NGN",
+    "order_total_amount": "33990.85",
+    "checkout_delivery_charge_amount": "0",
+    "placed_at": "2026-11-30 09:55:49",
+    "payment_state": "cleared",
+    "route_code": "sandbox_lekki_pickup",
+    "items": [
+      {
+        "sku": "SKU002663",
+        "product_name_snapshot": "SKIN AQUA Uv Super Moisture Gel Spf 50+ PA++++ [140G]",
+        "quantity_ordered": 1,
+        "unit_price_amount": "12800.00",
+        "line_total_amount": "12800.00"
+      },
+      {
+        "sku": "SKU001835",
+        "product_name_snapshot": "Menarini A-Ret Ret Tretinoin 0.1 Gel",
+        "quantity_ordered": 1,
+        "unit_price_amount": "5390.00",
+        "line_total_amount": "5390.00"
+      },
+      {
+        "sku": "BB-C-375925",
+        "product_name_snapshot": "CeraVe SA Smoothing Cleanser 236 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "15200.00",
+        "line_total_amount": "15200.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-1F403153E073",
+    "customer_name_snapshot": "Test customer Nov30-23",
+    "currency_code": "NGN",
+    "order_total_amount": "38507.24",
+    "checkout_delivery_charge_amount": "4000",
+    "placed_at": "2026-11-30 09:46:18",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU001380",
+        "product_name_snapshot": "GOOD MOLECULES Discoloration Correcting Serum",
+        "quantity_ordered": 1,
+        "unit_price_amount": "17500.00",
+        "line_total_amount": "17500.00"
+      },
+      {
+        "sku": "SKU000029",
+        "product_name_snapshot": "ACWELL Licorice pH Balancing Cleansing Toner 150ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "11500.00",
+        "line_total_amount": "11500.00"
+      },
+      {
+        "sku": "SKU002630",
+        "product_name_snapshot": "Simple Kind to Skin Hydrating Light Moisturiser 125ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "4839.65",
+        "line_total_amount": "4839.65"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-B18CC42A5BEF",
+    "customer_name_snapshot": "Test customer Nov30-24",
+    "currency_code": "NGN",
+    "order_total_amount": "14005.50",
+    "checkout_delivery_charge_amount": "0",
+    "placed_at": "2026-11-30 09:44:39",
+    "payment_state": "cleared",
+    "route_code": "sandbox_surulere_pickup",
+    "items": [
+      {
+        "sku": "SKU002143",
+        "product_name_snapshot": "NIVEA SUN PROTECT Super Water Gel SPF 50 PA+++ - 140g",
+        "quantity_ordered": 1,
+        "unit_price_amount": "13700.00",
+        "line_total_amount": "13700.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-852EE1418B5B",
+    "customer_name_snapshot": "Test customer Nov30-25",
+    "currency_code": "NGN",
+    "order_total_amount": "22937.50",
+    "checkout_delivery_charge_amount": "5000",
+    "placed_at": "2026-11-30 09:40:56",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "BB-C-363366",
+        "product_name_snapshot": "COSRX The Alpha Arbutin 2% Discoloration Care 1.69 oz 50ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "17500.00",
+        "line_total_amount": "17500.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-2AAB7224BB81",
+    "customer_name_snapshot": "Test customer Nov30-26",
+    "currency_code": "NGN",
+    "order_total_amount": "38822.25",
+    "checkout_delivery_charge_amount": "5500",
+    "placed_at": "2026-11-30 09:32:28",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU002663",
+        "product_name_snapshot": "SKIN AQUA Uv Super Moisture Gel Spf 50+ PA++++ [140G]",
+        "quantity_ordered": 1,
+        "unit_price_amount": "12800.00",
+        "line_total_amount": "12800.00"
+      },
+      {
+        "sku": "SKU001225",
+        "product_name_snapshot": "FACEFACTS CERAMIDE FOAMING CLEANSER 400 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "6450.00",
+        "line_total_amount": "6450.00"
+      },
+      {
+        "sku": "SKU001212",
+        "product_name_snapshot": "Ezanic Azelaic Acid gel 20 w w",
+        "quantity_ordered": 2,
+        "unit_price_amount": "6700.00",
+        "line_total_amount": "13400.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-78B855E0ED58",
+    "customer_name_snapshot": "Test customer Nov30-27",
+    "currency_code": "NGN",
+    "order_total_amount": "72809.11",
+    "checkout_delivery_charge_amount": "4000",
+    "placed_at": "2026-11-30 09:27:11",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "BB-FF-330416",
+        "product_name_snapshot": "FaceFacts Ceramide Blemish Treatment Gel 50ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "3600.50",
+        "line_total_amount": "3600.50"
+      },
+      {
+        "sku": "BB-U-360746",
+        "product_name_snapshot": "Uncover I AM RADIANT Baobab Glow-C Serum 1.01 oz 30ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "23488.75",
+        "line_total_amount": "23488.75"
+      },
+      {
+        "sku": "SKU003047",
+        "product_name_snapshot": "Uncover I Am Protected Aloe Invisible Sunscreen SPF50+ PA+++ 80ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "21375.00",
+        "line_total_amount": "21375.00"
+      },
+      {
+        "sku": "SKU002630",
+        "product_name_snapshot": "Simple Kind to Skin Hydrating Light Moisturiser 125ml",
+        "quantity_ordered": 2,
+        "unit_price_amount": "4597.67",
+        "line_total_amount": "9195.34"
+      },
+      {
+        "sku": "BB-SA-330772",
+        "product_name_snapshot": "Skin Aqua Uv Super Moisture Gel Spf 50+ PA++++ [110G]",
+        "quantity_ordered": 1,
+        "unit_price_amount": "9975.00",
+        "line_total_amount": "9975.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-97AA579AEB90",
+    "customer_name_snapshot": "Test customer Nov30-28",
+    "currency_code": "NGN",
+    "order_total_amount": "66176.50",
+    "checkout_delivery_charge_amount": "4500",
+    "placed_at": "2026-11-30 09:24:16",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU001212",
+        "product_name_snapshot": "Ezanic Azelaic Acid gel 20 w w",
+        "quantity_ordered": 3,
+        "unit_price_amount": "6700.00",
+        "line_total_amount": "20100.00"
+      },
+      {
+        "sku": "SKU000381",
+        "product_name_snapshot": "BEAUTY OF JOSEON Relief Sun (Aqua Fresh) Rice + B5 SPF 50+ PA+++ - 50ml",
+        "quantity_ordered": 3,
+        "unit_price_amount": "13500.00",
+        "line_total_amount": "40500.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-451A80EFE1E1",
+    "customer_name_snapshot": "Test customer Nov30-29",
+    "currency_code": "NGN",
+    "order_total_amount": "54116.27",
+    "checkout_delivery_charge_amount": "6500",
+    "placed_at": "2026-11-30 09:17:58",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU000657",
+        "product_name_snapshot": "CeraVe Moisturizing Cream With Hyaluronic Acid and Ceramides 340g",
+        "quantity_ordered": 1,
+        "unit_price_amount": "19350.00",
+        "line_total_amount": "19350.00"
+      },
+      {
+        "sku": "SKU000382",
+        "product_name_snapshot": "Beauty of Joseon Relief Sun Rice + Probiotics SPF50+ PA++++",
+        "quantity_ordered": 1,
+        "unit_price_amount": "13500.00",
+        "line_total_amount": "13500.00"
+      },
+      {
+        "sku": "BB-C-328904",
+        "product_name_snapshot": "CeraVe Hydrating Cleanser | Daily Face and Body Wash for Normal to Dry Skin | 236 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "13868.00",
+        "line_total_amount": "13868.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-A0A835BF6B88",
+    "customer_name_snapshot": "Test customer Nov30-30",
+    "currency_code": "NGN",
+    "order_total_amount": "9235.00",
+    "checkout_delivery_charge_amount": "0",
+    "placed_at": "2026-11-30 09:13:27",
+    "payment_state": "cleared",
+    "route_code": "sandbox_locker_pickup",
+    "items": [
+      {
+        "sku": "BB-C-328892",
+        "product_name_snapshot": "COSRX Salicylic Acid Daily Gentle Cleanser 150ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "9000.00",
+        "line_total_amount": "9000.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-B974B68E7920",
+    "customer_name_snapshot": "Test customer Nov30-31",
+    "currency_code": "NGN",
+    "order_total_amount": "32521.64",
+    "checkout_delivery_charge_amount": "6500",
+    "placed_at": "2026-11-30 09:06:58",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU001225",
+        "product_name_snapshot": "FACEFACTS CERAMIDE FOAMING CLEANSER 400 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "6450.00",
+        "line_total_amount": "6450.00"
+      },
+      {
+        "sku": "BB-KY-330710",
+        "product_name_snapshot": "Kumano Yushi REIHAKU Hatomugi White (UV Care And Moisturizing) UV Milky Gel SPF 50 PA+++ 250ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "10500.00",
+        "line_total_amount": "10500.00"
+      },
+      {
+        "sku": "SKU001259",
+        "product_name_snapshot": "Face Facts Salicylic Acid Restore + Clarify Facial Serum 30 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "3655.00",
+        "line_total_amount": "3655.00"
+      },
+      {
+        "sku": "SKU002636",
+        "product_name_snapshot": "SIMPLE Kind To Skin Replenishing Rich Moisturizer 125 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "4837.50",
+        "line_total_amount": "4837.50"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-69EC9D1B2C34",
+    "customer_name_snapshot": "Test customer Nov30-32",
+    "currency_code": "NGN",
+    "order_total_amount": "36847.06",
+    "checkout_delivery_charge_amount": "5500",
+    "placed_at": "2026-11-30 09:06:34",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "BB-U-360720",
+        "product_name_snapshot": "Uncover I AM ENERGISED Greet Tea Revitalising Cleanser 4.05 oz 120ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "12000.00",
+        "line_total_amount": "12000.00"
+      },
+      {
+        "sku": "SKU001834",
+        "product_name_snapshot": "Menarini A-Ret Ret Tretinoin 0.05 Gel",
+        "quantity_ordered": 1,
+        "unit_price_amount": "4704.00",
+        "line_total_amount": "4704.00"
+      },
+      {
+        "sku": "SKU000754",
+        "product_name_snapshot": "COSRX Advanced Snail 92 All In One Cream - 100g",
+        "quantity_ordered": 1,
+        "unit_price_amount": "14000.00",
+        "line_total_amount": "14000.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-63F249BC8102",
+    "customer_name_snapshot": "Test customer Nov30-33",
+    "currency_code": "NGN",
+    "order_total_amount": "62385.48",
+    "checkout_delivery_charge_amount": "3000",
+    "placed_at": "2026-11-30 09:03:42",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU000730",
+        "product_name_snapshot": "COS DE BAHA [TT] Tranexamic Acid 10% Serum",
+        "quantity_ordered": 1,
+        "unit_price_amount": "12800.00",
+        "line_total_amount": "12800.00"
+      },
+      {
+        "sku": "SKU002663",
+        "product_name_snapshot": "SKIN AQUA Uv Super Moisture Gel Spf 50+ PA++++ [140G]",
+        "quantity_ordered": 1,
+        "unit_price_amount": "12800.00",
+        "line_total_amount": "12800.00"
+      },
+      {
+        "sku": "SKU000032",
+        "product_name_snapshot": "ACWELL Licorice pH Balancing Extreme Moisture Cream 55ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "17500.00",
+        "line_total_amount": "17500.00"
+      },
+      {
+        "sku": "BB-C-328993",
+        "product_name_snapshot": "CeraVe Foaming Cleanser Normal and Oily Skin 236 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "15265.00",
+        "line_total_amount": "15265.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-67C7C808C148",
+    "customer_name_snapshot": "Test customer Nov30-34",
+    "currency_code": "NGN",
+    "order_total_amount": "41606.40",
+    "checkout_delivery_charge_amount": "3000",
+    "placed_at": "2026-11-30 09:03:03",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU000756",
+        "product_name_snapshot": "COSRX Advanced Snail 96 Mucin Power Essence 100ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "13500.00",
+        "line_total_amount": "13500.00"
+      },
+      {
+        "sku": "SKU009489",
+        "product_name_snapshot": "GALDERMA Adapalene Gel 0.1% 15g",
+        "quantity_ordered": 1,
+        "unit_price_amount": "7300.00",
+        "line_total_amount": "7300.00"
+      },
+      {
+        "sku": "BB-GM-7761",
+        "product_name_snapshot": "Good Molecules Niacinamide Serum 30ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "10643.00",
+        "line_total_amount": "10643.00"
+      },
+      {
+        "sku": "SKU001225",
+        "product_name_snapshot": "FACEFACTS CERAMIDE FOAMING CLEANSER 400 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "6450.00",
+        "line_total_amount": "6450.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-143533305F9E",
+    "customer_name_snapshot": "Test customer Nov30-35",
+    "currency_code": "NGN",
+    "order_total_amount": "52464.13",
+    "checkout_delivery_charge_amount": "4000",
+    "placed_at": "2026-11-30 09:00:20",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU001225",
+        "product_name_snapshot": "FACEFACTS CERAMIDE FOAMING CLEANSER 400 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "6127.50",
+        "line_total_amount": "6127.50"
+      },
+      {
+        "sku": "SKU001544",
+        "product_name_snapshot": "KUMANO YUSHI HATOMUGI Refined White (UV Care And Tone-up) UV Milky Gel SPF31 PA+++ - 250ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "11233.75",
+        "line_total_amount": "11233.75"
+      },
+      {
+        "sku": "SKU001229",
+        "product_name_snapshot": "FACEFACTS Ceramide Moisturizing Cream - 454ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "6640.50",
+        "line_total_amount": "6640.50"
+      },
+      {
+        "sku": "SKU001738",
+        "product_name_snapshot": "MEDICUBE Kojic Acid Turmeric Niacinamide Serum - 30ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "15105.00",
+        "line_total_amount": "15105.00"
+      },
+      {
+        "sku": "SKU001534",
+        "product_name_snapshot": "Kojie San Zero Pigment Light Single",
+        "quantity_ordered": 1,
+        "unit_price_amount": "4398.53",
+        "line_total_amount": "4398.53"
+      },
+      {
+        "sku": "SKU002641",
+        "product_name_snapshot": "SIMPLE Soothing Facial Toner 200 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "4085.00",
+        "line_total_amount": "4085.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-AF63ADCDF055",
+    "customer_name_snapshot": "Test customer Nov30-36",
+    "currency_code": "NGN",
+    "order_total_amount": "32580.00",
+    "checkout_delivery_charge_amount": "4500",
+    "placed_at": "2026-11-30 08:58:48",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU000754",
+        "product_name_snapshot": "COSRX Advanced Snail 92 All In One Cream - 100g",
+        "quantity_ordered": 1,
+        "unit_price_amount": "14000.00",
+        "line_total_amount": "14000.00"
+      },
+      {
+        "sku": "SKU000756",
+        "product_name_snapshot": "COSRX Advanced Snail 96 Mucin Power Essence 100ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "13500.00",
+        "line_total_amount": "13500.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-59F191293811",
+    "customer_name_snapshot": "Test customer Nov30-37",
+    "currency_code": "NGN",
+    "order_total_amount": "11011.25",
+    "checkout_delivery_charge_amount": "0",
+    "placed_at": "2026-11-30 08:53:59",
+    "payment_state": "cleared",
+    "route_code": "sandbox_lekki_pickup",
+    "items": [
+      {
+        "sku": "SKU010974",
+        "product_name_snapshot": "CERAVE Moisturising Cream For Dry to Very Dry Skin 177ml - 177ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "10750.00",
+        "line_total_amount": "10750.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-A0C1561EC8FA",
+    "customer_name_snapshot": "Test customer Nov30-38",
+    "currency_code": "NGN",
+    "order_total_amount": "80703.18",
+    "checkout_delivery_charge_amount": "5500",
+    "placed_at": "2026-11-30 08:44:16",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "BB-A-329407",
+        "product_name_snapshot": "ACWELL Licorice pH Balancing Cleansing Toner 300ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "16400.00",
+        "line_total_amount": "16400.00"
+      },
+      {
+        "sku": "BB-AK-332277",
+        "product_name_snapshot": "Advanced Korean Skin Bright And Exfoliate (Glycolic, Vitamin C And Mint Leaf) Body Gel Wash 42.3 oz 1200ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "12000.00",
+        "line_total_amount": "12000.00"
+      },
+      {
+        "sku": "SKU001397",
+        "product_name_snapshot": "HADALABO GokuJyun Premium Hydrating Lotion - 170ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "13000.00",
+        "line_total_amount": "13000.00"
+      },
+      {
+        "sku": "BB-KU-333813",
+        "product_name_snapshot": "Kojivit Ultra Gel 30g",
+        "quantity_ordered": 1,
+        "unit_price_amount": "9500.00",
+        "line_total_amount": "9500.00"
+      },
+      {
+        "sku": "SKU000735",
+        "product_name_snapshot": "COSMO -Whitening Roll-On (Pink Blossom) Deodorant 48Hr Anti-perspirant 1.69 oz - 50ml",
+        "quantity_ordered": 2,
+        "unit_price_amount": "5106.00",
+        "line_total_amount": "10212.00"
+      },
+      {
+        "sku": "SKU000075",
+        "product_name_snapshot": "ADVANCED KOREAN SKIN Bright And Moisture Body Lotion 17.6 oz 500ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "12800.00",
+        "line_total_amount": "12800.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-71743C388C27",
+    "customer_name_snapshot": "Test customer Nov30-39",
+    "currency_code": "NGN",
+    "order_total_amount": "50038.00",
+    "checkout_delivery_charge_amount": "5000",
+    "placed_at": "2026-11-30 08:42:32",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU000754",
+        "product_name_snapshot": "COSRX Advanced Snail 92 All In One Cream - 100g",
+        "quantity_ordered": 1,
+        "unit_price_amount": "14000.00",
+        "line_total_amount": "14000.00"
+      },
+      {
+        "sku": "SKU011271",
+        "product_name_snapshot": "TONYMOLY Wonder Rice Smoothing Toner 200ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "9700.00",
+        "line_total_amount": "9700.00"
+      },
+      {
+        "sku": "BB-C-500458",
+        "product_name_snapshot": "CeraVe Baby Moisturizing Cream 8oz 226g",
+        "quantity_ordered": 1,
+        "unit_price_amount": "20500.00",
+        "line_total_amount": "20500.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-957C74ED4723",
+    "customer_name_snapshot": "Test customer Nov30-40",
+    "currency_code": "NGN",
+    "order_total_amount": "107753.95",
+    "checkout_delivery_charge_amount": "7750",
+    "placed_at": "2026-11-30 08:35:16",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "BB-GM-508062",
+        "product_name_snapshot": "Good Molecules Daily Brightening Serum 30ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "12900.00",
+        "line_total_amount": "12900.00"
+      },
+      {
+        "sku": "SKU002682",
+        "product_name_snapshot": "SKIN BY ZARON VITAMIN C (Brightening And Moisturizing) Body Lotion - 500ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "17800.00",
+        "line_total_amount": "17800.00"
+      },
+      {
+        "sku": "SKU000363",
+        "product_name_snapshot": "Beauty Formulas Renewing Serum 10 AHA + 2 BHA 30 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "3900.00",
+        "line_total_amount": "3900.00"
+      },
+      {
+        "sku": "BB-C-330386",
+        "product_name_snapshot": "COSRX Low pH Good Morning Gel Cleanser 150ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "11000.00",
+        "line_total_amount": "11000.00"
+      },
+      {
+        "sku": "SKU002202",
+        "product_name_snapshot": "Olay Retinol + B3 Hydrating Body Wash 20fl oz - 591ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "14513.00",
+        "line_total_amount": "14513.00"
+      },
+      {
+        "sku": "SKU002944",
+        "product_name_snapshot": "Tiam Snail And Azulene Water Essence",
+        "quantity_ordered": 1,
+        "unit_price_amount": "9700.00",
+        "line_total_amount": "9700.00"
+      },
+      {
+        "sku": "SKU001206",
+        "product_name_snapshot": "Eucerin Urea Repair Plus 5 Urea Body Cream",
+        "quantity_ordered": 1,
+        "unit_price_amount": "28500.00",
+        "line_total_amount": "28500.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-A1443C8DBDD8",
+    "customer_name_snapshot": "Test customer Nov30-41",
+    "currency_code": "NGN",
+    "order_total_amount": "43186.75",
+    "checkout_delivery_charge_amount": "6000",
+    "placed_at": "2026-11-30 08:33:56",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU000147",
+        "product_name_snapshot": "ANUA Rice 7 + Ceramide Hydrating Barrier Serum - 50ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "17200.00",
+        "line_total_amount": "17200.00"
+      },
+      {
+        "sku": "SKU002663",
+        "product_name_snapshot": "SKIN AQUA Uv Super Moisture Gel Spf 50+ PA++++ [140G]",
+        "quantity_ordered": 1,
+        "unit_price_amount": "12800.00",
+        "line_total_amount": "12800.00"
+      },
+      {
+        "sku": "SKU001225",
+        "product_name_snapshot": "FACEFACTS CERAMIDE FOAMING CLEANSER 400 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "6450.00",
+        "line_total_amount": "6450.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-F649D091383C",
+    "customer_name_snapshot": "Test customer Nov30-42",
+    "currency_code": "NGN",
+    "order_total_amount": "60687.89",
+    "checkout_delivery_charge_amount": "3500",
+    "placed_at": "2026-11-30 08:30:07",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "BB-A-329407",
+        "product_name_snapshot": "ACWELL Licorice pH Balancing Cleansing Toner 300ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "15580.00",
+        "line_total_amount": "15580.00"
+      },
+      {
+        "sku": "SKU002663",
+        "product_name_snapshot": "SKIN AQUA Uv Super Moisture Gel Spf 50+ PA++++ [140G]",
+        "quantity_ordered": 1,
+        "unit_price_amount": "12160.00",
+        "line_total_amount": "12160.00"
+      },
+      {
+        "sku": "SKU011676",
+        "product_name_snapshot": "NUMBUZIN No.5+ Glutathione Vitamin Concentrated Serum 30ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "17100.00",
+        "line_total_amount": "17100.00"
+      },
+      {
+        "sku": "SKU003052",
+        "product_name_snapshot": "UNCOVER I AM REFRESHED Gentle Hydrating Cleanser",
+        "quantity_ordered": 1,
+        "unit_price_amount": "11352.50",
+        "line_total_amount": "11352.50"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-DF5C4395B316",
+    "customer_name_snapshot": "Test customer Nov30-43",
+    "currency_code": "NGN",
+    "order_total_amount": "50255.57",
+    "checkout_delivery_charge_amount": "6500",
+    "placed_at": "2026-11-30 08:24:04",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "BB-C-328993",
+        "product_name_snapshot": "CeraVe Foaming Cleanser Normal and Oily Skin 236 ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "14501.75",
+        "line_total_amount": "14501.75"
+      },
+      {
+        "sku": "SKU001834",
+        "product_name_snapshot": "Menarini A-Ret Ret Tretinoin 0.05 Gel",
+        "quantity_ordered": 2,
+        "unit_price_amount": "4468.80",
+        "line_total_amount": "8937.60"
+      },
+      {
+        "sku": "SKU009766",
+        "product_name_snapshot": "DR ALTHEA 345 Travel Set Kit",
+        "quantity_ordered": 1,
+        "unit_price_amount": "19475.00",
+        "line_total_amount": "19475.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-DCB6BD20E757",
+    "customer_name_snapshot": "Test customer Nov30-44",
+    "currency_code": "NGN",
+    "order_total_amount": "21069.90",
+    "checkout_delivery_charge_amount": "6000",
+    "placed_at": "2026-11-30 08:22:35",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU001212",
+        "product_name_snapshot": "Ezanic Azelaic Acid gel 20 w w",
+        "quantity_ordered": 1,
+        "unit_price_amount": "6700.00",
+        "line_total_amount": "6700.00"
+      },
+      {
+        "sku": "SKU010537",
+        "product_name_snapshot": "ST IVES Oatmeal & Shea Butter Soothing Body Wash 700ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "7960.00",
+        "line_total_amount": "7960.00"
+      }
+    ]
+  },
+  {
+    "external_order_ref": "TEST-NOV30-CC6597E1E643",
+    "customer_name_snapshot": "Test customer Nov30-45",
+    "currency_code": "NGN",
+    "order_total_amount": "22937.50",
+    "checkout_delivery_charge_amount": "4500",
+    "placed_at": "2026-11-30 08:18:34",
+    "payment_state": "cleared",
+    "route_code": "sandbox_delivery",
+    "items": [
+      {
+        "sku": "SKU011676",
+        "product_name_snapshot": "NUMBUZIN No.5+ Glutathione Vitamin Concentrated Serum 30ml",
+        "quantity_ordered": 1,
+        "unit_price_amount": "18000.00",
+        "line_total_amount": "18000.00"
+      }
+    ]
+  }
+]

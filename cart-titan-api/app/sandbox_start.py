@@ -23,6 +23,7 @@ from app.db.session import SessionLocal
 from app.models.operations import FulfillmentRoute, OrderOperation, OrderOperationLine
 from app.services.sandbox_orders import map_unassigned_sandbox_orders
 from app.services.sandbox_qc_user import ensure_sandbox_qc_user
+from app.services.sandbox_fixtures import seed_sandbox_fixtures
 
 migrate()
 bootstrap()
@@ -31,6 +32,8 @@ with SessionLocal() as db:
     if db.get(FulfillmentRoute, "sandbox_delivery") is None:
         db.add(FulfillmentRoute(route_code="sandbox_delivery", route_name="Sandbox delivery", handover_mode="manual"))
         db.flush()
+    new_rows = json.loads(Path("data/sandbox_orders_20261130.json").read_text(encoding="utf-8"))
+    print(f"Added {seed_sandbox_fixtures(db, new_rows)} anonymized test orders")
     for row in json.loads(Path("data/sandbox_orders.json").read_text(encoding="utf-8")):
         ref = row["external_order_ref"]
         if db.scalar(select(OrderOperation.id).where(OrderOperation.storefront_code == "sandbox_import", OrderOperation.external_order_ref == ref)):
